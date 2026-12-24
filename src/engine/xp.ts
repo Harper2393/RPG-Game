@@ -106,6 +106,16 @@ export function grantSkillXp(
   };
 }
 
+export function createEmptySkillBoosts() {
+  return {
+    attack: 0,
+    strength: 0,
+    defence: 0,
+    ranged: 0,
+    magic: 0
+  };
+}
+
 export function createInitialSkills(): SkillsMap {
   const hpXp = xpForLevel(STARTING_HITPOINTS_LEVEL);
   return {
@@ -119,6 +129,7 @@ export function createInitialSkills(): SkillsMap {
     mining: { level: 1, xp: 0 },
     fishing: { level: 1, xp: 0 },
     cooking: { level: 1, xp: 0 },
-    smithing: { level: 1, xp: 0 }
+    smithing: { level: 1, xp: 0 },
+    crafting: { level: 1, xp: 0 }
   };
 }

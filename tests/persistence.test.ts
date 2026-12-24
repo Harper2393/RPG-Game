@@ -96,4 +96,49 @@ describe('Versioned localStorage Persistence', () => {
     expect(storage.getItem(SAVE_KEY)).toBeNull();
     expect(countItem(resetState.inventory, 'coins')).toBe(50);
   });
+
+  it('round-trips crafting, skillBoosts, totalCrafted, and quest branch, and defaults legacy v1 saves', () => {
+    const storage = createMemoryStorage();
+    const state = createInitialGameState('Lyra');
+    state.skills.crafting = { level: 18, xp: xpForLevel(18) };
+    state.skillBoosts = { attack: 5, strength: 4, defence: 0, ranged: 2, magic: 0 };
+    state.stats.totalCrafted = 14;
+    state.quests.sunken_shrine = {
+      status: 'in_progress',
+      stepIndex: 3,
+      stepKillBaseline: { dark_cultist: 0 },
+      rewardClaimed: false,
+      branch: 'scholar'
+    };
+
+    saveGame(state, storage);
+    const loaded = loadGame(storage);
+    expect(loaded.ok).toBe(true);
+    expect(loaded.state.skills.crafting.level).toBe(18);
+    expect(loaded.state.skillBoosts.attack).toBe(5);
+    expect(loaded.state.skillBoosts.ranged).toBe(2);
+    expect(loaded.state.stats.totalCrafted).toBe(14);
+    expect(loaded.state.quests.sunken_shrine.branch).toBe('scholar');
+
+    // Legacy v1 payload missing crafting, skillBoosts, totalCrafted, and quest branch
+    const legacy = JSON.parse(storage.getItem(SAVE_KEY)!);
+    delete legacy.skills.crafting;
+    delete legacy.skillBoosts;
+    delete legacy.stats.totalCrafted;
+    delete legacy.quests.sunken_shrine.branch;
+    storage.setItem(SAVE_KEY, JSON.stringify(legacy));
+
+    const migrated = loadGame(storage);
+    expect(migrated.ok).toBe(true);
+    expect(migrated.state.skills.crafting).toEqual({ level: 1, xp: 0 });
+    expect(migrated.state.skillBoosts).toEqual({
+      attack: 0,
+      strength: 0,
+      defence: 0,
+      ranged: 0,
+      magic: 0
+    });
+    expect(migrated.state.stats.totalCrafted).toBe(0);
+    expect(migrated.state.quests.sunken_shrine.branch).toBeUndefined();
+  });
 });

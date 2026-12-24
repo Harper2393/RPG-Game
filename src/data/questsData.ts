@@ -145,6 +145,148 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       xp: { attack: 250, defence: 200, hitpoints: 180 },
       items: [{ itemId: 'oakhaven_signet', quantity: 1 }]
     }
+  },
+  {
+    id: 'sunken_shrine',
+    title: 'The Sunken Shrine of Eldoria',
+    summary:
+      'Lorekeeper Mirabel fears the ancient ward beneath the Sunken Shrine is fracturing. Break the cultist guard and choose whether to bind the relic with magic or seal it by steel.',
+    giverNpcId: 'mirabel',
+    steps: [
+      {
+        stepIndex: 0,
+        title: 'Consult Lorekeeper Mirabel',
+        description: 'Meet Mirabel in the Keep Library to study the shrine tremors.',
+        objectives: [{ kind: 'talk', npcId: 'mirabel', label: 'Speak with Mirabel' }],
+        completeOnNpcId: 'mirabel'
+      },
+      {
+        stepIndex: 1,
+        title: 'Clear the Shrine Steps',
+        description: 'Defeat 1 Dark Cultist guarding the flooded doorway.',
+        objectives: [
+          { kind: 'kill', enemyId: 'dark_cultist', count: 1, label: 'Defeat 1 Dark Cultist' }
+        ]
+      },
+      {
+        stepIndex: 2,
+        title: 'Choose the Rite',
+        description:
+          'Return to Mirabel to choose the Scholar path (Magic Lv 15) or the Warden path (martial seal).',
+        objectives: [{ kind: 'talk', npcId: 'mirabel', label: 'Choose a rite with Mirabel' }],
+        completeOnNpcId: 'mirabel'
+      },
+      {
+        stepIndex: 3,
+        title: 'Complete the Binding',
+        description:
+          'Scholar: deliver 2 Air Runes & 2 Cosmic Runes. Warden: recover and deliver 1 Sunken Shrine Relic.',
+        objectives: [{ kind: 'talk', npcId: 'mirabel', label: 'Complete the shrine rite with Mirabel' }],
+        completeOnNpcId: 'mirabel'
+      }
+    ],
+    rewards: {
+      coins: 450,
+      xp: { magic: 300, crafting: 150 },
+      items: [{ itemId: 'mystic_hat', quantity: 1 }]
+    },
+    branchRewards: {
+      scholar: {
+        coins: 450,
+        xp: { magic: 400, crafting: 250 },
+        items: [{ itemId: 'mystic_hat', quantity: 1 }]
+      },
+      warden: {
+        coins: 520,
+        xp: { strength: 350, defence: 250 },
+        items: [{ itemId: 'adamant_shield', quantity: 1 }]
+      }
+    }
+  },
+  {
+    id: 'kings_road_contraband',
+    title: "King's Road Contraband",
+    summary:
+      "Merchant Garrick suspects turncoats are taxing shipments along the King's Road. Recover the Corrupted Ledger and decide who claims its secrets.",
+    giverNpcId: 'garrick',
+    steps: [
+      {
+        stepIndex: 0,
+        title: 'Speak with Garrick',
+        description: 'Hear Merchant Garrick’s complaint beside the market stall.',
+        objectives: [{ kind: 'talk', npcId: 'garrick', label: 'Speak with Garrick' }],
+        completeOnNpcId: 'garrick'
+      },
+      {
+        stepIndex: 1,
+        title: 'Drive Off the Bandits',
+        description: "Defeat 2 Highway Bandits ambushing wagons along the King's Road.",
+        objectives: [
+          {
+            kind: 'kill',
+            enemyId: 'highway_bandit',
+            count: 2,
+            label: 'Defeat 2 Highway Bandits'
+          }
+        ]
+      },
+      {
+        stepIndex: 2,
+        title: 'Decide the Ledger’s Fate',
+        description:
+          'Obtain the Corrupted Ledger, then pledge it either to Captain Aldric (Law) or Merchant Garrick (Broker).',
+        objectives: [
+          {
+            kind: 'items',
+            items: [{ itemId: 'corrupted_ledger', quantity: 1 }],
+            consumeOnComplete: false,
+            label: 'Recover 1 Corrupted Ledger'
+          }
+        ],
+        completeOnNpcId: 'garrick'
+      },
+      {
+        stepIndex: 3,
+        title: 'Settle the Accord',
+        description:
+          'Hand over the Corrupted Ledger to your chosen ally — Aldric for royal honor or Garrick for market profit.',
+        objectives: [
+          {
+            kind: 'items',
+            items: [{ itemId: 'corrupted_ledger', quantity: 1 }],
+            consumeOnComplete: true,
+            label: 'Deliver the Corrupted Ledger'
+          }
+        ],
+        completeOnNpcId: 'aldric'
+      }
+    ],
+    rewards: {
+      coins: 600,
+      xp: { defence: 300, attack: 250 },
+      items: [
+        { itemId: 'royal_seal_stamp', quantity: 1 },
+        { itemId: 'super_combat_potion', quantity: 1 }
+      ]
+    },
+    branchRewards: {
+      law: {
+        coins: 600,
+        xp: { defence: 300, attack: 250 },
+        items: [
+          { itemId: 'royal_seal_stamp', quantity: 1 },
+          { itemId: 'super_combat_potion', quantity: 1 }
+        ]
+      },
+      broker: {
+        coins: 850,
+        xp: { crafting: 350, ranged: 200 },
+        items: [
+          { itemId: 'emerald_ring', quantity: 1 },
+          { itemId: 'healing_draught', quantity: 2 }
+        ]
+      }
+    }
   }
 ];
 
@@ -410,6 +552,37 @@ export const NPCS_DATA: readonly NpcDef[] = [
             nextNodeId: 'aldric_dispatch_hint',
             condition: { questId: 'shadows_whisperwood', status: 'in_progress', stepIndex: 2 }
           },
+          {
+            id: 'choose_law_branch',
+            label: "I found a Corrupted Ledger on the King's Road — the Watch should have it.",
+            nextNodeId: 'aldric_law_pledge',
+            condition: {
+              questId: 'kings_road_contraband',
+              status: 'in_progress',
+              stepIndex: 2,
+              requiresItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            },
+            effect: {
+              setQuestBranch: { questId: 'kings_road_contraband', branch: 'law' },
+              advanceQuestId: 'kings_road_contraband'
+            }
+          },
+          {
+            id: 'turnin_ledger_law',
+            label: 'Here is the Corrupted Ledger, Captain.',
+            nextNodeId: 'aldric_law_complete',
+            condition: {
+              questId: 'kings_road_contraband',
+              status: 'in_progress',
+              stepIndex: 3,
+              requiresBranch: 'law',
+              requiresItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            },
+            effect: {
+              completeQuestId: 'kings_road_contraband',
+              deliverItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            }
+          },
           { id: 'aldric_bye', label: 'At your service, Captain.', close: true }
         ]
       },
@@ -444,6 +617,36 @@ export const NPCS_DATA: readonly NpcDef[] = [
         speaker: 'Captain Aldric',
         text: 'The raven seal is unbroken! You have done Oakhaven a great service. Wear the Oakhaven Signet with honor.',
         choices: [{ id: 'close_a_done', label: 'For Oakhaven!', close: true }]
+      },
+      aldric_law_pledge: {
+        id: 'aldric_law_pledge',
+        speaker: 'Captain Aldric',
+        text: 'You chose the Watch over coin? Wise judgment. Hand me the Corrupted Ledger so I can seal the indictments.',
+        choices: [
+          {
+            id: 'deliver_ledger_now',
+            label: 'Hand over the Corrupted Ledger now.',
+            nextNodeId: 'aldric_law_complete',
+            condition: {
+              questId: 'kings_road_contraband',
+              status: 'in_progress',
+              stepIndex: 3,
+              requiresBranch: 'law',
+              requiresItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            },
+            effect: {
+              completeQuestId: 'kings_road_contraband',
+              deliverItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            }
+          },
+          { id: 'close_a_pledge', label: 'I will return shortly.', close: true }
+        ]
+      },
+      aldric_law_complete: {
+        id: 'aldric_law_complete',
+        speaker: 'Captain Aldric',
+        text: 'Justice stands tall on the ramparts today. Take the Royal Seal Stamp, a Super Combat Potion, and the crown’s reward.',
+        choices: [{ id: 'close_a_law', label: 'Honor to Oakhaven.', close: true }]
       }
     }
   },
@@ -487,6 +690,258 @@ export const NPCS_DATA: readonly NpcDef[] = [
         speaker: 'Veylan',
         text: 'The raiders are scattered. Take down Skeleton Archers until the Sealed Dispatch drops, then carry it straight to Aldric.',
         choices: [{ id: 'close_v_hint', label: 'Got it.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'mirabel',
+    name: 'Lorekeeper Mirabel',
+    title: 'Keeper of Seals',
+    location: 'Keep Library',
+    description: 'Preserves Eldorian star-charts, shrine bindings, and arcane chronicles.',
+    initialNodeId: 'mirabel_root',
+    nodes: {
+      mirabel_root: {
+        id: 'mirabel_root',
+        speaker: 'Lorekeeper Mirabel',
+        text: 'The flooded stones beneath the Sunken Shrine hum again, adventurer. Something wakes below the moss.',
+        choices: [
+          {
+            id: 'start_shrine',
+            label: 'What troubles the Sunken Shrine?',
+            nextNodeId: 'mirabel_offer',
+            condition: { questId: 'sunken_shrine', status: 'not_started' }
+          },
+          {
+            id: 'choose_scholar',
+            label: '[Scholar · Magic 15] I will bind the ward with cosmic runes.',
+            nextNodeId: 'mirabel_scholar_brief',
+            condition: {
+              questId: 'sunken_shrine',
+              status: 'in_progress',
+              stepIndex: 2,
+              requiresSkill: { skill: 'magic', level: 15 }
+            },
+            effect: {
+              setQuestBranch: { questId: 'sunken_shrine', branch: 'scholar' },
+              advanceQuestId: 'sunken_shrine'
+            }
+          },
+          {
+            id: 'choose_warden',
+            label: '[Warden] I will recover the Sunken Shrine Relic by steel.',
+            nextNodeId: 'mirabel_warden_brief',
+            condition: {
+              questId: 'sunken_shrine',
+              status: 'in_progress',
+              stepIndex: 2
+            },
+            effect: {
+              setQuestBranch: { questId: 'sunken_shrine', branch: 'warden' },
+              advanceQuestId: 'sunken_shrine'
+            }
+          },
+          {
+            id: 'turnin_scholar',
+            label: 'I brought 2 Air Runes and 2 Cosmic Runes to bind the shrine.',
+            nextNodeId: 'mirabel_scholar_done',
+            condition: {
+              questId: 'sunken_shrine',
+              status: 'in_progress',
+              stepIndex: 3,
+              requiresBranch: 'scholar',
+              requiresItems: [
+                { itemId: 'air_rune', quantity: 2 },
+                { itemId: 'cosmic_rune', quantity: 2 }
+              ]
+            },
+            effect: {
+              completeQuestId: 'sunken_shrine',
+              deliverItems: [
+                { itemId: 'air_rune', quantity: 2 },
+                { itemId: 'cosmic_rune', quantity: 2 }
+              ]
+            }
+          },
+          {
+            id: 'turnin_warden',
+            label: 'I claimed the Sunken Shrine Relic from the Frost Wraith.',
+            nextNodeId: 'mirabel_warden_done',
+            condition: {
+              questId: 'sunken_shrine',
+              status: 'in_progress',
+              stepIndex: 3,
+              requiresBranch: 'warden',
+              requiresItems: [{ itemId: 'shrine_relic', quantity: 1 }]
+            },
+            effect: {
+              completeQuestId: 'sunken_shrine',
+              deliverItems: [{ itemId: 'shrine_relic', quantity: 1 }]
+            }
+          },
+          {
+            id: 'mirabel_remind',
+            label: 'Remind me what the shrine needs.',
+            nextNodeId: 'mirabel_hint',
+            condition: { questId: 'sunken_shrine', status: 'in_progress' }
+          },
+          { id: 'mirabel_bye', label: 'Farewell, Lorekeeper.', close: true }
+        ]
+      },
+      mirabel_offer: {
+        id: 'mirabel_offer',
+        speaker: 'Lorekeeper Mirabel',
+        text: 'Drive off 1 Dark Cultist at the shrine entrance first. Then return here to decide whether to re-bind the seal with runes or remove the relic outright.',
+        choices: [
+          {
+            id: 'accept_shrine',
+            label: 'I will break the cultist guard.',
+            nextNodeId: 'mirabel_hint',
+            effect: { startQuestId: 'sunken_shrine' }
+          },
+          { id: 'decline_shrine', label: 'Not today.', close: true }
+        ]
+      },
+      mirabel_scholar_brief: {
+        id: 'mirabel_scholar_brief',
+        speaker: 'Lorekeeper Mirabel',
+        text: 'A scholar’s touch! Gather 2 Air Runes and 2 Cosmic Runes so we may harmonize the ward safely.',
+        choices: [{ id: 'close_m_sch', label: 'I will fetch the runes.', close: true }]
+      },
+      mirabel_warden_brief: {
+        id: 'mirabel_warden_brief',
+        speaker: 'Lorekeeper Mirabel',
+        text: 'Bold and direct. Hunt a Frost Wraith inside the flooded vault, reclaim the Sunken Shrine Relic, and bring it to my desk.',
+        choices: [{ id: 'close_m_war', label: 'I will claim the relic.', close: true }]
+      },
+      mirabel_scholar_done: {
+        id: 'mirabel_scholar_done',
+        speaker: 'Lorekeeper Mirabel',
+        text: 'The runes settle like still water. Accept this Mystic Hat and our gratitude for preserving the ancient seal.',
+        choices: [{ id: 'close_m_sdone', label: 'May the ward hold.', close: true }]
+      },
+      mirabel_warden_done: {
+        id: 'mirabel_warden_done',
+        speaker: 'Lorekeeper Mirabel',
+        text: 'The astrolabe is silent at last. Take this Adamant Kiteshield from the keep armory—you earned every ounce of steel.',
+        choices: [{ id: 'close_m_wdone', label: 'Glad to help.', close: true }]
+      },
+      mirabel_hint: {
+        id: 'mirabel_hint',
+        speaker: 'Lorekeeper Mirabel',
+        text: 'Clear a Dark Cultist first, choose either the Scholar or Warden rite, and bring the required runes or relic back to me.',
+        choices: [{ id: 'close_m_hint', label: 'Understood.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'garrick',
+    name: 'Merchant Garrick',
+    title: 'Quartermaster',
+    location: 'Market Stall',
+    description: 'Trades tools, linen thread, feathers, and rare road shipments.',
+    initialNodeId: 'garrick_root',
+    nodes: {
+      garrick_root: {
+        id: 'garrick_root',
+        speaker: 'Merchant Garrick',
+        text: 'Prices swing sharp when bandits control the crossroads! Care to help clear my supply line?',
+        choices: [
+          {
+            id: 'start_contraband',
+            label: "What's happening on the King's Road?",
+            nextNodeId: 'garrick_offer',
+            condition: { questId: 'kings_road_contraband', status: 'not_started' }
+          },
+          {
+            id: 'choose_broker_branch',
+            label: '[Broker] I have the Corrupted Ledger — let us strike a private deal.',
+            nextNodeId: 'garrick_broker_pledge',
+            condition: {
+              questId: 'kings_road_contraband',
+              status: 'in_progress',
+              stepIndex: 2,
+              requiresItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            },
+            effect: {
+              setQuestBranch: { questId: 'kings_road_contraband', branch: 'broker' },
+              advanceQuestId: 'kings_road_contraband'
+            }
+          },
+          {
+            id: 'turnin_ledger_broker',
+            label: 'Here is the Corrupted Ledger for your vault.',
+            nextNodeId: 'garrick_broker_complete',
+            condition: {
+              questId: 'kings_road_contraband',
+              status: 'in_progress',
+              stepIndex: 3,
+              requiresBranch: 'broker',
+              requiresItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            },
+            effect: {
+              completeQuestId: 'kings_road_contraband',
+              deliverItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            }
+          },
+          {
+            id: 'garrick_remind',
+            label: 'Where were the smugglers spotted?',
+            nextNodeId: 'garrick_hint',
+            condition: { questId: 'kings_road_contraband', status: 'in_progress' }
+          },
+          { id: 'garrick_bye', label: 'Good trading, Garrick.', close: true }
+        ]
+      },
+      garrick_offer: {
+        id: 'garrick_offer',
+        speaker: 'Merchant Garrick',
+        text: "Two packs of Highway Bandits seized my cargo ledger along the King's Road. Thin their numbers, grab the Corrupted Ledger, and bring it to me—or to Captain Aldric if you prefer stiff ceremony.",
+        choices: [
+          {
+            id: 'accept_contraband',
+            label: "I'll deal with the Highway Bandits.",
+            nextNodeId: 'garrick_hint',
+            effect: { startQuestId: 'kings_road_contraband' }
+          },
+          { id: 'decline_contraband', label: 'Maybe later.', close: true }
+        ]
+      },
+      garrick_broker_pledge: {
+        id: 'garrick_broker_pledge',
+        speaker: 'Merchant Garrick',
+        text: 'Smart merchant instinct! Pass that ledger quietly to my ledger-box and I will pay far better than royal praise.',
+        choices: [
+          {
+            id: 'deliver_broker_now',
+            label: 'Hand over the Corrupted Ledger to Garrick.',
+            nextNodeId: 'garrick_broker_complete',
+            condition: {
+              questId: 'kings_road_contraband',
+              status: 'in_progress',
+              stepIndex: 3,
+              requiresBranch: 'broker',
+              requiresItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            },
+            effect: {
+              completeQuestId: 'kings_road_contraband',
+              deliverItems: [{ itemId: 'corrupted_ledger', quantity: 1 }]
+            }
+          },
+          { id: 'close_g_pledge', label: 'Give me a moment.', close: true }
+        ]
+      },
+      garrick_broker_complete: {
+        id: 'garrick_broker_complete',
+        speaker: 'Merchant Garrick',
+        text: 'Pleasure doing business! 850 crowns, an Emerald Ring, and two Healing Draughts—all clean and square.',
+        choices: [{ id: 'close_g_done', label: 'Fair deal.', close: true }]
+      },
+      garrick_hint: {
+        id: 'garrick_hint',
+        speaker: 'Merchant Garrick',
+        text: "Defeat 2 Highway Bandits on the King's Road to recover the Corrupted Ledger, then decide between me and Captain Aldric.",
+        choices: [{ id: 'close_g_hint', label: 'Understood.', close: true }]
       }
     }
   }

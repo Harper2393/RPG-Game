@@ -1,11 +1,14 @@
 import { ENEMIES_DATA, getEnemyDef } from '../data/enemiesData';
 import { NPCS_DATA } from '../data/questsData';
+import { SHOPS_DATA, getShopDef } from '../data/shopsData';
 import {
   COOKING_RECIPES_DATA,
+  CRAFTING_RECIPES_DATA,
   GATHERING_NODES_DATA,
   SMITHING_RECIPES_DATA,
   SPELLS_DATA,
   getCookingRecipeDef,
+  getCraftingRecipeDef,
   getGatheringNodeDef,
   getSmithingRecipeDef
 } from '../data/skillsData';
@@ -14,8 +17,10 @@ import { GameEngine } from '../engine/game';
 import { countItem, getItemDef } from '../engine/items';
 import { loadGame, resetSave, saveGame } from '../engine/persistence';
 import { DialogueView } from '../engine/quests';
+import { getShopBuyPrice, getShopSellPrice } from '../engine/shop';
 import {
   ALL_SKILLS,
+  BoostableSkillId,
   CombatStyle,
   EQUIPMENT_SLOTS,
   EquipmentSlot,
@@ -28,6 +33,8 @@ import { isPortraitViewport } from '../platform/orientation';
 
 export type RightPanelTab = 'inventory' | 'skills' | 'quests' | 'equipment';
 export type ActivityTab = 'combat' | 'gather' | 'artisan' | 'town';
+export type ArtisanSubTab = 'cooking' | 'smithing' | 'crafting';
+export type TownSubTab = 'npcs' | 'shops';
 
 export interface HudOptions {
   root: HTMLElement;
@@ -67,6 +74,8 @@ const SLOT_LABELS: Record<EquipmentSlot, string> = {
   ring: 'Ring'
 };
 
+const BOOSTABLE_SET = new Set<string>(['attack', 'strength', 'defence', 'ranged', 'magic']);
+
 export class HudController {
   private readonly root: HTMLElement;
   private readonly engine: GameEngine;
@@ -75,6 +84,9 @@ export class HudController {
 
   private activeRightTab: RightPanelTab = 'inventory';
   private activeActivityTab: ActivityTab = 'combat';
+  private activeArtisanSubTab: ArtisanSubTab = 'cooking';
+  private activeTownSubTab: TownSubTab = 'npcs';
+  private selectedShopId: string = SHOPS_DATA[0].id;
   private selectedInventorySlot: number | null = null;
   private activeDialogue: DialogueView | null = null;
   private statusMessage = '';
@@ -243,6 +255,44 @@ export class HudController {
         case 'stop-task':
           this.engine.stopTask();
           break;
+        case 'artisan-sub': {
+          const sub = target.getAttribute('data-id') as ArtisanSubTab | null;
+          if (sub) {
+            this.activeArtisanSubTab = sub;
+            this.renderActivityPanel();
+          }
+          break;
+        }
+        case 'town-sub': {
+          const sub = target.getAttribute('data-id') as TownSubTab | null;
+          if (sub) {
+            this.activeTownSubTab = sub;
+            this.renderActivityPanel();
+          }
+          break;
+        }
+        case 'select-shop': {
+          const shopId = target.getAttribute('data-id');
+          if (shopId) {
+            this.selectedShopId = shopId;
+            this.renderActivityPanel();
+          }
+          break;
+        }
+        case 'buy-item': {
+          const itemId = target.getAttribute('data-id');
+          if (itemId) {
+            this.engine.buyFromShop(this.selectedShopId, itemId, 1);
+          }
+          break;
+        }
+        case 'sell-slot': {
+          const idx = Number(target.getAttribute('data-slot'));
+          if (Number.isInteger(idx)) {
+            this.engine.sellToShop(this.selectedShopId, idx, 1);
+          }
+          break;
+        }
         case 'fight': {
           const enemyId = target.getAttribute('data-id');
           if (enemyId) this.engine.startCombat(enemyId);
@@ -274,6 +324,11 @@ export class HudController {
         case 'smith': {
           const recipeId = target.getAttribute('data-id');
           if (recipeId) this.engine.startSmithing(recipeId);
+          break;
+        }
+        case 'craft': {
+          const recipeId = target.getAttribute('data-id');
+          if (recipeId) this.engine.startCrafting(recipeId);
           break;
         }
         case 'talk-npc': {
@@ -323,6 +378,15 @@ export class HudController {
           }
           break;
         }
+        case 'drink-slot': {
+          if (this.selectedInventorySlot !== null) {
+            this.engine.drink(this.selectedInventorySlot);
+            if (!this.engine.state.inventory[this.selectedInventorySlot]) {
+              this.selectedInventorySlot = null;
+            }
+          }
+          break;
+        }
         case 'drop-slot': {
           if (this.selectedInventorySlot !== null) {
             this.engine.drop(this.selectedInventorySlot);
@@ -347,6 +411,11 @@ export class HudController {
   public setRightTab(tab: RightPanelTab): void {
     this.activeRightTab = tab;
     this.renderRightPanel();
+  }
+
+  public setActivityTab(tab: ActivityTab): void {
+    this.activeActivityTab = tab;
+    this.renderActivityPanel();
   }
 
   public updateViewportOrientation(width?: number, height?: number): boolean {
@@ -437,6 +506,10 @@ export class HudController {
       case 'smithing': {
         const recipe = getSmithingRecipeDef(task.recipeId);
         return recipe ? recipe.name : 'Smithing';
+      }
+      case 'crafting': {
+        const recipe = getCraftingRecipeDef(task.recipeId);
+        return recipe ? recipe.name : 'Crafting';
       }
     }
   }
@@ -559,38 +632,116 @@ export class HudController {
     }
 
     if (this.activeActivityTab === 'artisan') {
-      const cookCards = COOKING_RECIPES_DATA.map((r) => {
-        const active = state.activeTask.kind === 'cooking' && state.activeTask.recipeId === r.id;
-        const have = countItem(state.inventory, r.rawItemId);
+      const subBar = `
+        <div class="activity-subrow" data-role="artisan-subtabs">
+          <button type="button" class="btn-compact ${this.activeArtisanSubTab === 'cooking' ? 'is-active' : ''}" data-action="artisan-sub" data-id="cooking">Cooking</button>
+          <button type="button" class="btn-compact ${this.activeArtisanSubTab === 'smithing' ? 'is-active' : ''}" data-action="artisan-sub" data-id="smithing">Smithing</button>
+          <button type="button" class="btn-compact ${this.activeArtisanSubTab === 'crafting' ? 'is-active' : ''}" data-action="artisan-sub" data-id="crafting">Workbench</button>
+        </div>
+      `;
+      if (this.activeArtisanSubTab === 'cooking') {
+        const cookCards = COOKING_RECIPES_DATA.map((r) => {
+          const active = state.activeTask.kind === 'cooking' && state.activeTask.recipeId === r.id;
+          const have = countItem(state.inventory, r.rawItemId);
+          return `
+            <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="cook" data-id="${r.id}">
+              <span class="action-card-name">${escapeHtml(r.name)}</span>
+              <span class="action-card-meta">Cook Lv ${r.levelReq} · Own ${have}</span>
+            </button>
+          `;
+        }).join('');
+        this.activityBodyEl.innerHTML = `${subBar}<div class="action-grid">${cookCards}</div>`;
+        return;
+      }
+      if (this.activeArtisanSubTab === 'smithing') {
+        const smithCards = SMITHING_RECIPES_DATA.map((r) => {
+          const active = state.activeTask.kind === 'smithing' && state.activeTask.recipeId === r.id;
+          return `
+            <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="smith" data-id="${r.id}">
+              <span class="action-card-name">${escapeHtml(r.name)}</span>
+              <span class="action-card-meta">Smith Lv ${r.levelReq} · ${r.tier}</span>
+            </button>
+          `;
+        }).join('');
+        this.activityBodyEl.innerHTML = `${subBar}<div class="action-grid">${smithCards}</div>`;
+        return;
+      }
+      const craftCards = CRAFTING_RECIPES_DATA.map((r) => {
+        const active = state.activeTask.kind === 'crafting' && state.activeTask.recipeId === r.id;
         return `
-          <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="cook" data-id="${r.id}">
+          <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="craft" data-id="${r.id}">
             <span class="action-card-name">${escapeHtml(r.name)}</span>
-            <span class="action-card-meta">Cook Lv ${r.levelReq} · Own ${have}</span>
+            <span class="action-card-meta">Craft Lv ${r.levelReq} · ${r.category}</span>
           </button>
         `;
       }).join('');
-      const smithCards = SMITHING_RECIPES_DATA.map((r) => {
-        const active = state.activeTask.kind === 'smithing' && state.activeTask.recipeId === r.id;
-        return `
-          <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="smith" data-id="${r.id}">
-            <span class="action-card-name">${escapeHtml(r.name)}</span>
-            <span class="action-card-meta">Smith Lv ${r.levelReq} · ${r.kind}</span>
-          </button>
-        `;
-      }).join('');
-      this.activityBodyEl.innerHTML = `<div class="action-grid">${cookCards}${smithCards}</div>`;
+      this.activityBodyEl.innerHTML = `${subBar}<div class="action-grid" data-role="crafting-grid">${craftCards}</div>`;
       return;
     }
 
-    const npcCards = NPCS_DATA.map(
-      (npc) => `
-        <button type="button" class="action-card" data-action="talk-npc" data-id="${npc.id}">
-          <span class="action-card-name">${escapeHtml(npc.name)}</span>
-          <span class="action-card-meta">${escapeHtml(npc.title)} · ${escapeHtml(npc.location)}</span>
-        </button>
-      `
+    // Town tab: NPCs vs Shops
+    const townSubBar = `
+      <div class="activity-subrow" data-role="town-subtabs">
+        <button type="button" class="btn-compact ${this.activeTownSubTab === 'npcs' ? 'is-active' : ''}" data-action="town-sub" data-id="npcs">NPCs</button>
+        <button type="button" class="btn-compact ${this.activeTownSubTab === 'shops' ? 'is-active' : ''}" data-action="town-sub" data-id="shops">Shops</button>
+      </div>
+    `;
+    if (this.activeTownSubTab === 'npcs') {
+      const npcCards = NPCS_DATA.map(
+        (npc) => `
+          <button type="button" class="action-card" data-action="talk-npc" data-id="${npc.id}">
+            <span class="action-card-name">${escapeHtml(npc.name)}</span>
+            <span class="action-card-meta">${escapeHtml(npc.title)} · ${escapeHtml(npc.location)}</span>
+          </button>
+        `
+      ).join('');
+      this.activityBodyEl.innerHTML = `${townSubBar}<div class="action-grid">${npcCards}</div>`;
+      return;
+    }
+
+    const shopTabs = SHOPS_DATA.map(
+      (s) =>
+        `<button type="button" class="btn-compact ${this.selectedShopId === s.id ? 'is-active' : ''}" data-action="select-shop" data-id="${s.id}">${escapeHtml(s.ownerName)}</button>`
     ).join('');
-    this.activityBodyEl.innerHTML = `<div class="action-grid">${npcCards}</div>`;
+    const shop = getShopDef(this.selectedShopId) ?? SHOPS_DATA[0];
+    const buyRows = shop.stock
+      .map((entry) => {
+        const def = getItemDef(entry.itemId);
+        const price = getShopBuyPrice(shop.id, entry.itemId);
+        if (!def) return '';
+        return `
+          <button type="button" class="action-card shop-card" data-action="buy-item" data-id="${entry.itemId}">
+            <span class="action-card-name">${escapeHtml(def.name)}</span>
+            <span class="action-card-meta shop-price">Buy: ${price}g</span>
+          </button>
+        `;
+      })
+      .join('');
+    const sellRows = state.inventory
+      .map((slot, idx) => {
+        if (!slot) return '';
+        const def = getItemDef(slot.itemId);
+        if (!def) return '';
+        const sellPrice = getShopSellPrice(shop.id, slot.itemId);
+        if (sellPrice <= 0) return '';
+        return `
+          <button type="button" class="action-card shop-card" data-action="sell-slot" data-slot="${idx}">
+            <span class="action-card-name">${escapeHtml(def.name)}${slot.quantity > 1 ? ` ×${slot.quantity}` : ''}</span>
+            <span class="action-card-meta shop-sell">Sell 1: ${sellPrice}g</span>
+          </button>
+        `;
+      })
+      .filter(Boolean)
+      .join('');
+
+    this.activityBodyEl.innerHTML = `
+      ${townSubBar}
+      <div class="activity-subrow">${shopTabs}</div>
+      <div class="shop-section-label">${escapeHtml(shop.name)} — Stock</div>
+      <div class="action-grid" data-role="shop-buy-grid">${buyRows}</div>
+      <div class="shop-section-label">Sell from Inventory</div>
+      <div class="action-grid" data-role="shop-sell-grid">${sellRows || '<span class="inv-detail-desc">No sellable items in inventory.</span>'}</div>
+    `;
   }
 
   private renderEventLog(): void {
@@ -647,7 +798,7 @@ export class HudController {
 
     let detailHtml = `
       <div class="inv-detail-bar">
-        <span class="inv-detail-desc">Tap an item to equip, eat, or drop.</span>
+        <span class="inv-detail-desc">Tap an item to equip, eat, drink, or drop.</span>
       </div>
     `;
     if (this.selectedInventorySlot !== null) {
@@ -661,6 +812,7 @@ export class HudController {
             <div class="inv-detail-actions">
               <button type="button" class="btn-primary" data-action="equip-slot" ${def.slot ? '' : 'disabled'}>Equip</button>
               <button type="button" data-action="eat-slot" ${def.edible ? '' : 'disabled'}>Eat</button>
+              <button type="button" data-action="drink-slot" ${def.drinkable ? '' : 'disabled'}>Drink</button>
               <button type="button" class="btn-danger" data-action="drop-slot">Drop</button>
             </div>
           </div>
@@ -682,11 +834,15 @@ export class HudController {
       const s = state.skills[skillId];
       const pct = Math.round(levelProgress(s.xp) * 100);
       const next = Math.ceil(xpToNextLevel(s.xp));
+      const boost = BOOSTABLE_SET.has(skillId)
+        ? state.skillBoosts[skillId as BoostableSkillId]
+        : 0;
+      const boostLabel = boost !== 0 ? ` <span class="skill-boost">(${boost > 0 ? `+${boost}` : boost})</span>` : '';
       return `
         <div class="skill-row" data-skill="${skillId}">
           <div class="skill-row-top">
             <span class="skill-name">${escapeHtml(skillId)}</span>
-            <span class="skill-level">Lv ${s.level}</span>
+            <span class="skill-level">Lv ${s.level}${boostLabel}</span>
           </div>
           <div class="skill-row-top">
             <span class="skill-xp">${Math.floor(s.xp).toLocaleString()} XP</span>
@@ -711,6 +867,9 @@ export class HudController {
             : q.status === 'in_progress'
               ? 'In Progress'
               : 'Completed';
+        const branchPill = q.branch
+          ? `<span class="quest-branch">Path: ${escapeHtml(q.branch)}</span>`
+          : '';
         const stepsHtml = q.steps
           .map((step) => {
             const objText = step.objectives
@@ -730,6 +889,7 @@ export class HudController {
               <span class="quest-title">${escapeHtml(q.title)}</span>
               <span class="quest-status ${q.status}">${statusLabel}</span>
             </div>
+            ${branchPill}
             <div class="quest-summary">${escapeHtml(q.summary)}</div>
             <div class="quest-steps">${stepsHtml}</div>
             <div class="quest-rewards">Rewards: ${escapeHtml(q.rewardsSummary)}</div>

@@ -6,8 +6,10 @@ export type CombatSkillId =
   | 'ranged'
   | 'magic';
 
+export type BoostableSkillId = 'attack' | 'strength' | 'defence' | 'ranged' | 'magic';
+
 export type GatheringSkillId = 'woodcutting' | 'mining' | 'fishing';
-export type ArtisanSkillId = 'cooking' | 'smithing';
+export type ArtisanSkillId = 'cooking' | 'smithing' | 'crafting';
 
 export type SkillId = CombatSkillId | GatheringSkillId | ArtisanSkillId;
 
@@ -22,7 +24,8 @@ export const ALL_SKILLS: readonly SkillId[] = [
   'mining',
   'fishing',
   'cooking',
-  'smithing'
+  'smithing',
+  'crafting'
 ] as const;
 
 export const COMBAT_SKILLS: readonly CombatSkillId[] = [
@@ -34,12 +37,21 @@ export const COMBAT_SKILLS: readonly CombatSkillId[] = [
   'magic'
 ] as const;
 
+export const BOOSTABLE_SKILLS: readonly BoostableSkillId[] = [
+  'attack',
+  'strength',
+  'defence',
+  'ranged',
+  'magic'
+] as const;
+
 export interface SkillState {
   level: number;
   xp: number;
 }
 
 export type SkillsMap = Record<SkillId, SkillState>;
+export type SkillBoostsMap = Record<BoostableSkillId, number>;
 
 export type EquipmentSlot =
   | 'head'
@@ -85,7 +97,12 @@ export type CombatStyle =
 
 export type AttackCategory = 'melee' | 'ranged' | 'magic';
 
-export type SpellId = 'wind_strike' | 'water_bolt' | 'fire_blast';
+export type SpellId =
+  | 'wind_strike'
+  | 'water_bolt'
+  | 'fire_blast'
+  | 'earth_wave'
+  | 'eldorian_surge';
 
 export type ItemCategory =
   | 'currency'
@@ -95,11 +112,12 @@ export type ItemCategory =
   | 'tool'
   | 'resource'
   | 'food'
+  | 'potion'
   | 'rune'
   | 'quest'
   | 'misc';
 
-export type ToolKind = 'axe' | 'pickaxe' | 'net' | 'rod' | 'lobster_pot';
+export type ToolKind = 'axe' | 'pickaxe' | 'net' | 'rod' | 'lobster_pot' | 'chisel' | 'needle';
 
 export interface ItemDef {
   id: string;
@@ -116,6 +134,8 @@ export interface ItemDef {
   bonuses?: Partial<EquipmentBonuses>;
   healAmount?: number;
   edible?: boolean;
+  drinkable?: boolean;
+  potionBoosts?: Partial<Record<BoostableSkillId, number>>;
   toolKind?: ToolKind;
   toolTier?: number;
   allowedAmmoIds?: readonly string[];
@@ -170,7 +190,6 @@ export interface ActiveCombatState {
   playerCooldownTicks: number;
   enemyCooldownTicks: number;
   respawnDelayTicks: number;
-  outOfSupplyWarning?: string;
 }
 
 export type GatheringSkillNodeKind = 'woodcutting' | 'mining' | 'fishing';
@@ -216,7 +235,35 @@ export interface SmithingRecipeDef {
   ingredients: readonly Ingredient[];
   outputItemId: string;
   outputQuantity: number;
-  tier: 'bronze' | 'iron' | 'steel' | 'mithril';
+  tier: 'bronze' | 'iron' | 'silver' | 'steel' | 'mithril' | 'gold' | 'adamant' | 'rune';
+}
+
+export interface CraftingRecipeDef {
+  id: string;
+  name: string;
+  category: 'leather' | 'gem' | 'jewelry' | 'fletching' | 'magic';
+  levelReq: number;
+  xp: number;
+  ticks: number;
+  requiredTool?: ToolKind;
+  ingredients: readonly Ingredient[];
+  outputItemId: string;
+  outputQuantity: number;
+}
+
+export interface ShopStockEntry {
+  itemId: string;
+}
+
+export interface ShopDef {
+  id: string;
+  name: string;
+  ownerName: string;
+  description: string;
+  location: string;
+  buyMultiplier: number;
+  sellMultiplier: number;
+  stock: readonly ShopStockEntry[];
 }
 
 export interface SpellDef {
@@ -234,7 +281,8 @@ export type ActiveTask =
   | { kind: 'combat'; enemyId: string; ticksElapsed: number; ticksRequired: number }
   | { kind: 'gathering'; nodeId: string; ticksElapsed: number; ticksRequired: number }
   | { kind: 'cooking'; recipeId: string; ticksElapsed: number; ticksRequired: number }
-  | { kind: 'smithing'; recipeId: string; ticksElapsed: number; ticksRequired: number };
+  | { kind: 'smithing'; recipeId: string; ticksElapsed: number; ticksRequired: number }
+  | { kind: 'crafting'; recipeId: string; ticksElapsed: number; ticksRequired: number };
 
 export type QuestStatus = 'not_started' | 'in_progress' | 'completed';
 
@@ -265,6 +313,7 @@ export interface QuestDef {
   giverNpcId: string;
   steps: readonly QuestStepDef[];
   rewards: QuestRewardDef;
+  branchRewards?: Record<string, QuestRewardDef>;
 }
 
 export interface QuestProgressState {
@@ -272,6 +321,7 @@ export interface QuestProgressState {
   stepIndex: number;
   stepKillBaseline: Record<string, number>;
   rewardClaimed: boolean;
+  branch?: string;
 }
 
 export interface DialogueChoiceEffect {
@@ -279,6 +329,7 @@ export interface DialogueChoiceEffect {
   advanceQuestId?: string;
   completeQuestId?: string;
   deliverItems?: readonly Ingredient[];
+  setQuestBranch?: { questId: string; branch: string };
 }
 
 export interface DialogueCondition {
@@ -287,6 +338,8 @@ export interface DialogueCondition {
   stepIndex?: number;
   requiresItems?: readonly Ingredient[];
   requiresKills?: { enemyId: string; count: number };
+  requiresBranch?: string;
+  requiresSkill?: { skill: SkillId; level: number };
 }
 
 export interface DialogueChoiceDef {
@@ -322,7 +375,8 @@ export type GameEventKind =
   | 'skill'
   | 'quest'
   | 'warning'
-  | 'heal';
+  | 'heal'
+  | 'shop';
 
 export interface GameEvent {
   id: number;
@@ -336,6 +390,7 @@ export interface GameStats {
   totalCooked: number;
   totalBurnt: number;
   totalSmithed: number;
+  totalCrafted: number;
   totalDeaths: number;
   totalDamageDealt: number;
 }
@@ -345,8 +400,10 @@ export interface GameState {
   location: string;
   tickCount: number;
   skills: SkillsMap;
+  skillBoosts: SkillBoostsMap;
   currentHp: number;
   eatCooldownTicks: number;
+  potionCooldownTicks: number;
   combatStyle: CombatStyle;
   selectedSpell: SpellId;
   inventory: (InventorySlot | null)[];

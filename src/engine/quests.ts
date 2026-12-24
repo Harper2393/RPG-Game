@@ -107,9 +107,12 @@ export function completeQuest(state: GameState, questId: string): { ok: boolean;
     return { ok: false, reason: 'Quest already completed and rewarded.' };
   }
 
+  const reward = progress.branch
+    ? (quest.branchRewards?.[progress.branch] ?? quest.rewards)
+    : quest.rewards;
   const rewardEntries = [
-    ...(quest.rewards.coins > 0 ? [{ itemId: 'coins', quantity: quest.rewards.coins }] : []),
-    ...quest.rewards.items
+    ...(reward.coins > 0 ? [{ itemId: 'coins', quantity: reward.coins }] : []),
+    ...reward.items
   ];
   if (rewardEntries.length > 0 && !canFitItems(state.inventory, rewardEntries)) {
     const reason = 'Free inventory space to receive quest rewards.';
@@ -121,10 +124,10 @@ export function completeQuest(state: GameState, questId: string): { ok: boolean;
   progress.stepIndex = quest.steps.length - 1;
   progress.rewardClaimed = true;
 
-  if (quest.rewards.coins > 0) {
-    addItem(state.inventory, 'coins', quest.rewards.coins);
+  if (reward.coins > 0) {
+    addItem(state.inventory, 'coins', reward.coins);
   }
-  for (const [skillKey, xp] of Object.entries(quest.rewards.xp)) {
+  for (const [skillKey, xp] of Object.entries(reward.xp)) {
     if (xp && xp > 0) {
       const xpRes = grantSkillXp(state.skills, skillKey as SkillId, xp);
       if (xpRes.leveledUp) {
@@ -132,14 +135,15 @@ export function completeQuest(state: GameState, questId: string): { ok: boolean;
       }
     }
   }
-  for (const item of quest.rewards.items) {
+  for (const item of reward.items) {
     addItem(state.inventory, item.itemId, item.quantity);
   }
 
+  const branchNote = progress.branch ? ` (${progress.branch} path)` : '';
   logEvent(
     state,
     'quest',
-    `Completed quest: ${quest.title}! Received ${quest.rewards.coins} Gold.`
+    `Completed quest: ${quest.title}${branchNote}! Received ${reward.coins} Gold.`
   );
   return { ok: true };
 }
@@ -174,6 +178,13 @@ export function matchesDialogueCondition(
   if (progress.status !== condition.status) return false;
   if (condition.stepIndex !== undefined && progress.stepIndex !== condition.stepIndex) {
     return false;
+  }
+  if (condition.requiresBranch !== undefined && progress.branch !== condition.requiresBranch) {
+    return false;
+  }
+  if (condition.requiresSkill) {
+    const skillState = state.skills[condition.requiresSkill.skill];
+    if (!skillState || skillState.level < condition.requiresSkill.level) return false;
   }
   if (condition.requiresItems && !hasItems(state.inventory, condition.requiresItems)) {
     return false;
@@ -263,12 +274,18 @@ export function chooseDialogueOption(
           };
         }
         if (quest) {
+          const activeBranch =
+            effect.setQuestBranch?.questId === quest.id
+              ? effect.setQuestBranch.branch
+              : progress.branch;
+          const reward = activeBranch
+            ? (quest.branchRewards?.[activeBranch] ?? quest.rewards)
+            : quest.rewards;
           const rewardEntries = [
-            ...(quest.rewards.coins > 0 ? [{ itemId: 'coins', quantity: quest.rewards.coins }] : []),
-            ...quest.rewards.items
+            ...(reward.coins > 0 ? [{ itemId: 'coins', quantity: reward.coins }] : []),
+            ...reward.items
           ];
           if (rewardEntries.length > 0) {
-            // Simulate inventory after delivery
             const tempInv = state.inventory.map((s) => (s ? { ...s } : null));
             removeItems(tempInv, effect.deliverItems);
             if (!canFitItems(tempInv, rewardEntries)) {
@@ -287,6 +304,15 @@ export function chooseDialogueOption(
       removeItems(state.inventory, effect.deliverItems);
     }
 
+    if (effect.setQuestBranch) {
+      const progress = ensureQuestProgress(state, effect.setQuestBranch.questId);
+      progress.branch = effect.setQuestBranch.branch;
+      logEvent(
+        state,
+        'quest',
+        `Quest path chosen: ${effect.setQuestBranch.branch}.`
+      );
+    }
     if (effect.startQuestId) {
       startQuest(state, effect.startQuestId);
     }
@@ -329,6 +355,7 @@ export interface QuestJournalEntry {
   summary: string;
   giverName: string;
   status: QuestStatus;
+  branch?: string;
   currentStepIndex: number;
   steps: JournalStepEntry[];
   rewardsSummary: string;
@@ -402,13 +429,16 @@ export function getQuestJournal(state: GameState): QuestJournalEntry[] {
       };
     });
 
-    const xpParts = Object.entries(quest.rewards.xp).map(
+    const activeReward = progress.branch
+      ? (quest.branchRewards?.[progress.branch] ?? quest.rewards)
+      : quest.rewards;
+    const xpParts = Object.entries(activeReward.xp).map(
       ([skill, amount]) => `+${amount} ${skill.charAt(0).toUpperCase() + skill.slice(1)} XP`
     );
-    const itemParts = quest.rewards.items.map(
+    const itemParts = activeReward.items.map(
       (i) => `${i.quantity}x ${getItemDef(i.itemId)?.name ?? i.itemId}`
     );
-    const rewardChunks = [`${quest.rewards.coins} Gold`, ...xpParts, ...itemParts];
+    const rewardChunks = [`${activeReward.coins} Gold`, ...xpParts, ...itemParts];
 
     return {
       id: quest.id,
@@ -416,6 +446,7 @@ export function getQuestJournal(state: GameState): QuestJournalEntry[] {
       summary: quest.summary,
       giverName: giver?.name ?? quest.giverNpcId,
       status: progress.status,
+      branch: progress.branch,
       currentStepIndex: progress.stepIndex,
       steps,
       rewardsSummary: rewardChunks.join(', ')

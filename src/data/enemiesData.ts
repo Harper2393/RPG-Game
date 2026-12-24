@@ -123,6 +123,192 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
     ],
     location: 'Ironcrag Outpost',
     color: '#5a6069'
+  },
+  {
+    id: 'dire_wolf',
+    name: 'Dire Wolf',
+    combatLevel: 18,
+    maxHp: 24,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    stats: { attack: 16, strength: 14, defence: 14, ranged: 1, magic: 1 },
+    bonuses: {
+      attackBonus: 8,
+      strengthBonus: 6,
+      meleeDefence: 8,
+      rangedDefence: 10,
+      magicDefence: 2
+    },
+    loot: [
+      { itemId: 'wolf_pelt', minQty: 1, maxQty: 1, chance: 0.8 },
+      { itemId: 'coins', minQty: 14, maxQty: 36, chance: 0.85 },
+      { itemId: 'feather', minQty: 5, maxQty: 12, chance: 0.45 },
+      { itemId: 'uncut_sapphire', minQty: 1, maxQty: 1, chance: 0.18 },
+      { itemId: 'boar_hide', minQty: 1, maxQty: 1, chance: 0.12 }
+    ],
+    location: 'Whisperwood Edge',
+    color: '#6e6a63'
+  },
+  {
+    id: 'highway_bandit',
+    name: 'Highway Bandit',
+    combatLevel: 29,
+    maxHp: 38,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    stats: { attack: 24, strength: 22, defence: 20, ranged: 10, magic: 1 },
+    bonuses: {
+      attackBonus: 14,
+      strengthBonus: 12,
+      meleeDefence: 14,
+      rangedDefence: 12,
+      magicDefence: 4
+    },
+    loot: [
+      { itemId: 'coins', minQty: 32, maxQty: 78, chance: 0.95 },
+      { itemId: 'corrupted_ledger', minQty: 1, maxQty: 1, chance: 0.45 },
+      { itemId: 'boar_hide', minQty: 1, maxQty: 1, chance: 0.4 },
+      { itemId: 'thread', minQty: 2, maxQty: 5, chance: 0.35 },
+      { itemId: 'attack_potion', minQty: 1, maxQty: 1, chance: 0.2 },
+      { itemId: 'steel_dagger', minQty: 1, maxQty: 1, chance: 0.1 }
+    ],
+    location: 'King’s Road',
+    color: '#6e4736'
+  },
+  {
+    id: 'mire_serpent',
+    name: 'Mire Serpent',
+    combatLevel: 41,
+    maxHp: 52,
+    attackSpeedTicks: 4,
+    attackCategory: 'ranged',
+    stats: { attack: 26, strength: 24, defence: 30, ranged: 34, magic: 18 },
+    bonuses: {
+      attackBonus: 20,
+      strengthBonus: 18,
+      meleeDefence: 22,
+      rangedDefence: 28,
+      magicDefence: 18
+    },
+    loot: [
+      { itemId: 'coins', minQty: 55, maxQty: 120, chance: 0.95 },
+      { itemId: 'raw_salmon', minQty: 1, maxQty: 2, chance: 0.45 },
+      { itemId: 'uncut_emerald', minQty: 1, maxQty: 1, chance: 0.24 },
+      { itemId: 'nature_rune', minQty: 3, maxQty: 7, chance: 0.4 },
+      { itemId: 'cosmic_rune', minQty: 2, maxQty: 6, chance: 0.35 },
+      { itemId: 'healing_draught', minQty: 1, maxQty: 1, chance: 0.2 }
+    ],
+    location: 'Saltmere Fen',
+    color: '#3f5f46'
+  },
+  {
+    id: 'frost_wraith',
+    name: 'Frost Wraith',
+    combatLevel: 56,
+    maxHp: 74,
+    attackSpeedTicks: 5,
+    attackCategory: 'magic',
+    stats: { attack: 32, strength: 28, defence: 40, ranged: 22, magic: 48 },
+    bonuses: {
+      attackBonus: 32,
+      strengthBonus: 26,
+      meleeDefence: 32,
+      rangedDefence: 38,
+      magicDefence: 44
+    },
+    loot: [
+      { itemId: 'coins', minQty: 95, maxQty: 210, chance: 0.95 },
+      { itemId: 'shrine_relic', minQty: 1, maxQty: 1, chance: 0.45 },
+      { itemId: 'death_rune', minQty: 4, maxQty: 9, chance: 0.42 },
+      { itemId: 'law_rune', minQty: 3, maxQty: 6, chance: 0.35 },
+      { itemId: 'uncut_ruby', minQty: 1, maxQty: 1, chance: 0.22 },
+      { itemId: 'magic_potion', minQty: 1, maxQty: 1, chance: 0.18 },
+      { itemId: 'mystic_hat', minQty: 1, maxQty: 1, chance: 0.08 }
+    ],
+    location: 'Sunken Shrine',
+    color: '#5a7882'
+  },
+  {
+    id: 'adamant_golem',
+    name: 'Adamant Golem',
+    combatLevel: 68,
+    maxHp: 96,
+    attackSpeedTicks: 5,
+    attackCategory: 'melee',
+    stats: { attack: 52, strength: 54, defence: 58, ranged: 16, magic: 18 },
+    bonuses: {
+      attackBonus: 38,
+      strengthBonus: 36,
+      meleeDefence: 54,
+      rangedDefence: 48,
+      magicDefence: 20
+    },
+    loot: [
+      { itemId: 'coins', minQty: 140, maxQty: 310, chance: 1.0 },
+      { itemId: 'adamantite_ore', minQty: 1, maxQty: 2, chance: 0.5 },
+      { itemId: 'adamant_bar', minQty: 1, maxQty: 1, chance: 0.25 },
+      { itemId: 'adamant_arrow', minQty: 8, maxQty: 20, chance: 0.35 },
+      { itemId: 'uncut_diamond', minQty: 1, maxQty: 1, chance: 0.16 },
+      { itemId: 'super_combat_potion', minQty: 1, maxQty: 1, chance: 0.15 },
+      { itemId: 'adamant_helm', minQty: 1, maxQty: 1, chance: 0.09 }
+    ],
+    location: 'Deepcrag Cavern',
+    color: '#3f5b48'
+  },
+  {
+    id: 'cinder_wyrm',
+    name: 'Cinder Wyrm',
+    combatLevel: 82,
+    maxHp: 122,
+    attackSpeedTicks: 4,
+    attackCategory: 'ranged',
+    stats: { attack: 60, strength: 58, defence: 64, ranged: 68, magic: 42 },
+    bonuses: {
+      attackBonus: 46,
+      strengthBonus: 44,
+      meleeDefence: 56,
+      rangedDefence: 62,
+      magicDefence: 44
+    },
+    loot: [
+      { itemId: 'coins', minQty: 220, maxQty: 460, chance: 1.0 },
+      { itemId: 'wyrm_hide', minQty: 1, maxQty: 2, chance: 0.72 },
+      { itemId: 'fire_rune', minQty: 12, maxQty: 28, chance: 0.5 },
+      { itemId: 'blood_rune', minQty: 5, maxQty: 12, chance: 0.38 },
+      { itemId: 'rune_arrow', minQty: 8, maxQty: 18, chance: 0.3 },
+      { itemId: 'ruby_ring', minQty: 1, maxQty: 1, chance: 0.1 },
+      { itemId: 'adamant_scimitar', minQty: 1, maxQty: 1, chance: 0.08 }
+    ],
+    location: 'Ashen Caldera',
+    color: '#8f4328'
+  },
+  {
+    id: 'elder_runelord',
+    name: 'Elder Runelord',
+    combatLevel: 96,
+    maxHp: 150,
+    attackSpeedTicks: 5,
+    attackCategory: 'magic',
+    stats: { attack: 64, strength: 60, defence: 72, ranged: 50, magic: 82 },
+    bonuses: {
+      attackBonus: 56,
+      strengthBonus: 52,
+      meleeDefence: 62,
+      rangedDefence: 66,
+      magicDefence: 74
+    },
+    loot: [
+      { itemId: 'coins', minQty: 360, maxQty: 720, chance: 1.0 },
+      { itemId: 'runite_ore', minQty: 1, maxQty: 1, chance: 0.45 },
+      { itemId: 'rune_bar', minQty: 1, maxQty: 1, chance: 0.28 },
+      { itemId: 'blood_rune', minQty: 8, maxQty: 18, chance: 0.55 },
+      { itemId: 'death_rune', minQty: 8, maxQty: 18, chance: 0.5 },
+      { itemId: 'elder_elixir', minQty: 1, maxQty: 1, chance: 0.2 },
+      { itemId: 'rune_sword', minQty: 1, maxQty: 1, chance: 0.09 },
+      { itemId: 'eldorian_staff', minQty: 1, maxQty: 1, chance: 0.07 }
+    ],
+    location: 'Highgate Sanctum',
+    color: '#34585c'
   }
 ];
 

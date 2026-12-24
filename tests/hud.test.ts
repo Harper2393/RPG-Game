@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/engine/game';
-import { addItem, countItem } from '../src/engine/items';
+import { addItem, countItem, findItemSlot } from '../src/engine/items';
 import { SAVE_KEY, createMemoryStorage } from '../src/engine/persistence';
 import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/orientation';
 import { HudController } from '../src/ui/HudController';
 
 describe('Forced-Landscape HUD, Tabs, Persistence Wiring & Orientation', () => {
-  it('renders all 4 right-panel tabs with expected content in jsdom', () => {
+  it('renders all 4 right-panel tabs with expected content (28 slots, 12 skills, 5 quests, 8 equipment slots)', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
@@ -17,13 +17,14 @@ describe('Forced-Landscape HUD, Tabs, Persistence Wiring & Orientation', () => {
     // Default tab: Inventory (28 slots)
     expect(root.querySelectorAll('.inv-slot').length).toBe(28);
 
-    // Skills tab (11 skills)
+    // Skills tab (12 skills including Crafting)
     (root.querySelector('button[data-tab="skills"]') as HTMLButtonElement).click();
-    expect(root.querySelectorAll('.skill-row').length).toBe(11);
+    expect(root.querySelectorAll('.skill-row').length).toBe(12);
+    expect(root.querySelector('[data-skill="crafting"]')).not.toBeNull();
 
-    // Quests tab (3 multi-step quests)
+    // Quests tab (5 multi-step quests)
     (root.querySelector('button[data-tab="quests"]') as HTMLButtonElement).click();
-    expect(root.querySelectorAll('.quest-card').length).toBe(3);
+    expect(root.querySelectorAll('.quest-card').length).toBe(5);
 
     // Equipment tab (8 slots + combat bonuses)
     (root.querySelector('button[data-tab="equipment"]') as HTMLButtonElement).click();
@@ -61,6 +62,39 @@ describe('Forced-Landscape HUD, Tabs, Persistence Wiring & Orientation', () => {
     expect(storage.getItem(SAVE_KEY)).toBeNull();
     expect(countItem(engine.state.inventory, 'coins')).toBe(50);
     expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Reset');
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('wires Drink potion button, Artisan Workbench crafting tab, and Town Shops UI', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const engine = new GameEngine();
+    const hud = new HudController({ root, engine, storage: createMemoryStorage() });
+
+    // Drink potion from Inventory tab
+    addItem(engine.state.inventory, 'attack_potion', 1);
+    hud.renderAll();
+    const potIdx = findItemSlot(engine.state.inventory, 'attack_potion');
+    (root.querySelector(`button[data-action="select-slot"][data-slot="${potIdx}"]`) as HTMLButtonElement).click();
+    const drinkBtn = root.querySelector('button[data-action="drink-slot"]') as HTMLButtonElement;
+    expect(drinkBtn.disabled).toBe(false);
+    drinkBtn.click();
+    expect(engine.state.skillBoosts.attack).toBe(4);
+
+    // Artisan -> Workbench (Crafting recipes)
+    (root.querySelector('button[data-activity-tab="artisan"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-action="artisan-sub"][data-id="crafting"]') as HTMLButtonElement).click();
+    expect(root.querySelector('[data-role="crafting-grid"]')?.children.length).toBeGreaterThan(10);
+
+    // Town -> Shops -> Buy needle
+    (root.querySelector('button[data-activity-tab="town"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-action="town-sub"][data-id="shops"]') as HTMLButtonElement).click();
+    const coinsBefore = countItem(engine.state.inventory, 'coins');
+    (root.querySelector('button[data-action="buy-item"][data-id="needle"]') as HTMLButtonElement).click();
+    expect(countItem(engine.state.inventory, 'needle')).toBe(1);
+    expect(countItem(engine.state.inventory, 'coins')).toBeLessThan(coinsBefore);
 
     hud.dispose();
     root.remove();

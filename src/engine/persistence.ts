@@ -5,16 +5,18 @@ import { INVENTORY_SIZE, createEmptyInventory, isValidItemId } from './items';
 import { createInitialGameState, createInitialQuests } from './state';
 import {
   ALL_SKILLS,
+  BOOSTABLE_SKILLS,
   CombatStyle,
   EQUIPMENT_SLOTS,
   GameState,
   InventorySlot,
   QuestProgressState,
   QuestStatus,
+  SkillBoostsMap,
   SpellId,
   StorageLike
 } from './types';
-import { MAX_XP, levelForXp } from './xp';
+import { MAX_XP, createEmptySkillBoosts, levelForXp } from './xp';
 
 export const SAVE_KEY = 'eldoria_rpg_save_v1';
 export const SAVE_VERSION = 1;
@@ -43,6 +45,7 @@ export interface SavePayloadV1 {
   location: string;
   tickCount: number;
   skills: GameState['skills'];
+  skillBoosts?: SkillBoostsMap;
   currentHp: number;
   combatStyle: CombatStyle;
   selectedSpell: SpellId;
@@ -96,6 +99,7 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     location: state.location,
     tickCount: state.tickCount,
     skills: structuredClone(state.skills),
+    skillBoosts: structuredClone(state.skillBoosts),
     currentHp: state.currentHp,
     combatStyle: state.combatStyle,
     selectedSpell: state.selectedSpell,
@@ -137,6 +141,11 @@ export function validateSaveData(raw: unknown):
   const base = createInitialGameState(raw.playerName);
   for (const skillId of ALL_SKILLS) {
     const entry = raw.skills[skillId];
+    // Backwards-compatible default for crafting in older v1 saves
+    if (entry === undefined && skillId === 'crafting') {
+      base.skills.crafting = { level: 1, xp: 0 };
+      continue;
+    }
     if (!isPlainObject(entry) || !isFiniteNonNegative(entry.xp) || entry.xp > MAX_XP) {
       return { ok: false, error: `Invalid skill entry for "${skillId}".` };
     }
@@ -150,6 +159,21 @@ export function validateSaveData(raw: unknown):
       return { ok: false, error: `Invalid level for "${skillId}".` };
     }
     base.skills[skillId] = { xp: entry.xp, level: recomputedLevel };
+  }
+
+  const skillBoosts = createEmptySkillBoosts();
+  if (raw.skillBoosts !== undefined) {
+    if (!isPlainObject(raw.skillBoosts)) {
+      return { ok: false, error: 'Invalid skillBoosts map.' };
+    }
+    for (const skill of BOOSTABLE_SKILLS) {
+      const val = raw.skillBoosts[skill];
+      if (val === undefined) continue;
+      if (typeof val !== 'number' || !Number.isFinite(val)) {
+        return { ok: false, error: `Invalid boost value for "${skill}".` };
+      }
+      skillBoosts[skill] = Math.trunc(val);
+    }
   }
 
   if (typeof raw.currentHp !== 'number' || !Number.isFinite(raw.currentHp) || raw.currentHp < 0) {
@@ -220,6 +244,9 @@ export function validateSaveData(raw: unknown):
     ) {
       return { ok: false, error: `Invalid quest state for "${quest.id}".` };
     }
+    if (qEntry.branch !== undefined && typeof qEntry.branch !== 'string') {
+      return { ok: false, error: `Invalid quest branch for "${quest.id}".` };
+    }
     const baseline: Record<string, number> = {};
     if (isPlainObject(qEntry.stepKillBaseline)) {
       for (const [enemyId, count] of Object.entries(qEntry.stepKillBaseline)) {
@@ -233,7 +260,8 @@ export function validateSaveData(raw: unknown):
       status: qEntry.status as QuestStatus,
       stepIndex: Math.floor(qEntry.stepIndex),
       stepKillBaseline: baseline,
-      rewardClaimed: qEntry.rewardClaimed
+      rewardClaimed: qEntry.rewardClaimed,
+      ...(typeof qEntry.branch === 'string' ? { branch: qEntry.branch } : {})
     };
   }
 
@@ -256,6 +284,7 @@ export function validateSaveData(raw: unknown):
     totalCooked: isFiniteNonNegative(raw.stats.totalCooked) ? Math.floor(raw.stats.totalCooked) : 0,
     totalBurnt: isFiniteNonNegative(raw.stats.totalBurnt) ? Math.floor(raw.stats.totalBurnt) : 0,
     totalSmithed: isFiniteNonNegative(raw.stats.totalSmithed) ? Math.floor(raw.stats.totalSmithed) : 0,
+    totalCrafted: isFiniteNonNegative(raw.stats.totalCrafted) ? Math.floor(raw.stats.totalCrafted) : 0,
     totalDeaths: isFiniteNonNegative(raw.stats.totalDeaths) ? Math.floor(raw.stats.totalDeaths) : 0,
     totalDamageDealt: isFiniteNonNegative(raw.stats.totalDamageDealt)
       ? Math.floor(raw.stats.totalDamageDealt)
@@ -275,6 +304,7 @@ export function validateSaveData(raw: unknown):
       location: raw.location,
       tickCount: Math.floor(raw.tickCount),
       skills: base.skills,
+      skillBoosts,
       currentHp: clampedHp,
       combatStyle: raw.combatStyle as CombatStyle,
       selectedSpell: raw.selectedSpell as SpellId,
@@ -348,6 +378,7 @@ export function loadGame(storage: StorageLike): LoadResult {
   fresh.location = p.location;
   fresh.tickCount = p.tickCount;
   fresh.skills = p.skills;
+  fresh.skillBoosts = p.skillBoosts ?? createEmptySkillBoosts();
   fresh.currentHp = p.currentHp;
   fresh.combatStyle = p.combatStyle;
   fresh.selectedSpell = p.selectedSpell;

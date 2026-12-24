@@ -5,6 +5,7 @@ import { addItem, getItemDef, hasItems, logEvent, removeItems } from './items';
 import { refreshQuestAutoSteps } from './quests';
 import {
   AttackCategory,
+  BOOSTABLE_SKILLS,
   CombatStyle,
   EnemyDef,
   GameState,
@@ -15,10 +16,20 @@ import { grantSkillXp, roundXp } from './xp';
 
 export const TICK_MS = 600;
 export const EAT_COOLDOWN_TICKS = 3;
+export const POTION_COOLDOWN_TICKS = 3;
+export const BOOST_DECAY_INTERVAL_TICKS = 25;
 export const ENEMY_RESPAWN_TICKS = 3;
 
-export function calculateEffectiveLevel(level: number, stanceBonus: number): number {
-  return Math.max(1, Math.floor(level) + Math.floor(stanceBonus) + 8);
+export function calculateEffectiveLevel(level: number, stanceBonus: number, boost = 0): number {
+  return Math.max(1, Math.floor(level) + Math.floor(boost) + Math.floor(stanceBonus) + 8);
+}
+
+export function decaySkillBoosts(state: GameState): void {
+  for (const skill of BOOSTABLE_SKILLS) {
+    const val = state.skillBoosts[skill];
+    if (val > 0) state.skillBoosts[skill] = val - 1;
+    else if (val < 0) state.skillBoosts[skill] = val + 1;
+  }
 }
 
 export function calculateAttackRoll(effectiveLevel: number, equipmentBonus: number): number {
@@ -142,6 +153,87 @@ export function eatFood(state: GameState, slotIndex: number): EatResult {
   return { ok: true, healed, newHp: nextHp };
 }
 
+export interface DrinkResult {
+  ok: boolean;
+  healed: number;
+  newHp: number;
+  boostsApplied: Partial<Record<(typeof BOOSTABLE_SKILLS)[number], number>>;
+  reason?: string;
+}
+
+export function drinkPotion(state: GameState, slotIndex: number): DrinkResult {
+  if (state.potionCooldownTicks > 0) {
+    const reason = `Wait ${state.potionCooldownTicks} tick(s) before drinking another potion.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, healed: 0, newHp: state.currentHp, boostsApplied: {}, reason };
+  }
+  if (slotIndex < 0 || slotIndex >= state.inventory.length) {
+    return {
+      ok: false,
+      healed: 0,
+      newHp: state.currentHp,
+      boostsApplied: {},
+      reason: 'Invalid inventory slot.'
+    };
+  }
+  const slot = state.inventory[slotIndex];
+  if (!slot) {
+    return {
+      ok: false,
+      healed: 0,
+      newHp: state.currentHp,
+      boostsApplied: {},
+      reason: 'Inventory slot is empty.'
+    };
+  }
+  const def = getItemDef(slot.itemId);
+  if (!def || def.category !== 'potion' || !def.drinkable) {
+    const reason = `${def?.name ?? 'That item'} cannot be drunk.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, healed: 0, newHp: state.currentHp, boostsApplied: {}, reason };
+  }
+
+  let healed = 0;
+  const maxHp = state.skills.hitpoints.level;
+  if (def.healAmount && def.healAmount > 0) {
+    const previousHp = state.currentHp;
+    const nextHp = Math.min(maxHp, previousHp + def.healAmount);
+    healed = nextHp - previousHp;
+    state.currentHp = nextHp;
+  }
+
+  const boostsApplied: Partial<Record<(typeof BOOSTABLE_SKILLS)[number], number>> = {};
+  if (def.potionBoosts) {
+    for (const skill of BOOSTABLE_SKILLS) {
+      const amount = def.potionBoosts[skill];
+      if (amount && amount > 0) {
+        // Keep the stronger boost instead of stacking infinitely
+        state.skillBoosts[skill] = Math.max(state.skillBoosts[skill], amount);
+        boostsApplied[skill] = state.skillBoosts[skill];
+      }
+    }
+  }
+
+  if (slot.quantity <= 1) {
+    state.inventory[slotIndex] = null;
+  } else {
+    slot.quantity -= 1;
+  }
+  state.potionCooldownTicks = POTION_COOLDOWN_TICKS;
+
+  const parts: string[] = [];
+  if (healed > 0) parts.push(`+${healed} HP`);
+  for (const [skill, val] of Object.entries(boostsApplied)) {
+    parts.push(`${skill} +${val}`);
+  }
+  logEvent(
+    state,
+    'heal',
+    `Drank ${def.name}${parts.length > 0 ? ` (${parts.join(', ')})` : ''}.`
+  );
+  return { ok: true, healed, newHp: state.currentHp, boostsApplied };
+}
+
 export function startCombat(state: GameState, enemyId: string): { ok: boolean; reason?: string } {
   const enemy = getEnemyDef(enemyId);
   if (!enemy) {
@@ -208,8 +300,16 @@ export function getCombatPreview(state: GameState, enemyId?: string): {
   let enemyDefenceRoll = 0;
 
   if (category === 'melee') {
-    const effAtk = calculateEffectiveLevel(state.skills.attack.level, stance.attack);
-    const effStr = calculateEffectiveLevel(state.skills.strength.level, stance.strength);
+    const effAtk = calculateEffectiveLevel(
+      state.skills.attack.level,
+      stance.attack,
+      state.skillBoosts.attack
+    );
+    const effStr = calculateEffectiveLevel(
+      state.skills.strength.level,
+      stance.strength,
+      state.skillBoosts.strength
+    );
     attackRoll = calculateAttackRoll(effAtk, bonuses.meleeAttack);
     maxHit = calculateMaxHit(effStr, bonuses.meleeStrength);
     if (target) {
@@ -219,8 +319,16 @@ export function getCombatPreview(state: GameState, enemyId?: string): {
       );
     }
   } else if (category === 'ranged') {
-    const effRngAtk = calculateEffectiveLevel(state.skills.ranged.level, stance.attack);
-    const effRngStr = calculateEffectiveLevel(state.skills.ranged.level, stance.strength);
+    const effRngAtk = calculateEffectiveLevel(
+      state.skills.ranged.level,
+      stance.attack,
+      state.skillBoosts.ranged
+    );
+    const effRngStr = calculateEffectiveLevel(
+      state.skills.ranged.level,
+      stance.strength,
+      state.skillBoosts.ranged
+    );
     attackRoll = calculateAttackRoll(effRngAtk, bonuses.rangedAttack);
     maxHit = calculateMaxHit(effRngStr, bonuses.rangedStrength);
     if (target) {
@@ -230,7 +338,11 @@ export function getCombatPreview(state: GameState, enemyId?: string): {
       );
     }
   } else {
-    const effMag = calculateEffectiveLevel(state.skills.magic.level, stance.attack);
+    const effMag = calculateEffectiveLevel(
+      state.skills.magic.level,
+      stance.attack,
+      state.skillBoosts.magic
+    );
     attackRoll = calculateAttackRoll(effMag, bonuses.magicAttack);
     const spell = getSpellDef(state.selectedSpell);
     maxHit = spell ? calculateMagicMaxHit(spell.maxHit, bonuses.magicStrength) : 1;
@@ -416,11 +528,15 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
 
   if (category === 'melee') {
     attackRoll = calculateAttackRoll(
-      calculateEffectiveLevel(state.skills.attack.level, stance.attack),
+      calculateEffectiveLevel(state.skills.attack.level, stance.attack, state.skillBoosts.attack),
       bonuses.meleeAttack
     );
     maxHit = calculateMaxHit(
-      calculateEffectiveLevel(state.skills.strength.level, stance.strength),
+      calculateEffectiveLevel(
+        state.skills.strength.level,
+        stance.strength,
+        state.skillBoosts.strength
+      ),
       bonuses.meleeStrength
     );
     enemyDefRoll = calculateDefenceRoll(
@@ -429,11 +545,15 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
     );
   } else if (category === 'ranged') {
     attackRoll = calculateAttackRoll(
-      calculateEffectiveLevel(state.skills.ranged.level, stance.attack),
+      calculateEffectiveLevel(state.skills.ranged.level, stance.attack, state.skillBoosts.ranged),
       bonuses.rangedAttack
     );
     maxHit = calculateMaxHit(
-      calculateEffectiveLevel(state.skills.ranged.level, stance.strength),
+      calculateEffectiveLevel(
+        state.skills.ranged.level,
+        stance.strength,
+        state.skillBoosts.ranged
+      ),
       bonuses.rangedStrength
     );
     enemyDefRoll = calculateDefenceRoll(
@@ -442,7 +562,7 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
     );
   } else {
     attackRoll = calculateAttackRoll(
-      calculateEffectiveLevel(state.skills.magic.level, 0),
+      calculateEffectiveLevel(state.skills.magic.level, 0, state.skillBoosts.magic),
       bonuses.magicAttack
     );
     maxHit = calculateMagicMaxHit(spellUsed!.maxHit, bonuses.magicStrength);
@@ -482,7 +602,11 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
 function performEnemyAttack(state: GameState, enemy: EnemyDef, rng: RngFn): void {
   const bonuses = getEquipmentBonuses(state.equipment);
   const stance = getStanceBonuses(state.combatStyle);
-  const playerDefEff = calculateEffectiveLevel(state.skills.defence.level, stance.defence);
+  const playerDefEff = calculateEffectiveLevel(
+    state.skills.defence.level,
+    stance.defence,
+    state.skillBoosts.defence
+  );
 
   let enemyAtkRoll: number;
   let playerDefRoll: number;
@@ -503,7 +627,10 @@ function performEnemyAttack(state: GameState, enemy: EnemyDef, rng: RngFn): void
       calculateEffectiveLevel(enemy.stats.magic, 0),
       enemy.bonuses.attackBonus
     );
-    const effMagicDef = Math.floor(state.skills.magic.level * 0.7 + state.skills.defence.level * 0.3);
+    const effMagicDef = Math.floor(
+      (state.skills.magic.level + state.skillBoosts.magic) * 0.7 +
+        (state.skills.defence.level + state.skillBoosts.defence) * 0.3
+    );
     playerDefRoll = calculateDefenceRoll(
       calculateEffectiveLevel(effMagicDef, stance.defence),
       bonuses.magicDefence

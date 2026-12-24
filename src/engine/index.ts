@@ -6,6 +6,7 @@ export * from './combat';
 export * from './gathering';
 export * from './artisan';
 export * from './quests';
+export * from './shop';
 export * from './state';
 export * from './persistence';
 export * from './game';

@@ -928,3 +928,50 @@ button.btn-primary {
     width: 84px;
   }
 }
+
+/* Phase 1.5: Shop, Crafting, Potion Boost & Quest Branch accents */
+.event-line.kind-shop {
+  color: var(--brass-bright);
+}
+
+.shop-section-label {
+  font-family: var(--font-serif);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--brass-bright);
+  margin: 5px 0 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.shop-card .shop-price {
+  color: var(--brass-bright);
+}
+
+.shop-card .shop-sell {
+  color: #9ed4b2;
+}
+
+.skill-boost {
+  color: #8fd8a8;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.quest-branch {
+  align-self: flex-start;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--brass-bright);
+  background: rgba(81, 62, 36, 0.7);
+  border: 1px solid var(--border-brass);
+  border-radius: 3px;
+  padding: 1px 5px;
+}
+
+.inv-detail-actions button {
+  padding: 0 4px;
+  font-size: 10px;
+}

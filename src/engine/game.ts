@@ -1,6 +1,19 @@
-import { cookOne, smithOne, startCooking, startSmithing, stepCookingTick, stepSmithingTick } from './artisan';
 import {
+  cookOne,
+  craftOne,
+  smithOne,
+  startCooking,
+  startCrafting,
+  startSmithing,
+  stepCookingTick,
+  stepCraftingTick,
+  stepSmithingTick
+} from './artisan';
+import {
+  BOOST_DECAY_INTERVAL_TICKS,
   TICK_MS,
+  decaySkillBoosts,
+  drinkPotion,
   eatFood,
   setCombatStyle,
   setSelectedSpell,
@@ -12,6 +25,7 @@ import { equipItem, unequipItem } from './equipment';
 import { startGathering, stepGatheringTick } from './gathering';
 import { dropItemFromSlot, getItemDef, logEvent } from './items';
 import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests';
+import { buyFromShop, sellToShop } from './shop';
 import { createInitialGameState } from './state';
 import {
   CombatStyle,
@@ -58,6 +72,12 @@ export class GameEngine {
       if (this.state.eatCooldownTicks > 0) {
         this.state.eatCooldownTicks -= 1;
       }
+      if (this.state.potionCooldownTicks > 0) {
+        this.state.potionCooldownTicks -= 1;
+      }
+      if (this.state.tickCount % BOOST_DECAY_INTERVAL_TICKS === 0) {
+        decaySkillBoosts(this.state);
+      }
 
       switch (this.state.activeTask.kind) {
         case 'combat':
@@ -71,6 +91,9 @@ export class GameEngine {
           break;
         case 'smithing':
           stepSmithingTick(this.state);
+          break;
+        case 'crafting':
+          stepCraftingTick(this.state);
           break;
         case 'idle':
           break;
@@ -141,6 +164,30 @@ export class GameEngine {
     return res;
   }
 
+  startCrafting(recipeId: string) {
+    const res = startCrafting(this.state, recipeId);
+    this.emit();
+    return res;
+  }
+
+  craftOnce(recipeId: string) {
+    const res = craftOne(this.state, recipeId);
+    this.emit();
+    return res;
+  }
+
+  buyFromShop(shopId: string, itemId: string, quantity = 1) {
+    const res = buyFromShop(this.state, shopId, itemId, quantity);
+    this.emit();
+    return res;
+  }
+
+  sellToShop(shopId: string, slotIndex: number, quantity = 1) {
+    const res = sellToShop(this.state, shopId, slotIndex, quantity);
+    this.emit();
+    return res;
+  }
+
   stopTask(): void {
     stopActiveTask(this.state);
     this.emit();
@@ -159,6 +206,12 @@ export class GameEngine {
 
   eat(slotIndex: number) {
     const res = eatFood(this.state, slotIndex);
+    this.emit();
+    return res;
+  }
+
+  drink(slotIndex: number) {
+    const res = drinkPotion(this.state, slotIndex);
     this.emit();
     return res;
   }

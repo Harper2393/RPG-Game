@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { getEnemyDef } from '../data/enemiesData';
-import { getGatheringNodeDef } from '../data/skillsData';
+import { getCraftingRecipeDef, getGatheringNodeDef } from '../data/skillsData';
 import { GameState } from '../engine/types';
 
 export const DEFAULT_STAGE_WIDTH = 844;
@@ -327,6 +327,11 @@ export class SceneShell {
     } else if (task.kind === 'smithing') {
       stationKey = 'smithing';
       label = 'Oakhaven Forge';
+      this.enemyGroup.visible = false;
+    } else if (task.kind === 'crafting') {
+      const recipe = getCraftingRecipeDef(task.recipeId);
+      stationKey = 'smithing';
+      label = recipe ? `Crafting: ${recipe.name}` : 'Oakhaven Workbench';
       this.enemyGroup.visible = false;
     } else {
       this.enemyGroup.visible = false;

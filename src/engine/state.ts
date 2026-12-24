@@ -2,7 +2,7 @@ import { QUESTS_DATA } from '../data/questsData';
 import { createEmptyEquipment } from './equipment';
 import { addItem, createEmptyInventory, logEvent } from './items';
 import { GameState, QuestProgressState } from './types';
-import { createInitialSkills } from './xp';
+import { createEmptySkillBoosts, createInitialSkills } from './xp';
 
 export function createInitialQuests(): Record<string, QuestProgressState> {
   const quests: Record<string, QuestProgressState> = {};
@@ -45,8 +45,10 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
     location: 'Oakhaven Keep',
     tickCount: 0,
     skills,
+    skillBoosts: createEmptySkillBoosts(),
     currentHp: skills.hitpoints.level,
     eatCooldownTicks: 0,
+    potionCooldownTicks: 0,
     combatStyle: 'accurate',
     selectedSpell: 'wind_strike',
     inventory,
@@ -60,6 +62,7 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
       totalCooked: 0,
       totalBurnt: 0,
       totalSmithed: 0,
+      totalCrafted: 0,
       totalDeaths: 0,
       totalDamageDealt: 0
     },

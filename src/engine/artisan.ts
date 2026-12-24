@@ -1,4 +1,5 @@
-import { getCookingRecipeDef, getSmithingRecipeDef } from '../data/skillsData';
+import { getCookingRecipeDef, getCraftingRecipeDef, getSmithingRecipeDef } from '../data/skillsData';
+import { findBestTool } from './equipment';
 import {
   addItem,
   canExchangeItems,
@@ -262,6 +263,145 @@ export function stepSmithingTick(state: GameState): CraftResult & {
 
   task.ticksElapsed = 0;
   const result = smithOne(state, recipe.id);
+  const canContinue =
+    result.ok &&
+    hasItems(state.inventory, recipe.ingredients) &&
+    canExchangeItems(state.inventory, recipe.ingredients, [
+      { itemId: recipe.outputItemId, quantity: recipe.outputQuantity }
+    ]);
+  if (!canContinue) {
+    state.activeTask = { kind: 'idle' };
+    return { ...result, attempted: true, stopped: true };
+  }
+  return { ...result, attempted: true };
+}
+
+export function craftOne(state: GameState, recipeId: string): CraftResult {
+  const recipe = getCraftingRecipeDef(recipeId);
+  if (!recipe) {
+    return { ok: false, reason: `Unknown crafting recipe: ${recipeId}`, xpGained: 0 };
+  }
+  if (state.skills.crafting.level < recipe.levelReq) {
+    const reason = `Requires Crafting level ${recipe.levelReq} for ${recipe.name}.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, reason, xpGained: 0 };
+  }
+  if (recipe.requiredTool && !findBestTool(state, recipe.requiredTool)) {
+    const toolLabel = recipe.requiredTool.replace('_', ' ');
+    const reason = `You need a ${toolLabel} to craft ${recipe.name}.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, reason, xpGained: 0 };
+  }
+  if (!hasItems(state.inventory, recipe.ingredients)) {
+    const reason = `Missing ingredients for ${recipe.name}.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, reason, xpGained: 0 };
+  }
+  const outputSpec = [{ itemId: recipe.outputItemId, quantity: recipe.outputQuantity }];
+  if (!canExchangeItems(state.inventory, recipe.ingredients, outputSpec)) {
+    const reason = 'Not enough inventory space for the crafted item.';
+    logEvent(state, 'warning', reason);
+    return { ok: false, reason, xpGained: 0 };
+  }
+
+  removeItems(state.inventory, recipe.ingredients);
+  addItem(state.inventory, recipe.outputItemId, recipe.outputQuantity);
+  state.stats.totalCrafted += 1;
+  const xpResult = grantSkillXp(state.skills, 'crafting', recipe.xp);
+  const outDef = getItemDef(recipe.outputItemId);
+  logEvent(
+    state,
+    'skill',
+    `Crafted ${recipe.outputQuantity}x ${outDef?.name ?? recipe.outputItemId} (+${xpResult.xpAdded} crafting XP).`
+  );
+  if (xpResult.leveledUp) {
+    logEvent(state, 'skill', `Crafting leveled up to ${xpResult.newLevel}!`);
+  }
+  return {
+    ok: true,
+    outputItemId: recipe.outputItemId,
+    outputQuantity: recipe.outputQuantity,
+    xpGained: xpResult.xpAdded
+  };
+}
+
+export function startCrafting(state: GameState, recipeId: string): { ok: boolean; reason?: string } {
+  const recipe = getCraftingRecipeDef(recipeId);
+  if (!recipe) {
+    return { ok: false, reason: `Unknown crafting recipe: ${recipeId}` };
+  }
+  if (state.skills.crafting.level < recipe.levelReq) {
+    const reason = `Requires Crafting level ${recipe.levelReq} for ${recipe.name}.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, reason };
+  }
+  if (recipe.requiredTool && !findBestTool(state, recipe.requiredTool)) {
+    const toolLabel = recipe.requiredTool.replace('_', ' ');
+    const reason = `You need a ${toolLabel} to craft ${recipe.name}.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, reason };
+  }
+  if (!hasItems(state.inventory, recipe.ingredients)) {
+    const reason = `Missing ingredients for ${recipe.name}.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, reason };
+  }
+  const outputSpec = [{ itemId: recipe.outputItemId, quantity: recipe.outputQuantity }];
+  if (!canExchangeItems(state.inventory, recipe.ingredients, outputSpec)) {
+    const reason = 'Not enough inventory space.';
+    logEvent(state, 'warning', reason);
+    return { ok: false, reason };
+  }
+
+  state.combat = null;
+  state.location = 'Oakhaven Workbench';
+  state.activeTask = {
+    kind: 'crafting',
+    recipeId: recipe.id,
+    ticksElapsed: 0,
+    ticksRequired: recipe.ticks
+  };
+  logEvent(state, 'skill', `Started crafting ${recipe.name}.`);
+  return { ok: true };
+}
+
+export function stepCraftingTick(state: GameState): CraftResult & {
+  attempted: boolean;
+  stopped?: boolean;
+} {
+  if (state.activeTask.kind !== 'crafting') {
+    return { ok: false, attempted: false, xpGained: 0 };
+  }
+  const task = state.activeTask;
+  const recipe = getCraftingRecipeDef(task.recipeId);
+  if (!recipe) {
+    state.activeTask = { kind: 'idle' };
+    return { ok: false, attempted: false, stopped: true, xpGained: 0, reason: 'Invalid recipe.' };
+  }
+  if (recipe.requiredTool && !findBestTool(state, recipe.requiredTool)) {
+    state.activeTask = { kind: 'idle' };
+    const reason = `Missing required ${recipe.requiredTool.replace('_', ' ')}.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, attempted: false, stopped: true, xpGained: 0, reason };
+  }
+  if (!hasItems(state.inventory, recipe.ingredients)) {
+    state.activeTask = { kind: 'idle' };
+    return {
+      ok: false,
+      attempted: false,
+      stopped: true,
+      xpGained: 0,
+      reason: 'Missing ingredients.'
+    };
+  }
+
+  task.ticksElapsed += 1;
+  if (task.ticksElapsed < task.ticksRequired) {
+    return { ok: true, attempted: false, xpGained: 0 };
+  }
+
+  task.ticksElapsed = 0;
+  const result = craftOne(state, recipe.id);
   const canContinue =
     result.ok &&
     hasItems(state.inventory, recipe.ingredients) &&

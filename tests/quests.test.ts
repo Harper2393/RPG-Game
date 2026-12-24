@@ -135,4 +135,114 @@ describe('Multi-Step Quest System & NPC Dialogue', () => {
     expect(countItem(state.inventory, 'coins')).toBe(0);
     expect(countItem(state.inventory, 'iron_bar')).toBe(0);
   });
+
+  it('supports both Scholar and Warden branches in The Sunken Shrine of Eldoria', () => {
+    // Scholar branch (requires Magic 15)
+    const scholar = createInitialGameState();
+    const sOffer = chooseDialogueOption(scholar, 'mirabel', 'mirabel_root', 'start_shrine');
+    chooseDialogueOption(scholar, 'mirabel', sOffer.nextView!.node.id, 'accept_shrine');
+    scholar.killCounts.dark_cultist = 1;
+    refreshQuestAutoSteps(scholar);
+    expect(scholar.quests.sunken_shrine.stepIndex).toBe(2);
+
+    // Without Magic 15, Scholar choice is hidden
+    expect(getDialogueView(scholar, 'mirabel')!.choices.some((c) => c.id === 'choose_scholar')).toBe(false);
+
+    scholar.skills.magic = { level: 15, xp: 2411 };
+    expect(getDialogueView(scholar, 'mirabel')!.choices.some((c) => c.id === 'choose_scholar')).toBe(true);
+    const pickScholar = chooseDialogueOption(scholar, 'mirabel', 'mirabel_root', 'choose_scholar');
+    expect(pickScholar.ok).toBe(true);
+    expect(scholar.quests.sunken_shrine.branch).toBe('scholar');
+    expect(scholar.quests.sunken_shrine.stepIndex).toBe(3);
+
+    addItem(scholar.inventory, 'cosmic_rune', 2);
+    const sStartCoins = countItem(scholar.inventory, 'coins');
+    const sFinish = chooseDialogueOption(scholar, 'mirabel', 'mirabel_root', 'turnin_scholar');
+    expect(sFinish.ok).toBe(true);
+    expect(scholar.quests.sunken_shrine.status).toBe('completed');
+    expect(countItem(scholar.inventory, 'coins')).toBe(sStartCoins + 450);
+    expect(countItem(scholar.inventory, 'mystic_hat')).toBe(1);
+    expect(scholar.skills.magic.xp).toBe(2811);
+    expect(completeQuest(scholar, 'sunken_shrine').ok).toBe(false);
+
+    const sJournal = getQuestJournal(scholar).find((q) => q.id === 'sunken_shrine')!;
+    expect(sJournal.branch).toBe('scholar');
+    expect(sJournal.rewardsSummary).toContain('450 Gold');
+
+    // Warden branch (martial seal)
+    const warden = createInitialGameState();
+    const wOffer = chooseDialogueOption(warden, 'mirabel', 'mirabel_root', 'start_shrine');
+    chooseDialogueOption(warden, 'mirabel', wOffer.nextView!.node.id, 'accept_shrine');
+    warden.killCounts.dark_cultist = 1;
+    refreshQuestAutoSteps(warden);
+    const pickWarden = chooseDialogueOption(warden, 'mirabel', 'mirabel_root', 'choose_warden');
+    expect(pickWarden.ok).toBe(true);
+    expect(warden.quests.sunken_shrine.branch).toBe('warden');
+    expect(warden.quests.sunken_shrine.stepIndex).toBe(3);
+
+    // Scholar turn-in must not appear on Warden branch
+    addItem(warden.inventory, 'cosmic_rune', 2);
+    expect(getDialogueView(warden, 'mirabel')!.choices.some((c) => c.id === 'turnin_scholar')).toBe(false);
+
+    addItem(warden.inventory, 'shrine_relic', 1);
+    const wStartCoins = countItem(warden.inventory, 'coins');
+    const wFinish = chooseDialogueOption(warden, 'mirabel', 'mirabel_root', 'turnin_warden');
+    expect(wFinish.ok).toBe(true);
+    expect(countItem(warden.inventory, 'shrine_relic')).toBe(0);
+    expect(countItem(warden.inventory, 'adamant_shield')).toBe(1);
+    expect(countItem(warden.inventory, 'coins')).toBe(wStartCoins + 520);
+    expect(warden.skills.strength.xp).toBe(350);
+  });
+
+  it("supports both Law and Broker branches in King's Road Contraband", () => {
+    // Law branch (turn in to Captain Aldric)
+    const law = createInitialGameState();
+    const lOffer = chooseDialogueOption(law, 'garrick', 'garrick_root', 'start_contraband');
+    chooseDialogueOption(law, 'garrick', lOffer.nextView!.node.id, 'accept_contraband');
+    law.killCounts.highway_bandit = 2;
+    refreshQuestAutoSteps(law);
+    expect(law.quests.kings_road_contraband.stepIndex).toBe(2);
+
+    addItem(law.inventory, 'corrupted_ledger', 1);
+    const lStartCoins = countItem(law.inventory, 'coins');
+    const lPledge = chooseDialogueOption(law, 'aldric', 'aldric_root', 'choose_law_branch');
+    expect(lPledge.ok).toBe(true);
+    expect(law.quests.kings_road_contraband.branch).toBe('law');
+    expect(law.quests.kings_road_contraband.stepIndex).toBe(3);
+
+    // Broker turn-in hidden on Law branch
+    expect(getDialogueView(law, 'garrick')!.choices.some((c) => c.id === 'turnin_ledger_broker')).toBe(false);
+
+    const lFinish = chooseDialogueOption(law, 'aldric', 'aldric_root', 'turnin_ledger_law');
+    expect(lFinish.ok).toBe(true);
+    expect(countItem(law.inventory, 'corrupted_ledger')).toBe(0);
+    expect(countItem(law.inventory, 'royal_seal_stamp')).toBe(1);
+    expect(countItem(law.inventory, 'super_combat_potion')).toBe(1);
+    expect(countItem(law.inventory, 'coins')).toBe(lStartCoins + 600);
+    expect(completeQuest(law, 'kings_road_contraband').ok).toBe(false);
+
+    // Broker branch (turn in to Merchant Garrick)
+    const broker = createInitialGameState();
+    const bOffer = chooseDialogueOption(broker, 'garrick', 'garrick_root', 'start_contraband');
+    chooseDialogueOption(broker, 'garrick', bOffer.nextView!.node.id, 'accept_contraband');
+    broker.killCounts.highway_bandit = 2;
+    refreshQuestAutoSteps(broker);
+
+    addItem(broker.inventory, 'corrupted_ledger', 1);
+    const bStartCoins = countItem(broker.inventory, 'coins');
+    const bPledge = chooseDialogueOption(broker, 'garrick', 'garrick_root', 'choose_broker_branch');
+    expect(bPledge.ok).toBe(true);
+    expect(broker.quests.kings_road_contraband.branch).toBe('broker');
+    const bFinish = chooseDialogueOption(broker, 'garrick', 'garrick_root', 'turnin_ledger_broker');
+    expect(bFinish.ok).toBe(true);
+    expect(countItem(broker.inventory, 'corrupted_ledger')).toBe(0);
+    expect(countItem(broker.inventory, 'emerald_ring')).toBe(1);
+    expect(countItem(broker.inventory, 'healing_draught')).toBe(2);
+    expect(countItem(broker.inventory, 'coins')).toBe(bStartCoins + 850);
+    expect(broker.skills.crafting.xp).toBe(350);
+
+    const bJournal = getQuestJournal(broker).find((q) => q.id === 'kings_road_contraband')!;
+    expect(bJournal.branch).toBe('broker');
+    expect(bJournal.rewardsSummary).toContain('850 Gold');
+  });
 });
