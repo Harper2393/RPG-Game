@@ -488,7 +488,6 @@ export class SceneShell {
   private pointerStartY = 0;
   private lastPointerX = 0;
   private lastPointerY = 0;
-  private lastUserOrbitTime = 0;
 
   // Player Navigation & Waypoint Routing
   private isPlayerWalking = false;
@@ -2419,7 +2418,6 @@ export class SceneShell {
         if (Math.hypot(dx, dy) > 7) {
           this.isDragging = true;
           canvas.style.cursor = 'grabbing';
-          this.lastUserOrbitTime = performance.now();
           const deltaX = e.clientX - this.lastPointerX;
           const deltaY = e.clientY - this.lastPointerY;
           this.orbitYaw -= deltaX * 0.007;
@@ -2467,7 +2465,6 @@ export class SceneShell {
       'wheel',
       (e: WheelEvent) => {
         e.preventDefault();
-        this.lastUserOrbitTime = performance.now();
         this.orbitDistance = Math.max(5.5, Math.min(22.0, this.orbitDistance + e.deltaY * 0.012));
       },
       { passive: false }

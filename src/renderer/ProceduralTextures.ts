@@ -131,7 +131,7 @@ function emptySet(): TextureSet {
 }
 
 function paintWrapped(
-  ctx: CanvasRenderingContext2D,
+  _ctx: CanvasRenderingContext2D,
   size: number,
   drawFn: (ox: number, oy: number) => void
 ): void {
