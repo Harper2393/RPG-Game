@@ -1,0 +1,205 @@
+import { cookOne, smithOne, startCooking, startSmithing, stepCookingTick, stepSmithingTick } from './artisan';
+import {
+  TICK_MS,
+  eatFood,
+  setCombatStyle,
+  setSelectedSpell,
+  startCombat,
+  stepCombatTick,
+  stopActiveTask
+} from './combat';
+import { equipItem, unequipItem } from './equipment';
+import { startGathering, stepGatheringTick } from './gathering';
+import { dropItemFromSlot, getItemDef, logEvent } from './items';
+import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests';
+import { createInitialGameState } from './state';
+import {
+  CombatStyle,
+  EquipmentSlot,
+  GameState,
+  RngFn,
+  SpellId
+} from './types';
+
+export type EngineListener = (state: GameState) => void;
+
+export class GameEngine {
+  public state: GameState;
+  private rng: RngFn;
+  private accumulatorMs = 0;
+  private listeners = new Set<EngineListener>();
+
+  constructor(initialState?: GameState, rng: RngFn = Math.random) {
+    this.state = initialState ?? createInitialGameState();
+    this.rng = rng;
+  }
+
+  subscribe(listener: EngineListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) {
+      listener(this.state);
+    }
+  }
+
+  replaceState(nextState: GameState): void {
+    this.state = nextState;
+    this.accumulatorMs = 0;
+    this.emit();
+  }
+
+  tick(count = 1): number {
+    const steps = Math.max(0, Math.floor(count));
+    for (let i = 0; i < steps; i++) {
+      this.state.tickCount += 1;
+      if (this.state.eatCooldownTicks > 0) {
+        this.state.eatCooldownTicks -= 1;
+      }
+
+      switch (this.state.activeTask.kind) {
+        case 'combat':
+          stepCombatTick(this.state, this.rng);
+          break;
+        case 'gathering':
+          stepGatheringTick(this.state, this.rng);
+          break;
+        case 'cooking':
+          stepCookingTick(this.state, this.rng);
+          break;
+        case 'smithing':
+          stepSmithingTick(this.state);
+          break;
+        case 'idle':
+          break;
+      }
+    }
+    if (steps > 0) {
+      this.emit();
+    }
+    return steps;
+  }
+
+  advanceTime(deltaMs: number): number {
+    if (!Number.isFinite(deltaMs) || deltaMs <= 0) return 0;
+    // Cap burst to prevent runaway simulation after background tab throttling.
+    const clamped = Math.min(deltaMs, TICK_MS * 20);
+    this.accumulatorMs += clamped;
+    let ticks = 0;
+    while (this.accumulatorMs >= TICK_MS) {
+      this.accumulatorMs -= TICK_MS;
+      ticks += 1;
+    }
+    if (ticks > 0) {
+      this.tick(ticks);
+    }
+    return ticks;
+  }
+
+  getTickProgressFraction(): number {
+    const task = this.state.activeTask;
+    if (task.kind === 'idle') return 0;
+    if (task.ticksRequired <= 0) return 0;
+    return Math.max(0, Math.min(1, task.ticksElapsed / task.ticksRequired));
+  }
+
+  startCombat(enemyId: string) {
+    const res = startCombat(this.state, enemyId);
+    this.emit();
+    return res;
+  }
+
+  startGathering(nodeId: string) {
+    const res = startGathering(this.state, nodeId);
+    this.emit();
+    return res;
+  }
+
+  startCooking(recipeId: string) {
+    const res = startCooking(this.state, recipeId);
+    this.emit();
+    return res;
+  }
+
+  cookOnce(recipeId: string) {
+    const res = cookOne(this.state, recipeId, this.rng);
+    this.emit();
+    return res;
+  }
+
+  startSmithing(recipeId: string) {
+    const res = startSmithing(this.state, recipeId);
+    this.emit();
+    return res;
+  }
+
+  smithOnce(recipeId: string) {
+    const res = smithOne(this.state, recipeId);
+    this.emit();
+    return res;
+  }
+
+  stopTask(): void {
+    stopActiveTask(this.state);
+    this.emit();
+  }
+
+  setCombatStyle(style: CombatStyle): void {
+    setCombatStyle(this.state, style);
+    this.emit();
+  }
+
+  setSelectedSpell(spellId: SpellId) {
+    const res = setSelectedSpell(this.state, spellId);
+    this.emit();
+    return res;
+  }
+
+  eat(slotIndex: number) {
+    const res = eatFood(this.state, slotIndex);
+    this.emit();
+    return res;
+  }
+
+  equip(slotIndex: number) {
+    const res = equipItem(this.state, slotIndex);
+    this.emit();
+    return res;
+  }
+
+  unequip(slot: EquipmentSlot) {
+    const res = unequipItem(this.state, slot);
+    this.emit();
+    return res;
+  }
+
+  drop(slotIndex: number, quantity?: number) {
+    const res = dropItemFromSlot(this.state.inventory, slotIndex, quantity);
+    if (res.ok && res.dropped) {
+      const def = getItemDef(res.dropped.itemId);
+      logEvent(
+        this.state,
+        'info',
+        `Dropped ${res.dropped.quantity}x ${def?.name ?? res.dropped.itemId}.`
+      );
+    }
+    this.emit();
+    return res;
+  }
+
+  openDialogue(npcId: string, nodeId?: string) {
+    return getDialogueView(this.state, npcId, nodeId);
+  }
+
+  chooseDialogue(npcId: string, nodeId: string, choiceId: string) {
+    const res = chooseDialogueOption(this.state, npcId, nodeId, choiceId);
+    this.emit();
+    return res;
+  }
+
+  getJournal() {
+    return getQuestJournal(this.state);
+  }
+}

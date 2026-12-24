@@ -1,0 +1,379 @@
+import { QUESTS_DATA } from '../data/questsData';
+import { SPELLS_DATA } from '../data/skillsData';
+import { createEmptyEquipment } from './equipment';
+import { INVENTORY_SIZE, createEmptyInventory, isValidItemId } from './items';
+import { createInitialGameState, createInitialQuests } from './state';
+import {
+  ALL_SKILLS,
+  CombatStyle,
+  EQUIPMENT_SLOTS,
+  GameState,
+  InventorySlot,
+  QuestProgressState,
+  QuestStatus,
+  SpellId,
+  StorageLike
+} from './types';
+import { MAX_XP, levelForXp } from './xp';
+
+export const SAVE_KEY = 'eldoria_rpg_save_v1';
+export const SAVE_VERSION = 1;
+
+const VALID_COMBAT_STYLES: ReadonlySet<string> = new Set<CombatStyle>([
+  'accurate',
+  'aggressive',
+  'defensive',
+  'controlled',
+  'ranged_accurate',
+  'longrange',
+  'magic_autocast'
+]);
+
+const VALID_SPELLS: ReadonlySet<string> = new Set<string>(SPELLS_DATA.map((s) => s.id));
+const VALID_QUEST_STATUS: ReadonlySet<string> = new Set<QuestStatus>([
+  'not_started',
+  'in_progress',
+  'completed'
+]);
+
+export interface SavePayloadV1 {
+  version: typeof SAVE_VERSION;
+  savedAt: number;
+  playerName: string;
+  location: string;
+  tickCount: number;
+  skills: GameState['skills'];
+  currentHp: number;
+  combatStyle: CombatStyle;
+  selectedSpell: SpellId;
+  inventory: (InventorySlot | null)[];
+  equipment: GameState['equipment'];
+  quests: Record<string, QuestProgressState>;
+  killCounts: Record<string, number>;
+  stats: GameState['stats'];
+}
+
+export interface SaveResult {
+  ok: boolean;
+  savedAt?: number;
+  error?: string;
+}
+
+export interface LoadResult {
+  ok: boolean;
+  state: GameState;
+  savedAt?: number;
+  recoveredFromError?: boolean;
+  error?: string;
+}
+
+export function createMemoryStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    }
+  };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNonNegative(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+export function serializeGameState(state: GameState, now = Date.now()): SavePayloadV1 {
+  return {
+    version: SAVE_VERSION,
+    savedAt: now,
+    playerName: state.playerName,
+    location: state.location,
+    tickCount: state.tickCount,
+    skills: structuredClone(state.skills),
+    currentHp: state.currentHp,
+    combatStyle: state.combatStyle,
+    selectedSpell: state.selectedSpell,
+    inventory: state.inventory.map((slot) =>
+      slot ? { itemId: slot.itemId, quantity: slot.quantity } : null
+    ),
+    equipment: structuredClone(state.equipment),
+    quests: structuredClone(state.quests),
+    killCounts: { ...state.killCounts },
+    stats: { ...state.stats }
+  };
+}
+
+export function validateSaveData(raw: unknown):
+  | { ok: true; payload: SavePayloadV1 }
+  | { ok: false; error: string } {
+  if (!isPlainObject(raw)) {
+    return { ok: false, error: 'Save data is not an object.' };
+  }
+  if (raw.version !== SAVE_VERSION) {
+    return { ok: false, error: `Unsupported save version: ${String(raw.version)}.` };
+  }
+  if (typeof raw.savedAt !== 'number' || !Number.isFinite(raw.savedAt) || raw.savedAt <= 0) {
+    return { ok: false, error: 'Invalid save timestamp.' };
+  }
+  if (typeof raw.playerName !== 'string' || raw.playerName.trim().length === 0) {
+    return { ok: false, error: 'Invalid player name.' };
+  }
+  if (typeof raw.location !== 'string') {
+    return { ok: false, error: 'Invalid location.' };
+  }
+  if (!isFiniteNonNegative(raw.tickCount)) {
+    return { ok: false, error: 'Invalid tick count.' };
+  }
+  if (!isPlainObject(raw.skills)) {
+    return { ok: false, error: 'Missing skills map.' };
+  }
+
+  const base = createInitialGameState(raw.playerName);
+  for (const skillId of ALL_SKILLS) {
+    const entry = raw.skills[skillId];
+    if (!isPlainObject(entry) || !isFiniteNonNegative(entry.xp) || entry.xp > MAX_XP) {
+      return { ok: false, error: `Invalid skill entry for "${skillId}".` };
+    }
+    const recomputedLevel = levelForXp(entry.xp);
+    if (
+      typeof entry.level !== 'number' ||
+      !Number.isFinite(entry.level) ||
+      entry.level < 1 ||
+      entry.level > 99
+    ) {
+      return { ok: false, error: `Invalid level for "${skillId}".` };
+    }
+    base.skills[skillId] = { xp: entry.xp, level: recomputedLevel };
+  }
+
+  if (typeof raw.currentHp !== 'number' || !Number.isFinite(raw.currentHp) || raw.currentHp < 0) {
+    return { ok: false, error: 'Invalid current HP.' };
+  }
+  if (typeof raw.combatStyle !== 'string' || !VALID_COMBAT_STYLES.has(raw.combatStyle)) {
+    return { ok: false, error: 'Invalid combat style.' };
+  }
+  if (typeof raw.selectedSpell !== 'string' || !VALID_SPELLS.has(raw.selectedSpell)) {
+    return { ok: false, error: 'Invalid selected spell.' };
+  }
+
+  if (!Array.isArray(raw.inventory) || raw.inventory.length > INVENTORY_SIZE) {
+    return { ok: false, error: 'Invalid inventory array.' };
+  }
+  const inventory = createEmptyInventory();
+  for (let i = 0; i < raw.inventory.length; i++) {
+    const slot = raw.inventory[i];
+    if (slot === null || slot === undefined) continue;
+    if (
+      !isPlainObject(slot) ||
+      typeof slot.itemId !== 'string' ||
+      !isValidItemId(slot.itemId) ||
+      !isFiniteNonNegative(slot.quantity) ||
+      Math.floor(slot.quantity) < 1
+    ) {
+      return { ok: false, error: `Invalid inventory slot at index ${i}.` };
+    }
+    inventory[i] = { itemId: slot.itemId, quantity: Math.floor(slot.quantity) };
+  }
+
+  if (!isPlainObject(raw.equipment)) {
+    return { ok: false, error: 'Missing equipment map.' };
+  }
+  const equipment = createEmptyEquipment();
+  for (const eqSlot of EQUIPMENT_SLOTS) {
+    const entry = raw.equipment[eqSlot];
+    if (entry === null || entry === undefined) {
+      equipment[eqSlot] = null;
+      continue;
+    }
+    if (
+      !isPlainObject(entry) ||
+      typeof entry.itemId !== 'string' ||
+      !isValidItemId(entry.itemId) ||
+      !isFiniteNonNegative(entry.quantity) ||
+      Math.floor(entry.quantity) < 1
+    ) {
+      return { ok: false, error: `Invalid equipment slot "${eqSlot}".` };
+    }
+    equipment[eqSlot] = { itemId: entry.itemId, quantity: Math.floor(entry.quantity) };
+  }
+
+  if (!isPlainObject(raw.quests)) {
+    return { ok: false, error: 'Missing quests map.' };
+  }
+  const quests = createInitialQuests();
+  for (const quest of QUESTS_DATA) {
+    const qEntry = raw.quests[quest.id];
+    if (qEntry === undefined) continue;
+    if (
+      !isPlainObject(qEntry) ||
+      typeof qEntry.status !== 'string' ||
+      !VALID_QUEST_STATUS.has(qEntry.status) ||
+      !isFiniteNonNegative(qEntry.stepIndex) ||
+      qEntry.stepIndex >= quest.steps.length ||
+      typeof qEntry.rewardClaimed !== 'boolean'
+    ) {
+      return { ok: false, error: `Invalid quest state for "${quest.id}".` };
+    }
+    const baseline: Record<string, number> = {};
+    if (isPlainObject(qEntry.stepKillBaseline)) {
+      for (const [enemyId, count] of Object.entries(qEntry.stepKillBaseline)) {
+        if (!isFiniteNonNegative(count)) {
+          return { ok: false, error: `Invalid kill baseline for "${quest.id}".` };
+        }
+        baseline[enemyId] = Math.floor(count);
+      }
+    }
+    quests[quest.id] = {
+      status: qEntry.status as QuestStatus,
+      stepIndex: Math.floor(qEntry.stepIndex),
+      stepKillBaseline: baseline,
+      rewardClaimed: qEntry.rewardClaimed
+    };
+  }
+
+  if (!isPlainObject(raw.killCounts)) {
+    return { ok: false, error: 'Missing killCounts map.' };
+  }
+  const killCounts: Record<string, number> = {};
+  for (const [enemyId, count] of Object.entries(raw.killCounts)) {
+    if (!isFiniteNonNegative(count)) {
+      return { ok: false, error: `Invalid kill count for "${enemyId}".` };
+    }
+    killCounts[enemyId] = Math.floor(count);
+  }
+
+  if (!isPlainObject(raw.stats)) {
+    return { ok: false, error: 'Missing stats object.' };
+  }
+  const stats = {
+    totalGathered: isFiniteNonNegative(raw.stats.totalGathered) ? Math.floor(raw.stats.totalGathered) : 0,
+    totalCooked: isFiniteNonNegative(raw.stats.totalCooked) ? Math.floor(raw.stats.totalCooked) : 0,
+    totalBurnt: isFiniteNonNegative(raw.stats.totalBurnt) ? Math.floor(raw.stats.totalBurnt) : 0,
+    totalSmithed: isFiniteNonNegative(raw.stats.totalSmithed) ? Math.floor(raw.stats.totalSmithed) : 0,
+    totalDeaths: isFiniteNonNegative(raw.stats.totalDeaths) ? Math.floor(raw.stats.totalDeaths) : 0,
+    totalDamageDealt: isFiniteNonNegative(raw.stats.totalDamageDealt)
+      ? Math.floor(raw.stats.totalDamageDealt)
+      : 0
+  };
+
+  const maxHp = base.skills.hitpoints.level;
+  const clampedHp =
+    raw.currentHp <= 0 ? maxHp : Math.min(maxHp, Math.max(1, Math.floor(raw.currentHp)));
+
+  return {
+    ok: true,
+    payload: {
+      version: SAVE_VERSION,
+      savedAt: raw.savedAt,
+      playerName: raw.playerName,
+      location: raw.location,
+      tickCount: Math.floor(raw.tickCount),
+      skills: base.skills,
+      currentHp: clampedHp,
+      combatStyle: raw.combatStyle as CombatStyle,
+      selectedSpell: raw.selectedSpell as SpellId,
+      inventory,
+      equipment,
+      quests,
+      killCounts,
+      stats
+    }
+  };
+}
+
+export function saveGame(state: GameState, storage: StorageLike, now = Date.now()): SaveResult {
+  try {
+    const payload = serializeGameState(state, now);
+    storage.setItem(SAVE_KEY, JSON.stringify(payload));
+    return { ok: true, savedAt: payload.savedAt };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to persist save data.'
+    };
+  }
+}
+
+export function loadGame(storage: StorageLike): LoadResult {
+  let rawText: string | null = null;
+  try {
+    rawText = storage.getItem(SAVE_KEY);
+  } catch (err) {
+    return {
+      ok: false,
+      recoveredFromError: true,
+      error: err instanceof Error ? err.message : 'Storage read failed.',
+      state: createInitialGameState()
+    };
+  }
+
+  if (!rawText) {
+    return {
+      ok: false,
+      error: 'No saved game found.',
+      state: createInitialGameState()
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return {
+      ok: false,
+      recoveredFromError: true,
+      error: 'Corrupt save data (invalid JSON). Loaded fresh state.',
+      state: createInitialGameState()
+    };
+  }
+
+  const validation = validateSaveData(parsed);
+  if (!validation.ok) {
+    return {
+      ok: false,
+      recoveredFromError: true,
+      error: `Invalid save data: ${validation.error}`,
+      state: createInitialGameState()
+    };
+  }
+
+  const p = validation.payload;
+  const fresh = createInitialGameState(p.playerName);
+  fresh.location = p.location;
+  fresh.tickCount = p.tickCount;
+  fresh.skills = p.skills;
+  fresh.currentHp = p.currentHp;
+  fresh.combatStyle = p.combatStyle;
+  fresh.selectedSpell = p.selectedSpell;
+  fresh.inventory = p.inventory;
+  fresh.equipment = p.equipment;
+  fresh.quests = p.quests;
+  fresh.killCounts = p.killCounts;
+  fresh.stats = p.stats;
+  fresh.events = [
+    {
+      id: 1,
+      tick: p.tickCount,
+      kind: 'info',
+      message: `Loaded saved adventure at ${p.location}.`
+    }
+  ];
+  fresh.nextEventId = 2;
+
+  return { ok: true, savedAt: p.savedAt, state: fresh };
+}
+
+export function resetSave(storage: StorageLike): GameState {
+  try {
+    storage.removeItem(SAVE_KEY);
+  } catch {
+    // Ignore storage removal errors in restricted environments.
+  }
+  return createInitialGameState();
+}

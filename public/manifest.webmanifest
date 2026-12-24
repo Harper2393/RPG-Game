@@ -1,0 +1,11 @@
+{
+  "name": "Eldoria: Realms of Valor",
+  "short_name": "Eldoria",
+  "description": "Eldoria: Keep of Oakhaven — a medieval high-fantasy 3D browser and mobile RPG.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1b1612",
+  "theme_color": "#2c2219",
+  "icons": []
+}

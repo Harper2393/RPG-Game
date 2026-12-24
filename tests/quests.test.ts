@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import { addItem, countItem } from '../src/engine/items';
+import {
+  chooseDialogueOption,
+  completeQuest,
+  getDialogueView,
+  getQuestJournal,
+  refreshQuestAutoSteps
+} from '../src/engine/quests';
+import { createInitialGameState } from '../src/engine/state';
+
+describe('Multi-Step Quest System & NPC Dialogue', () => {
+  it('completes Hearth of Oakhaven end-to-end with atomic item delivery and idempotent rewards', () => {
+    const state = createInitialGameState();
+    const startCoins = countItem(state.inventory, 'coins');
+
+    // Talk to Elara and accept quest
+    const root = getDialogueView(state, 'elara')!;
+    expect(root.choices.some((c) => c.id === 'start_hearth')).toBe(true);
+    const offer = chooseDialogueOption(state, 'elara', root.node.id, 'start_hearth');
+    expect(offer.ok).toBe(true);
+    const accept = chooseDialogueOption(state, 'elara', offer.nextView!.node.id, 'accept_hearth');
+    expect(accept.ok).toBe(true);
+    expect(state.quests.hearth_of_oakhaven.status).toBe('in_progress');
+    expect(state.quests.hearth_of_oakhaven.stepIndex).toBe(1);
+
+    // Without logs, delivery choice is hidden
+    const beforeItems = getDialogueView(state, 'elara')!;
+    expect(beforeItems.choices.some((c) => c.id === 'deliver_hearth')).toBe(false);
+
+    // Add 2 logs (starter already has 4 cooked shrimp)
+    addItem(state.inventory, 'normal_logs', 2);
+    const shrimpBefore = countItem(state.inventory, 'cooked_shrimp');
+    const withItems = getDialogueView(state, 'elara')!;
+    expect(withItems.choices.some((c) => c.id === 'deliver_hearth')).toBe(true);
+
+    const deliver = chooseDialogueOption(state, 'elara', withItems.node.id, 'deliver_hearth');
+    expect(deliver.ok).toBe(true);
+    expect(countItem(state.inventory, 'normal_logs')).toBe(0);
+    expect(countItem(state.inventory, 'cooked_shrimp')).toBe(shrimpBefore - 2);
+    expect(state.quests.hearth_of_oakhaven.stepIndex).toBe(2);
+
+    // Kill 2 field rats
+    state.killCounts.field_rat = 2;
+    const ready = getDialogueView(state, 'elara')!;
+    expect(ready.choices.some((c) => c.id === 'turnin_hearth_rats')).toBe(true);
+    const finish = chooseDialogueOption(state, 'elara', ready.node.id, 'turnin_hearth_rats');
+    expect(finish.ok).toBe(true);
+    expect(state.quests.hearth_of_oakhaven.status).toBe('completed');
+    expect(countItem(state.inventory, 'coins')).toBe(startCoins + 120);
+    expect(state.skills.cooking.xp).toBe(150);
+    expect(state.skills.woodcutting.xp).toBe(100);
+    expect(countItem(state.inventory, 'cooked_trout')).toBe(2);
+
+    // Idempotency: attempting to reward again fails with no duplicate payout
+    const repeat = completeQuest(state, 'hearth_of_oakhaven');
+    expect(repeat.ok).toBe(false);
+    expect(countItem(state.inventory, 'coins')).toBe(startCoins + 120);
+    expect(state.skills.cooking.xp).toBe(150);
+  });
+
+  it('progresses Blades for the Watch through Torin dialogue and smelting/forging deliveries', () => {
+    const state = createInitialGameState();
+    const offer = chooseDialogueOption(state, 'torin', 'torin_root', 'start_blades');
+    chooseDialogueOption(state, 'torin', offer.nextView!.node.id, 'accept_blades');
+
+    addItem(state.inventory, 'bronze_bar', 2);
+    const deliveredBars = chooseDialogueOption(state, 'torin', 'torin_root', 'deliver_bars');
+    expect(deliveredBars.ok).toBe(true);
+    expect(countItem(state.inventory, 'bronze_bar')).toBe(0);
+    expect(state.quests.blades_for_the_watch.stepIndex).toBe(2);
+
+    addItem(state.inventory, 'bronze_dagger', 1);
+    const finished = chooseDialogueOption(state, 'torin', 'torin_root', 'deliver_dagger');
+    expect(finished.ok).toBe(true);
+    expect(state.quests.blades_for_the_watch.status).toBe('completed');
+    expect(countItem(state.inventory, 'iron_bar')).toBe(2);
+    expect(state.skills.smithing.xp).toBe(220);
+  });
+
+  it('tracks Shadows on the Whisperwood Road across Aldric, Veylan, auto-kill step, and journal', () => {
+    const state = createInitialGameState();
+    const offer = chooseDialogueOption(state, 'aldric', 'aldric_root', 'start_whisperwood');
+    chooseDialogueOption(state, 'aldric', offer.nextView!.node.id, 'accept_whisperwood');
+
+    // Step 0 requires talking to Veylan
+    expect(state.quests.shadows_whisperwood.stepIndex).toBe(0);
+    const veylanBrief = chooseDialogueOption(state, 'veylan', 'veylan_root', 'brief_veylan');
+    expect(veylanBrief.ok).toBe(true);
+    expect(state.quests.shadows_whisperwood.stepIndex).toBe(1);
+
+    // Defeat 2 goblin raiders -> auto-advances to step 2
+    state.killCounts.goblin_raider = 2;
+    refreshQuestAutoSteps(state);
+    expect(state.quests.shadows_whisperwood.stepIndex).toBe(2);
+
+    const journal = getQuestJournal(state);
+    const whisperwood = journal.find((q) => q.id === 'shadows_whisperwood')!;
+    expect(whisperwood.status).toBe('in_progress');
+    expect(whisperwood.steps[0].state).toBe('completed');
+    expect(whisperwood.steps[1].state).toBe('completed');
+    expect(whisperwood.steps[2].state).toBe('active');
+    expect(whisperwood.rewardsSummary).toContain('350 Gold');
+
+    addItem(state.inventory, 'sealed_dispatch', 1);
+    const turnIn = chooseDialogueOption(state, 'aldric', 'aldric_root', 'turnin_dispatch');
+    expect(turnIn.ok).toBe(true);
+    expect(state.quests.shadows_whisperwood.status).toBe('completed');
+    expect(countItem(state.inventory, 'sealed_dispatch')).toBe(0);
+    expect(countItem(state.inventory, 'oakhaven_signet')).toBe(1);
+  });
+
+  it('rejects quest completion and dialogue turn-in without consuming items when no slot exists for coin reward', () => {
+    const state = createInitialGameState();
+    const offer = chooseDialogueOption(state, 'torin', 'torin_root', 'start_blades');
+    chooseDialogueOption(state, 'torin', offer.nextView!.node.id, 'accept_blades');
+    state.quests.blades_for_the_watch.stepIndex = 2;
+
+    // Replace inventory with 1 bronze_dagger + 27 non-stackable logs (0 coins, 0 free slots).
+    // After delivering bronze_dagger, 1 slot opens for iron_bar, leaving 0 slots for coins!
+    state.inventory = [
+      { itemId: 'bronze_dagger', quantity: 1 },
+      ...Array.from({ length: 27 }, () => ({ itemId: 'normal_logs', quantity: 1 }))
+    ];
+
+    const directComplete = completeQuest(state, 'blades_for_the_watch');
+    expect(directComplete.ok).toBe(false);
+    expect(state.quests.blades_for_the_watch.status).toBe('in_progress');
+    expect(countItem(state.inventory, 'coins')).toBe(0);
+
+    const turnIn = chooseDialogueOption(state, 'torin', 'torin_root', 'deliver_dagger');
+    expect(turnIn.ok).toBe(false);
+    expect(state.quests.blades_for_the_watch.status).toBe('in_progress');
+    expect(countItem(state.inventory, 'bronze_dagger')).toBe(1);
+    expect(countItem(state.inventory, 'coins')).toBe(0);
+    expect(countItem(state.inventory, 'iron_bar')).toBe(0);
+  });
+});

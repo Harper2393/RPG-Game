@@ -1,0 +1,72 @@
+import { QUESTS_DATA } from '../data/questsData';
+import { createEmptyEquipment } from './equipment';
+import { addItem, createEmptyInventory, logEvent } from './items';
+import { GameState, QuestProgressState } from './types';
+import { createInitialSkills } from './xp';
+
+export function createInitialQuests(): Record<string, QuestProgressState> {
+  const quests: Record<string, QuestProgressState> = {};
+  for (const quest of QUESTS_DATA) {
+    quests[quest.id] = {
+      status: 'not_started',
+      stepIndex: 0,
+      stepKillBaseline: {},
+      rewardClaimed: false
+    };
+  }
+  return quests;
+}
+
+export function createInitialGameState(playerName = 'Alden'): GameState {
+  const skills = createInitialSkills();
+  const inventory = createEmptyInventory();
+  const equipment = createEmptyEquipment();
+
+  // Starter equipment
+  equipment.weapon = { itemId: 'bronze_sword', quantity: 1 };
+  equipment.shield = { itemId: 'wooden_shield', quantity: 1 };
+  equipment.cape = { itemId: 'travelers_cape', quantity: 1 };
+  equipment.ammo = { itemId: 'bronze_arrow', quantity: 25 };
+
+  // Starter supplies for all three pillars
+  addItem(inventory, 'coins', 50);
+  addItem(inventory, 'bronze_axe', 1);
+  addItem(inventory, 'bronze_pickaxe', 1);
+  addItem(inventory, 'small_fishing_net', 1);
+  addItem(inventory, 'oak_shortbow', 1);
+  addItem(inventory, 'apprentice_staff', 1);
+  addItem(inventory, 'cooked_shrimp', 4);
+  addItem(inventory, 'raw_shrimp', 2);
+  addItem(inventory, 'air_rune', 20);
+  addItem(inventory, 'mind_rune', 20);
+
+  const state: GameState = {
+    playerName,
+    location: 'Oakhaven Keep',
+    tickCount: 0,
+    skills,
+    currentHp: skills.hitpoints.level,
+    eatCooldownTicks: 0,
+    combatStyle: 'accurate',
+    selectedSpell: 'wind_strike',
+    inventory,
+    equipment,
+    activeTask: { kind: 'idle' },
+    combat: null,
+    quests: createInitialQuests(),
+    killCounts: {},
+    stats: {
+      totalGathered: 0,
+      totalCooked: 0,
+      totalBurnt: 0,
+      totalSmithed: 0,
+      totalDeaths: 0,
+      totalDamageDealt: 0
+    },
+    events: [],
+    nextEventId: 1
+  };
+
+  logEvent(state, 'info', 'Welcome to Eldoria: Keep of Oakhaven.');
+  return state;
+}

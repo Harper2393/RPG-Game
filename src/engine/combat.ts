@@ -1,0 +1,585 @@
+import { getEnemyDef } from '../data/enemiesData';
+import { getSpellDef } from '../data/skillsData';
+import { getEquipmentBonuses, getEquippedAttackSpeed } from './equipment';
+import { addItem, getItemDef, hasItems, logEvent, removeItems } from './items';
+import { refreshQuestAutoSteps } from './quests';
+import {
+  AttackCategory,
+  CombatStyle,
+  EnemyDef,
+  GameState,
+  RngFn,
+  SpellDef
+} from './types';
+import { grantSkillXp, roundXp } from './xp';
+
+export const TICK_MS = 600;
+export const EAT_COOLDOWN_TICKS = 3;
+export const ENEMY_RESPAWN_TICKS = 3;
+
+export function calculateEffectiveLevel(level: number, stanceBonus: number): number {
+  return Math.max(1, Math.floor(level) + Math.floor(stanceBonus) + 8);
+}
+
+export function calculateAttackRoll(effectiveLevel: number, equipmentBonus: number): number {
+  return Math.floor(effectiveLevel * (equipmentBonus + 64));
+}
+
+export function calculateDefenceRoll(effectiveLevel: number, equipmentBonus: number): number {
+  return Math.floor(effectiveLevel * (equipmentBonus + 64));
+}
+
+/**
+ * Standard OSRS hit chance formula clamped to [0, 1].
+ */
+export function calculateHitChance(attackRoll: number, defenceRoll: number): number {
+  const atk = Math.max(0, attackRoll);
+  const def = Math.max(0, defenceRoll);
+  if (atk <= 0) return 0;
+  let chance: number;
+  if (atk > def) {
+    chance = 1 - (def + 2) / (2 * (atk + 1));
+  } else {
+    chance = atk / (2 * (def + 1));
+  }
+  return Math.max(0, Math.min(1, chance));
+}
+
+export function calculateMaxHit(effectiveStrength: number, strengthBonus: number): number {
+  return Math.max(1, Math.floor(0.5 + (effectiveStrength * (strengthBonus + 64)) / 640));
+}
+
+export function calculateMagicMaxHit(spellMaxHit: number, magicStrengthBonus: number): number {
+  return Math.max(1, Math.floor(spellMaxHit * (1 + magicStrengthBonus / 100)));
+}
+
+export function getAttackCategoryForStyle(style: CombatStyle): AttackCategory {
+  if (style === 'magic_autocast') return 'magic';
+  if (style === 'ranged_accurate' || style === 'longrange') return 'ranged';
+  return 'melee';
+}
+
+export function getStanceBonuses(style: CombatStyle): {
+  attack: number;
+  strength: number;
+  defence: number;
+} {
+  switch (style) {
+    case 'accurate':
+      return { attack: 3, strength: 0, defence: 0 };
+    case 'aggressive':
+      return { attack: 0, strength: 3, defence: 0 };
+    case 'defensive':
+      return { attack: 0, strength: 0, defence: 3 };
+    case 'controlled':
+      return { attack: 1, strength: 1, defence: 1 };
+    case 'ranged_accurate':
+      return { attack: 3, strength: 3, defence: 0 };
+    case 'longrange':
+      return { attack: 0, strength: 0, defence: 3 };
+    case 'magic_autocast':
+      return { attack: 0, strength: 0, defence: 0 };
+  }
+}
+
+export function setCombatStyle(state: GameState, style: CombatStyle): void {
+  state.combatStyle = style;
+  logEvent(state, 'info', `Combat style switched to ${style.replace('_', ' ')}.`);
+}
+
+export function setSelectedSpell(state: GameState, spellId: SpellDef['id']): {
+  ok: boolean;
+  reason?: string;
+} {
+  const spell = getSpellDef(spellId);
+  if (!spell) return { ok: false, reason: 'Unknown spell.' };
+  state.selectedSpell = spell.id;
+  logEvent(state, 'info', `Selected spell: ${spell.name}.`);
+  return { ok: true };
+}
+
+export interface EatResult {
+  ok: boolean;
+  healed: number;
+  newHp: number;
+  reason?: string;
+}
+
+export function eatFood(state: GameState, slotIndex: number): EatResult {
+  if (state.eatCooldownTicks > 0) {
+    const reason = `Wait ${state.eatCooldownTicks} tick(s) before eating again.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, healed: 0, newHp: state.currentHp, reason };
+  }
+  if (slotIndex < 0 || slotIndex >= state.inventory.length) {
+    return { ok: false, healed: 0, newHp: state.currentHp, reason: 'Invalid inventory slot.' };
+  }
+  const slot = state.inventory[slotIndex];
+  if (!slot) {
+    return { ok: false, healed: 0, newHp: state.currentHp, reason: 'Inventory slot is empty.' };
+  }
+  const def = getItemDef(slot.itemId);
+  if (!def || !def.edible || !def.healAmount || def.healAmount <= 0) {
+    const reason = `${def?.name ?? 'That item'} cannot be eaten.`;
+    logEvent(state, 'warning', reason);
+    return { ok: false, healed: 0, newHp: state.currentHp, reason };
+  }
+
+  const maxHp = state.skills.hitpoints.level;
+  const previousHp = state.currentHp;
+  const nextHp = Math.min(maxHp, previousHp + def.healAmount);
+  const healed = nextHp - previousHp;
+
+  if (slot.quantity <= 1) {
+    state.inventory[slotIndex] = null;
+  } else {
+    slot.quantity -= 1;
+  }
+  state.currentHp = nextHp;
+  state.eatCooldownTicks = EAT_COOLDOWN_TICKS;
+
+  logEvent(state, 'heal', `Ate ${def.name} (+${healed} HP, now ${nextHp}/${maxHp}).`);
+  return { ok: true, healed, newHp: nextHp };
+}
+
+export function startCombat(state: GameState, enemyId: string): { ok: boolean; reason?: string } {
+  const enemy = getEnemyDef(enemyId);
+  if (!enemy) {
+    return { ok: false, reason: `Unknown enemy: ${enemyId}` };
+  }
+  state.location = enemy.location;
+  state.combat = {
+    enemyId: enemy.id,
+    enemyHp: enemy.maxHp,
+    enemyMaxHp: enemy.maxHp,
+    playerCooldownTicks: 1,
+    enemyCooldownTicks: 2,
+    respawnDelayTicks: 0
+  };
+  state.activeTask = {
+    kind: 'combat',
+    enemyId: enemy.id,
+    ticksElapsed: 0,
+    ticksRequired: getPlayerAttackSpeed(state)
+  };
+  logEvent(state, 'combat', `Engaged ${enemy.name} (Lv ${enemy.combatLevel}).`);
+  return { ok: true };
+}
+
+export function stopActiveTask(state: GameState): void {
+  if (state.activeTask.kind !== 'idle' || state.combat !== null) {
+    state.activeTask = { kind: 'idle' };
+    state.combat = null;
+    logEvent(state, 'info', 'Stopped current activity.');
+  }
+}
+
+export function getPlayerAttackSpeed(state: GameState): number {
+  const category = getAttackCategoryForStyle(state.combatStyle);
+  if (category === 'magic') {
+    const spell = getSpellDef(state.selectedSpell);
+    return spell?.attackSpeedTicks ?? 5;
+  }
+  const baseSpeed = getEquippedAttackSpeed(state.equipment);
+  if (category === 'ranged' && state.combatStyle === 'longrange') {
+    return baseSpeed + 1;
+  }
+  return baseSpeed;
+}
+
+export function getCombatPreview(state: GameState, enemyId?: string): {
+  category: AttackCategory;
+  maxHit: number;
+  hitChance: number;
+  attackRoll: number;
+  enemyDefenceRoll: number;
+} {
+  const category = getAttackCategoryForStyle(state.combatStyle);
+  const stance = getStanceBonuses(state.combatStyle);
+  const bonuses = getEquipmentBonuses(state.equipment);
+  const target = enemyId
+    ? getEnemyDef(enemyId)
+    : state.combat
+      ? getEnemyDef(state.combat.enemyId)
+      : undefined;
+
+  let attackRoll: number;
+  let maxHit: number;
+  let enemyDefenceRoll = 0;
+
+  if (category === 'melee') {
+    const effAtk = calculateEffectiveLevel(state.skills.attack.level, stance.attack);
+    const effStr = calculateEffectiveLevel(state.skills.strength.level, stance.strength);
+    attackRoll = calculateAttackRoll(effAtk, bonuses.meleeAttack);
+    maxHit = calculateMaxHit(effStr, bonuses.meleeStrength);
+    if (target) {
+      enemyDefenceRoll = calculateDefenceRoll(
+        calculateEffectiveLevel(target.stats.defence, 0),
+        target.bonuses.meleeDefence
+      );
+    }
+  } else if (category === 'ranged') {
+    const effRngAtk = calculateEffectiveLevel(state.skills.ranged.level, stance.attack);
+    const effRngStr = calculateEffectiveLevel(state.skills.ranged.level, stance.strength);
+    attackRoll = calculateAttackRoll(effRngAtk, bonuses.rangedAttack);
+    maxHit = calculateMaxHit(effRngStr, bonuses.rangedStrength);
+    if (target) {
+      enemyDefenceRoll = calculateDefenceRoll(
+        calculateEffectiveLevel(target.stats.defence, 0),
+        target.bonuses.rangedDefence
+      );
+    }
+  } else {
+    const effMag = calculateEffectiveLevel(state.skills.magic.level, stance.attack);
+    attackRoll = calculateAttackRoll(effMag, bonuses.magicAttack);
+    const spell = getSpellDef(state.selectedSpell);
+    maxHit = spell ? calculateMagicMaxHit(spell.maxHit, bonuses.magicStrength) : 1;
+    if (target) {
+      enemyDefenceRoll = calculateDefenceRoll(
+        calculateEffectiveLevel(target.stats.magic, 0),
+        target.bonuses.magicDefence
+      );
+    }
+  }
+
+  return {
+    category,
+    maxHit,
+    hitChance: target ? calculateHitChance(attackRoll, enemyDefenceRoll) : 1,
+    attackRoll,
+    enemyDefenceRoll
+  };
+}
+
+function awardDamageXp(
+  state: GameState,
+  style: CombatStyle,
+  damage: number,
+  spell?: SpellDef
+): void {
+  if (style === 'magic_autocast' && spell) {
+    const magicXp = roundXp(spell.baseCastXp + 2 * damage);
+    const mRes = grantSkillXp(state.skills, 'magic', magicXp);
+    if (mRes.leveledUp) logEvent(state, 'skill', `Magic leveled up to ${mRes.newLevel}!`);
+  } else if (damage > 0) {
+    if (style === 'accurate') {
+      const res = grantSkillXp(state.skills, 'attack', 4 * damage);
+      if (res.leveledUp) logEvent(state, 'skill', `Attack leveled up to ${res.newLevel}!`);
+    } else if (style === 'aggressive') {
+      const res = grantSkillXp(state.skills, 'strength', 4 * damage);
+      if (res.leveledUp) logEvent(state, 'skill', `Strength leveled up to ${res.newLevel}!`);
+    } else if (style === 'defensive') {
+      const res = grantSkillXp(state.skills, 'defence', 4 * damage);
+      if (res.leveledUp) logEvent(state, 'skill', `Defence leveled up to ${res.newLevel}!`);
+    } else if (style === 'controlled') {
+      const each = roundXp(1.33 * damage);
+      for (const s of ['attack', 'strength', 'defence'] as const) {
+        const res = grantSkillXp(state.skills, s, each);
+        if (res.leveledUp) logEvent(state, 'skill', `${s} leveled up to ${res.newLevel}!`);
+      }
+    } else if (style === 'ranged_accurate') {
+      const res = grantSkillXp(state.skills, 'ranged', 4 * damage);
+      if (res.leveledUp) logEvent(state, 'skill', `Ranged leveled up to ${res.newLevel}!`);
+    } else if (style === 'longrange') {
+      const rRes = grantSkillXp(state.skills, 'ranged', 2 * damage);
+      const dRes = grantSkillXp(state.skills, 'defence', 2 * damage);
+      if (rRes.leveledUp) logEvent(state, 'skill', `Ranged leveled up to ${rRes.newLevel}!`);
+      if (dRes.leveledUp) logEvent(state, 'skill', `Defence leveled up to ${dRes.newLevel}!`);
+    }
+  }
+
+  if (damage > 0) {
+    const hpXp = roundXp(1.33 * damage);
+    const hpRes = grantSkillXp(state.skills, 'hitpoints', hpXp);
+    if (hpRes.leveledUp) {
+      logEvent(state, 'skill', `Hitpoints leveled up to ${hpRes.newLevel}!`);
+    }
+  }
+}
+
+function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
+  state.killCounts[enemy.id] = (state.killCounts[enemy.id] ?? 0) + 1;
+  logEvent(
+    state,
+    'combat',
+    `Defeated ${enemy.name}! (Total slain: ${state.killCounts[enemy.id]})`
+  );
+
+  for (const drop of enemy.loot) {
+    if (rng() < drop.chance) {
+      const qty =
+        drop.minQty === drop.maxQty
+          ? drop.minQty
+          : drop.minQty + Math.floor(rng() * (drop.maxQty - drop.minQty + 1));
+      const added = addItem(state.inventory, drop.itemId, qty);
+      const itemDef = getItemDef(drop.itemId);
+      if (added.ok) {
+        logEvent(state, 'loot', `Looted ${qty}x ${itemDef?.name ?? drop.itemId}.`);
+      } else {
+        logEvent(
+          state,
+          'warning',
+          `Inventory full — missed ${qty}x ${itemDef?.name ?? drop.itemId}.`
+        );
+      }
+    }
+  }
+
+  refreshQuestAutoSteps(state);
+
+  if (state.combat) {
+    state.combat.enemyHp = 0;
+    state.combat.respawnDelayTicks = ENEMY_RESPAWN_TICKS;
+  }
+}
+
+function handlePlayerDeath(state: GameState): void {
+  state.stats.totalDeaths += 1;
+  state.currentHp = state.skills.hitpoints.level;
+  state.location = 'Oakhaven Keep';
+  state.combat = null;
+  state.activeTask = { kind: 'idle' };
+  state.eatCooldownTicks = 0;
+  logEvent(
+    state,
+    'warning',
+    'You were knocked out and respawned safely at Oakhaven Keep at full HP.'
+  );
+}
+
+function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boolean {
+  const category = getAttackCategoryForStyle(state.combatStyle);
+  const stance = getStanceBonuses(state.combatStyle);
+  const bonuses = getEquipmentBonuses(state.equipment);
+  let spellUsed: SpellDef | undefined;
+
+  if (category === 'ranged') {
+    const weapon = state.equipment.weapon ? getItemDef(state.equipment.weapon.itemId) : undefined;
+    if (!weapon || weapon.attackCategory !== 'ranged') {
+      const warn = 'Equip a bow to use Ranged combat.';
+      state.activeTask = { kind: 'idle' };
+      state.combat = null;
+      logEvent(state, 'warning', warn);
+      return false;
+    }
+    const ammo = state.equipment.ammo;
+    if (!ammo || ammo.quantity <= 0) {
+      const warn = 'Out of arrows! Combat halted.';
+      state.activeTask = { kind: 'idle' };
+      state.combat = null;
+      logEvent(state, 'warning', warn);
+      return false;
+    }
+    if (weapon.allowedAmmoIds && !weapon.allowedAmmoIds.includes(ammo.itemId)) {
+      const ammoDef = getItemDef(ammo.itemId);
+      const warn = `${ammoDef?.name ?? ammo.itemId} is incompatible with ${weapon.name}.`;
+      state.activeTask = { kind: 'idle' };
+      state.combat = null;
+      logEvent(state, 'warning', warn);
+      return false;
+    }
+    // Consume 1 arrow per attack
+    if (ammo.quantity <= 1) {
+      state.equipment.ammo = null;
+    } else {
+      ammo.quantity -= 1;
+    }
+  } else if (category === 'magic') {
+    const spell = getSpellDef(state.selectedSpell);
+    if (!spell) {
+      logEvent(state, 'warning', 'No spell selected.');
+      state.activeTask = { kind: 'idle' };
+      state.combat = null;
+      return false;
+    }
+    if (state.skills.magic.level < spell.levelReq) {
+      const warn = `Requires Magic level ${spell.levelReq} to cast ${spell.name}.`;
+      state.activeTask = { kind: 'idle' };
+      state.combat = null;
+      logEvent(state, 'warning', warn);
+      return false;
+    }
+    if (!hasItems(state.inventory, spell.runes)) {
+      const warn = `Out of runes for ${spell.name}! Combat halted.`;
+      state.activeTask = { kind: 'idle' };
+      state.combat = null;
+      logEvent(state, 'warning', warn);
+      return false;
+    }
+    removeItems(state.inventory, spell.runes);
+    spellUsed = spell;
+  }
+
+  let attackRoll: number;
+  let maxHit: number;
+  let enemyDefRoll: number;
+
+  if (category === 'melee') {
+    attackRoll = calculateAttackRoll(
+      calculateEffectiveLevel(state.skills.attack.level, stance.attack),
+      bonuses.meleeAttack
+    );
+    maxHit = calculateMaxHit(
+      calculateEffectiveLevel(state.skills.strength.level, stance.strength),
+      bonuses.meleeStrength
+    );
+    enemyDefRoll = calculateDefenceRoll(
+      calculateEffectiveLevel(enemy.stats.defence, 0),
+      enemy.bonuses.meleeDefence
+    );
+  } else if (category === 'ranged') {
+    attackRoll = calculateAttackRoll(
+      calculateEffectiveLevel(state.skills.ranged.level, stance.attack),
+      bonuses.rangedAttack
+    );
+    maxHit = calculateMaxHit(
+      calculateEffectiveLevel(state.skills.ranged.level, stance.strength),
+      bonuses.rangedStrength
+    );
+    enemyDefRoll = calculateDefenceRoll(
+      calculateEffectiveLevel(enemy.stats.defence, 0),
+      enemy.bonuses.rangedDefence
+    );
+  } else {
+    attackRoll = calculateAttackRoll(
+      calculateEffectiveLevel(state.skills.magic.level, 0),
+      bonuses.magicAttack
+    );
+    maxHit = calculateMagicMaxHit(spellUsed!.maxHit, bonuses.magicStrength);
+    enemyDefRoll = calculateDefenceRoll(
+      calculateEffectiveLevel(enemy.stats.magic, 0),
+      enemy.bonuses.magicDefence
+    );
+  }
+
+  const hitChance = calculateHitChance(attackRoll, enemyDefRoll);
+  const hit = rng() < hitChance;
+  const damage = hit
+    ? Math.min(state.combat!.enemyHp, Math.max(1, Math.floor(rng() * (maxHit + 1))))
+    : 0;
+
+  if (hit && damage > 0) {
+    state.combat!.enemyHp = Math.max(0, state.combat!.enemyHp - damage);
+    state.stats.totalDamageDealt += damage;
+    logEvent(
+      state,
+      'combat',
+      `You hit ${enemy.name} for ${damage} (${state.combat!.enemyHp}/${enemy.maxHp} HP left).`
+    );
+  } else {
+    logEvent(state, 'combat', `You miss ${enemy.name}.`);
+  }
+
+  awardDamageXp(state, state.combatStyle, damage, spellUsed);
+
+  if (state.combat && state.combat.enemyHp <= 0) {
+    handleEnemyDeath(state, enemy, rng);
+    return true;
+  }
+  return false;
+}
+
+function performEnemyAttack(state: GameState, enemy: EnemyDef, rng: RngFn): void {
+  const bonuses = getEquipmentBonuses(state.equipment);
+  const stance = getStanceBonuses(state.combatStyle);
+  const playerDefEff = calculateEffectiveLevel(state.skills.defence.level, stance.defence);
+
+  let enemyAtkRoll: number;
+  let playerDefRoll: number;
+  let enemyMaxHit: number;
+
+  if (enemy.attackCategory === 'ranged') {
+    enemyAtkRoll = calculateAttackRoll(
+      calculateEffectiveLevel(enemy.stats.ranged, 0),
+      enemy.bonuses.attackBonus
+    );
+    playerDefRoll = calculateDefenceRoll(playerDefEff, bonuses.rangedDefence);
+    enemyMaxHit = calculateMaxHit(
+      calculateEffectiveLevel(enemy.stats.ranged, 0),
+      enemy.bonuses.strengthBonus
+    );
+  } else if (enemy.attackCategory === 'magic') {
+    enemyAtkRoll = calculateAttackRoll(
+      calculateEffectiveLevel(enemy.stats.magic, 0),
+      enemy.bonuses.attackBonus
+    );
+    const effMagicDef = Math.floor(state.skills.magic.level * 0.7 + state.skills.defence.level * 0.3);
+    playerDefRoll = calculateDefenceRoll(
+      calculateEffectiveLevel(effMagicDef, stance.defence),
+      bonuses.magicDefence
+    );
+    enemyMaxHit = calculateMaxHit(
+      calculateEffectiveLevel(enemy.stats.magic, 0),
+      enemy.bonuses.strengthBonus
+    );
+  } else {
+    enemyAtkRoll = calculateAttackRoll(
+      calculateEffectiveLevel(enemy.stats.attack, 0),
+      enemy.bonuses.attackBonus
+    );
+    playerDefRoll = calculateDefenceRoll(playerDefEff, bonuses.meleeDefence);
+    enemyMaxHit = calculateMaxHit(
+      calculateEffectiveLevel(enemy.stats.strength, 0),
+      enemy.bonuses.strengthBonus
+    );
+  }
+
+  const hitChance = calculateHitChance(enemyAtkRoll, playerDefRoll);
+  const hit = rng() < hitChance;
+  const damage = hit ? Math.max(1, Math.floor(rng() * (enemyMaxHit + 1))) : 0;
+
+  if (hit && damage > 0) {
+    state.currentHp = Math.max(0, state.currentHp - damage);
+    logEvent(
+      state,
+      'combat',
+      `${enemy.name} hits you for ${damage} (${state.currentHp}/${state.skills.hitpoints.level} HP).`
+    );
+    if (state.currentHp <= 0) {
+      handlePlayerDeath(state);
+    }
+  } else {
+    logEvent(state, 'combat', `${enemy.name}'s attack misses you.`);
+  }
+}
+
+export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void {
+  if (!state.combat || state.activeTask.kind !== 'combat') return;
+
+  const enemy = getEnemyDef(state.combat.enemyId);
+  if (!enemy) {
+    state.combat = null;
+    state.activeTask = { kind: 'idle' };
+    return;
+  }
+
+  if (state.combat.respawnDelayTicks > 0) {
+    state.combat.respawnDelayTicks -= 1;
+    state.activeTask.ticksElapsed = ENEMY_RESPAWN_TICKS - state.combat.respawnDelayTicks;
+    state.activeTask.ticksRequired = ENEMY_RESPAWN_TICKS;
+    if (state.combat.respawnDelayTicks <= 0) {
+      state.combat.enemyHp = enemy.maxHp;
+      state.combat.playerCooldownTicks = 1;
+      state.combat.enemyCooldownTicks = 2;
+      logEvent(state, 'combat', `A fresh ${enemy.name} approaches.`);
+    }
+    return;
+  }
+
+  const playerSpeed = getPlayerAttackSpeed(state);
+  state.combat.playerCooldownTicks -= 1;
+  state.combat.enemyCooldownTicks -= 1;
+  state.activeTask.ticksRequired = playerSpeed;
+  state.activeTask.ticksElapsed = Math.max(0, playerSpeed - state.combat.playerCooldownTicks);
+
+  if (state.combat.playerCooldownTicks <= 0) {
+    state.combat.playerCooldownTicks = playerSpeed;
+    const killed = performPlayerAttack(state, enemy, rng);
+    if (killed || !state.combat) return;
+  }
+
+  if (state.combat && state.combat.enemyCooldownTicks <= 0 && state.combat.enemyHp > 0) {
+    state.combat.enemyCooldownTicks = enemy.attackSpeedTicks;
+    performEnemyAttack(state, enemy, rng);
+  }
+}
