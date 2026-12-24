@@ -9,10 +9,13 @@ import {
   calculateHitChance,
   calculateMaxHit,
   eatFood,
+  pickupGroundLoot,
+  setAutoRetaliate,
   setCombatStyle,
   setSelectedSpell,
   startCombat,
-  stepCombatTick
+  stepCombatTick,
+  triggerEnemyAggro
 } from '../src/engine/combat';
 import { equipItem } from '../src/engine/equipment';
 import { GameEngine } from '../src/engine/game';
@@ -203,7 +206,7 @@ describe('Tick-Based Combat', () => {
     expect(state.currentHp).toBe(8);
   });
 
-  it('kills enemies, drops loot, increments kill count, and respawns enemy', () => {
+  it('kills enemies, drops ground loot, picks it up, increments kill count, and respawns enemy', () => {
     const state = createInitialGameState();
     state.skills.attack = { level: 50, xp: xpForLevel(50) };
     state.skills.strength = { level: 70, xp: xpForLevel(70) };
@@ -213,13 +216,47 @@ describe('Tick-Based Combat', () => {
     stepCombatTick(state, seqRng([0.0, 0.99, 0.0, 0.0]));
 
     expect(state.killCounts.field_rat).toBe(1);
-    expect(countItem(state.inventory, 'coins')).toBeGreaterThan(coinsBefore);
+    expect(state.groundLoot.length).toBeGreaterThan(0);
+    expect(countItem(state.inventory, 'coins')).toBe(coinsBefore);
     expect(state.combat?.respawnDelayTicks).toBe(ENEMY_RESPAWN_TICKS);
+
+    // Full inventory rejects picking up non-stackable loot safely
+    const fullState = createInitialGameState();
+    fullState.inventory = fullState.inventory.map((_, idx) => ({ itemId: 'bronze_sword', quantity: 1 + (idx * 0) }));
+    fullState.groundLoot.push({ id: 1, itemId: 'bronze_dagger', quantity: 1, spawnedAtTick: 0 });
+    const rejected = pickupGroundLoot(fullState, 1);
+    expect(rejected.ok).toBe(false);
+    expect(fullState.groundLoot.length).toBe(1);
+
+    // Picking up dropped loot transfers to inventory and clears groundLoot
+    const ids = state.groundLoot.map((l) => l.id);
+    for (const id of ids) {
+      expect(pickupGroundLoot(state, id).ok).toBe(true);
+    }
+    expect(state.groundLoot.length).toBe(0);
+    expect(countItem(state.inventory, 'coins')).toBeGreaterThan(coinsBefore);
 
     for (let i = 0; i < ENEMY_RESPAWN_TICKS; i++) {
       stepCombatTick(state, seqRng([0.5]));
     }
     expect(state.combat?.enemyHp).toBe(8);
+  });
+
+  it('defaults autoRetaliate to true and honors triggerEnemyAggro toggle', () => {
+    const state = createInitialGameState();
+    expect(state.autoRetaliate).toBe(true);
+
+    const engaged = triggerEnemyAggro(state, 'field_rat');
+    expect(engaged.retaliated).toBe(true);
+    expect(state.activeTask.kind).toBe('combat');
+
+    const calm = createInitialGameState();
+    setAutoRetaliate(calm, false);
+    expect(calm.autoRetaliate).toBe(false);
+    const ignored = triggerEnemyAggro(calm, 'goblin_raider');
+    expect(ignored.retaliated).toBe(false);
+    expect(calm.activeTask.kind).toBe('idle');
+    expect(calm.events.some((e) => e.message.includes('attacks you'))).toBe(true);
   });
 
   it('respawns player safely at Oakhaven Keep at full HP on death', () => {

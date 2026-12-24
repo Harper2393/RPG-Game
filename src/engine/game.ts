@@ -11,15 +11,20 @@ import {
 } from './artisan';
 import {
   BOOST_DECAY_INTERVAL_TICKS,
+  GROUND_LOOT_DESPAWN_TICKS,
+  MAX_GROUND_LOOT,
   TICK_MS,
   decaySkillBoosts,
   drinkPotion,
   eatFood,
+  pickupGroundLoot,
+  setAutoRetaliate,
   setCombatStyle,
   setSelectedSpell,
   startCombat,
   stepCombatTick,
-  stopActiveTask
+  stopActiveTask,
+  triggerEnemyAggro
 } from './combat';
 import { equipItem, unequipItem } from './equipment';
 import { startGathering, stepGatheringTick } from './gathering';
@@ -97,6 +102,11 @@ export class GameEngine {
           break;
         case 'idle':
           break;
+      }
+      if (this.state.groundLoot.length > 0) {
+        this.state.groundLoot = this.state.groundLoot.filter(
+          (item) => this.state.tickCount - item.spawnedAtTick < GROUND_LOOT_DESPAWN_TICKS
+        );
       }
     }
     if (steps > 0) {
@@ -228,9 +238,35 @@ export class GameEngine {
     return res;
   }
 
+  pickupLoot(lootId: number) {
+    const res = pickupGroundLoot(this.state, lootId);
+    this.emit();
+    return res;
+  }
+
+  setAutoRetaliate(enabled: boolean): void {
+    setAutoRetaliate(this.state, enabled);
+    this.emit();
+  }
+
+  triggerAggro(enemyId: string) {
+    const res = triggerEnemyAggro(this.state, enemyId, this.rng);
+    this.emit();
+    return res;
+  }
+
   drop(slotIndex: number, quantity?: number) {
     const res = dropItemFromSlot(this.state.inventory, slotIndex, quantity);
     if (res.ok && res.dropped) {
+      this.state.groundLoot.push({
+        id: this.state.nextLootId++,
+        itemId: res.dropped.itemId,
+        quantity: res.dropped.quantity,
+        spawnedAtTick: this.state.tickCount
+      });
+      if (this.state.groundLoot.length > MAX_GROUND_LOOT) {
+        this.state.groundLoot.splice(0, this.state.groundLoot.length - MAX_GROUND_LOOT);
+      }
       const def = getItemDef(res.dropped.itemId);
       logEvent(
         this.state,

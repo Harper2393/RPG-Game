@@ -12,6 +12,17 @@ export interface WaterOptions {
   fogColor?: string;
   fogDensity?: number;
   sunDirection?: THREE.Vector3;
+  normalMap?: THREE.Texture | null;
+}
+
+let defaultFlatNormalTexture: THREE.DataTexture | null = null;
+function getDefaultFlatNormal(): THREE.DataTexture {
+  if (!defaultFlatNormalTexture) {
+    const data = new Uint8Array([128, 128, 255, 255]);
+    defaultFlatNormalTexture = new THREE.DataTexture(data, 1, 1);
+    defaultFlatNormalTexture.needsUpdate = true;
+  }
+  return defaultFlatNormalTexture;
 }
 
 const WATER_VERTEX_SHADER = /* glsl */ `
@@ -68,6 +79,8 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogDensity;
   uniform float uTime;
+  uniform sampler2D uNormalMap;
+  uniform float uHasNormalMap;
 
   varying vec3 vWorldPosition;
   varying vec3 vNormal;
@@ -78,6 +91,14 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     vec3 norm = normalize(vNormal);
+    if (uHasNormalMap > 0.5) {
+      vec2 uv1 = vUv * 3.0 + vec2(uTime * 0.032, uTime * 0.021);
+      vec2 uv2 = vUv * 4.4 - vec2(uTime * 0.027, -uTime * 0.038);
+      vec3 n1 = texture2D(uNormalMap, uv1).rgb * 2.0 - 1.0;
+      vec3 n2 = texture2D(uNormalMap, uv2).rgb * 2.0 - 1.0;
+      vec3 micro = normalize(n1 + n2);
+      norm = normalize(vec3(norm.x + micro.x * 0.36, norm.y, norm.z + micro.y * 0.36));
+    }
     vec3 viewDir = normalize(vViewPosition);
     vec3 sunDir = normalize(uSunDirection);
 
@@ -158,7 +179,9 @@ export class WaterMesh extends THREE.Mesh {
         uTwilightColor: { value: new THREE.Color(options.twilightColor ?? '#4c3b78') },
         uFogColor: { value: new THREE.Color(options.fogColor ?? '#281e2d') },
         uFogDensity: { value: options.fogDensity ?? 0.024 },
-        uSunDirection: { value: resolvedSunDir }
+        uSunDirection: { value: resolvedSunDir },
+        uNormalMap: { value: options.normalMap ?? getDefaultFlatNormal() },
+        uHasNormalMap: { value: options.normalMap ? 1.0 : 0.0 }
       },
       transparent: true,
       side: THREE.DoubleSide,

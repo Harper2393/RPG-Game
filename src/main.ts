@@ -22,6 +22,9 @@ declare global {
       getActiveTask: () => GameState['activeTask'];
       getEventsCount: () => number;
       getLocation: () => string;
+      getGroundLoot: () => GameState['groundLoot'];
+      isDrawerOpen: () => boolean;
+      getTargetState: () => ReturnType<SceneShell['getTargetState']> | undefined;
     };
   }
 }
@@ -114,20 +117,25 @@ function bootstrap(): void {
       case 'combat':
         engine.startCombat(interaction.id ?? 'field_rat');
         break;
+      case 'loot':
+        if (interaction.lootId !== undefined) {
+          engine.pickupLoot(interaction.lootId);
+        }
+        break;
       case 'cooking': {
-        hud.openArtisanTab('cooking');
+        hud.openStationModal('cooking');
         const recipeId = pickBestCookingRecipe(engine.state, interaction.id ?? 'cook_shrimp');
         engine.startCooking(recipeId);
         break;
       }
       case 'smithing': {
-        hud.openArtisanTab('smithing');
+        hud.openStationModal('smithing');
         const recipeId = pickBestSmithingRecipe(engine.state, interaction.id ?? 'smelt_bronze_bar');
         engine.startSmithing(recipeId);
         break;
       }
       case 'crafting': {
-        hud.openArtisanTab('crafting');
+        hud.openStationModal('crafting');
         const recipeId = pickBestCraftingRecipe(engine.state, interaction.id ?? 'craft_arrow_shafts');
         engine.startCrafting(recipeId);
         break;
@@ -141,6 +149,9 @@ function bootstrap(): void {
         }
         break;
       case 'move':
+        if (engine.state.activeTask.kind !== 'idle') {
+          engine.stopTask();
+        }
         break;
     }
   };
@@ -157,6 +168,9 @@ function bootstrap(): void {
     },
     onStateSync: (state) => {
       sceneShell?.syncState(state);
+    },
+    onRunToggle: (enabled) => {
+      sceneShell?.setRunEnabled(enabled);
     }
   });
 
@@ -166,7 +180,10 @@ function bootstrap(): void {
       sceneShell?.getCameraState() ?? { yaw: 0, pitch: 0, distance: 0, playerX: 0, playerZ: 0 },
     getActiveTask: () => engine.state.activeTask,
     getEventsCount: () => engine.state.events.length,
-    getLocation: () => engine.state.location
+    getLocation: () => engine.state.location,
+    getGroundLoot: () => engine.state.groundLoot,
+    isDrawerOpen: () => hud.isDrawerOpenState(),
+    getTargetState: () => sceneShell?.getTargetState()
   };
 
   if (loaded.recoveredFromError) {
@@ -181,7 +198,7 @@ function bootstrap(): void {
   let rafId = 0;
   let lastTime = performance.now();
   const frame = (now: number) => {
-    const deltaMs = now - lastTime;
+    const deltaMs = Math.min(100, Math.max(0, now - lastTime));
     lastTime = now;
     engine.advanceTime(deltaMs);
     sceneShell?.render(deltaMs);

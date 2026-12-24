@@ -140,5 +140,16 @@ describe('Versioned localStorage Persistence', () => {
     });
     expect(migrated.state.stats.totalCrafted).toBe(0);
     expect(migrated.state.quests.sunken_shrine.branch).toBeUndefined();
+    expect(migrated.state.autoRetaliate).toBe(true);
+  });
+
+  it('round-trips autoRetaliate=false cleanly', () => {
+    const storage = createMemoryStorage();
+    const state = createInitialGameState('Bram');
+    state.autoRetaliate = false;
+    saveGame(state, storage);
+    const loaded = loadGame(storage);
+    expect(loaded.ok).toBe(true);
+    expect(loaded.state.autoRetaliate).toBe(false);
   });
 });

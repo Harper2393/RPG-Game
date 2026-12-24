@@ -138,10 +138,10 @@ export class HitsplatManager {
     });
     const sprite = new THREE.Sprite(material);
 
-    // Random slight jitter in X/Z to stack distinct hits
-    const jitterX = (Math.random() - 0.5) * 0.45;
+    // Random slight jitter in X/Z to stack distinct hits clearly below/beside overhead HP bars
+    const jitterX = (Math.random() - 0.5) * 0.72;
     const jitterZ = (Math.random() - 0.5) * 0.25;
-    const startY = position.y + 1.85 + Math.random() * 0.2;
+    const startY = position.y + 1.32 + Math.random() * 0.14;
 
     sprite.position.set(position.x + jitterX, startY, position.z + jitterZ);
     sprite.scale.set(0.25, 0.25, 1.0);
@@ -370,7 +370,7 @@ export class HitsplatManager {
     }
 
     this.playerBarSprite.visible = true;
-    this.playerBarSprite.position.set(playerPos.x, playerPos.y + 2.38, playerPos.z);
+    this.playerBarSprite.position.set(playerPos.x, playerPos.y + 2.75, playerPos.z);
 
     const fraction = Math.max(0, Math.min(1, ticksElapsed / ticksRequired));
     const ctx = this.playerBarCtx;
@@ -433,7 +433,7 @@ export class HitsplatManager {
     enemyName: string,
     currentHp: number,
     maxHp: number,
-    yOffset = 2.05
+    yOffset = 2.62
   ): void {
     if (!this.enemyBarSprite || !this.enemyBarCtx || !this.enemyBarCanvas || !this.enemyBarTexture) {
       return;

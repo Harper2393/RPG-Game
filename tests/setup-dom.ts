@@ -217,7 +217,21 @@ function parseHTMLToDOM(html: string, parent: DOMElement): void {
   let currentParent: DOMElement = parent;
   const stack: DOMElement[] = [parent];
 
-  const voidTags = new Set(['IMG', 'BR', 'HR', 'INPUT', 'RECT', 'CIRCLE', 'PATH']);
+  const voidTags = new Set([
+    'IMG',
+    'BR',
+    'HR',
+    'INPUT',
+    'RECT',
+    'CIRCLE',
+    'PATH',
+    'LINE',
+    'POLYGON',
+    'POLYLINE',
+    'ELLIPSE',
+    'STOP',
+    'USE'
+  ]);
 
   while ((match = tagRegex.exec(html)) !== null) {
     const [full, tagName, attrStr, text] = match;

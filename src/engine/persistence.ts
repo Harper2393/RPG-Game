@@ -49,6 +49,7 @@ export interface SavePayloadV1 {
   currentHp: number;
   combatStyle: CombatStyle;
   selectedSpell: SpellId;
+  autoRetaliate?: boolean;
   inventory: (InventorySlot | null)[];
   equipment: GameState['equipment'];
   quests: Record<string, QuestProgressState>;
@@ -103,6 +104,7 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     currentHp: state.currentHp,
     combatStyle: state.combatStyle,
     selectedSpell: state.selectedSpell,
+    autoRetaliate: state.autoRetaliate,
     inventory: state.inventory.map((slot) =>
       slot ? { itemId: slot.itemId, quantity: slot.quantity } : null
     ),
@@ -295,6 +297,8 @@ export function validateSaveData(raw: unknown):
   const clampedHp =
     raw.currentHp <= 0 ? maxHp : Math.min(maxHp, Math.max(1, Math.floor(raw.currentHp)));
 
+  base.autoRetaliate = typeof raw.autoRetaliate === 'boolean' ? raw.autoRetaliate : true;
+
   return {
     ok: true,
     payload: {
@@ -308,6 +312,7 @@ export function validateSaveData(raw: unknown):
       currentHp: clampedHp,
       combatStyle: raw.combatStyle as CombatStyle,
       selectedSpell: raw.selectedSpell as SpellId,
+      autoRetaliate: base.autoRetaliate,
       inventory,
       equipment,
       quests,
@@ -382,6 +387,7 @@ export function loadGame(storage: StorageLike): LoadResult {
   fresh.currentHp = p.currentHp;
   fresh.combatStyle = p.combatStyle;
   fresh.selectedSpell = p.selectedSpell;
+  fresh.autoRetaliate = p.autoRetaliate ?? true;
   fresh.inventory = p.inventory;
   fresh.equipment = p.equipment;
   fresh.quests = p.quests;

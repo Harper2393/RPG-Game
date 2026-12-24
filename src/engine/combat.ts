@@ -9,6 +9,7 @@ import {
   CombatStyle,
   EnemyDef,
   GameState,
+  GroundLootItem,
   RngFn,
   SpellDef
 } from './types';
@@ -19,6 +20,8 @@ export const EAT_COOLDOWN_TICKS = 3;
 export const POTION_COOLDOWN_TICKS = 3;
 export const BOOST_DECAY_INTERVAL_TICKS = 25;
 export const ENEMY_RESPAWN_TICKS = 3;
+export const GROUND_LOOT_DESPAWN_TICKS = 200;
+export const MAX_GROUND_LOOT = 32;
 
 export function calculateEffectiveLevel(level: number, stanceBonus: number, boost = 0): number {
   return Math.max(1, Math.floor(level) + Math.floor(boost) + Math.floor(stanceBonus) + 8);
@@ -409,6 +412,57 @@ function awardDamageXp(
   }
 }
 
+function pushGroundLoot(state: GameState, item: GroundLootItem): void {
+  state.groundLoot.push(item);
+  if (state.groundLoot.length > MAX_GROUND_LOOT) {
+    state.groundLoot.splice(0, state.groundLoot.length - MAX_GROUND_LOOT);
+  }
+}
+
+export function pickupGroundLoot(
+  state: GameState,
+  lootId: number
+): { ok: boolean; item?: GroundLootItem; reason?: string } {
+  const idx = state.groundLoot.findIndex((entry) => entry.id === lootId);
+  if (idx === -1) {
+    return { ok: false, reason: 'Loot is no longer on the ground.' };
+  }
+  const loot = state.groundLoot[idx];
+  const added = addItem(state.inventory, loot.itemId, loot.quantity);
+  if (!added.ok) {
+    logEvent(state, 'warning', 'Inventory full — cannot pick up loot.');
+    return { ok: false, reason: 'Inventory full.' };
+  }
+  state.groundLoot.splice(idx, 1);
+  const itemDef = getItemDef(loot.itemId);
+  logEvent(state, 'loot', `Looted ${loot.quantity}x ${itemDef?.name ?? loot.itemId}.`);
+  refreshQuestAutoSteps(state);
+  return { ok: true, item: loot };
+}
+
+export function setAutoRetaliate(state: GameState, enabled: boolean): void {
+  state.autoRetaliate = enabled;
+  logEvent(state, 'info', `Auto-retaliate ${enabled ? 'enabled' : 'disabled'}.`);
+}
+
+export function triggerEnemyAggro(
+  state: GameState,
+  enemyId: string,
+  _rng?: RngFn
+): { retaliated: boolean } {
+  const enemy = getEnemyDef(enemyId);
+  if (!enemy) return { retaliated: false };
+  if (state.activeTask.kind === 'idle') {
+    if (state.autoRetaliate) {
+      startCombat(state, enemyId);
+      return { retaliated: true };
+    }
+    logEvent(state, 'combat', `${enemy.name} attacks you!`);
+    return { retaliated: false };
+  }
+  return { retaliated: false };
+}
+
 function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
   state.killCounts[enemy.id] = (state.killCounts[enemy.id] ?? 0) + 1;
   logEvent(
@@ -423,17 +477,20 @@ function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
         drop.minQty === drop.maxQty
           ? drop.minQty
           : drop.minQty + Math.floor(rng() * (drop.maxQty - drop.minQty + 1));
-      const added = addItem(state.inventory, drop.itemId, qty);
+      const lootItem: GroundLootItem = {
+        id: state.nextLootId++,
+        itemId: drop.itemId,
+        quantity: qty,
+        enemyId: enemy.id,
+        spawnedAtTick: state.tickCount
+      };
+      pushGroundLoot(state, lootItem);
       const itemDef = getItemDef(drop.itemId);
-      if (added.ok) {
-        logEvent(state, 'loot', `Looted ${qty}x ${itemDef?.name ?? drop.itemId}.`);
-      } else {
-        logEvent(
-          state,
-          'warning',
-          `Inventory full — missed ${qty}x ${itemDef?.name ?? drop.itemId}.`
-        );
-      }
+      logEvent(
+        state,
+        'loot',
+        `Dropped ${qty}x ${itemDef?.name ?? drop.itemId} on the ground.`
+      );
     }
   }
 

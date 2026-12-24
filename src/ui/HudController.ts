@@ -1,11 +1,9 @@
 import { soundEffects } from '../audio/SoundEffects';
-import { ENEMIES_DATA, getEnemyDef } from '../data/enemiesData';
-import { NPCS_DATA } from '../data/questsData';
+import { getEnemyDef } from '../data/enemiesData';
 import { SHOPS_DATA, getShopDef } from '../data/shopsData';
 import {
   COOKING_RECIPES_DATA,
   CRAFTING_RECIPES_DATA,
-  GATHERING_NODES_DATA,
   SMITHING_RECIPES_DATA,
   SPELLS_DATA,
   getCookingRecipeDef,
@@ -32,10 +30,8 @@ import {
 import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp';
 import { isPortraitViewport } from '../platform/orientation';
 
-export type RightPanelTab = 'inventory' | 'skills' | 'quests' | 'equipment';
-export type ActivityTab = 'combat' | 'gather' | 'artisan' | 'town';
+export type RightPanelTab = 'combat' | 'inventory' | 'skills' | 'quests' | 'equipment';
 export type ArtisanSubTab = 'cooking' | 'smithing' | 'crafting';
-export type TownSubTab = 'npcs' | 'shops';
 
 export interface HudOptions {
   root: HTMLElement;
@@ -43,6 +39,7 @@ export interface HudOptions {
   storage: StorageLike;
   onStateSync?: (state: GameState) => void;
   stageMount?: (stageEl: HTMLElement) => void;
+  onRunToggle?: (enabled: boolean) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -52,6 +49,22 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function getOsrsLevelColor(monsterLevel: number, playerLevel: number): string {
+  const diff = monsterLevel - playerLevel;
+  if (diff <= -10) return '#4ade80';
+  if (diff <= -4) return '#a3e635';
+  if (diff === 0) return '#facc15';
+  if (diff <= 5) return '#fb923c';
+  return '#f87171';
+}
+
+function getWeaponRangeLabel(style: CombatStyle): string {
+  if (style === 'ranged_accurate') return '6 tiles ranged';
+  if (style === 'longrange') return '7 tiles ranged';
+  if (style === 'magic_autocast') return '7 tiles magic';
+  return '1 tile melee';
 }
 
 const COMBAT_STYLES: readonly { id: CombatStyle; label: string }[] = [
@@ -77,37 +90,102 @@ const SLOT_LABELS: Record<EquipmentSlot, string> = {
 
 const BOOSTABLE_SET = new Set<string>(['attack', 'strength', 'defence', 'ranged', 'magic']);
 
+const ICON_COMBAT =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+  '<path d="M5 19l11-11M14 5h5v5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />' +
+  '<path d="M19 19L8 8M5 10V5h5" stroke="#e0b96e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />' +
+  '<line x1="6" y1="15" x2="9" y2="18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />' +
+  '<line x1="15" y1="18" x2="18" y2="15" stroke="#e0b96e" stroke-width="1.8" stroke-linecap="round" />' +
+  '</svg>';
+
+const ICON_INVENTORY =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+  '<rect x="2.5" y="10" width="2.8" height="8" rx="1.4" fill="#6b4423" stroke="#d4a359" stroke-width="1.2" />' +
+  '<rect x="18.7" y="10" width="2.8" height="8" rx="1.4" fill="#6b4423" stroke="#d4a359" stroke-width="1.2" />' +
+  '<path d="M9 5.5V4.5a3 3 0 016 0v1" stroke="#e0b96e" stroke-width="1.7" stroke-linecap="round" />' +
+  '<rect x="5" y="6" width="14" height="14.5" rx="3" fill="#7a4e28" stroke="#e0b96e" stroke-width="1.6" />' +
+  '<path d="M5 9.2c0-2 1.2-3.2 3-3.2h8c1.8 0 3 1.2 3 3.2v2.4c0 .8-.6 1.4-1.4 1.4H6.4C5.6 13 5 12.4 5 11.6V9.2z" fill="#9a6434" stroke="#f0ca7d" stroke-width="1.2" />' +
+  '<line x1="9" y1="6.5" x2="9" y2="19.5" stroke="#4a2c12" stroke-width="1.6" />' +
+  '<line x1="15" y1="6.5" x2="15" y2="19.5" stroke="#4a2c12" stroke-width="1.6" />' +
+  '<rect x="7.7" y="11.5" width="2.6" height="2.6" rx="0.5" fill="#fde047" stroke="#78350f" stroke-width="0.9" />' +
+  '<rect x="13.7" y="11.5" width="2.6" height="2.6" rx="0.5" fill="#fde047" stroke="#78350f" stroke-width="0.9" />' +
+  '</svg>';
+
+const ICON_SKILLS =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+  '<rect x="4" y="13" width="4" height="7" rx="1" stroke="#4ade80" stroke-width="1.8" />' +
+  '<rect x="10" y="9" width="4" height="11" rx="1" stroke="#e0b96e" stroke-width="1.8" />' +
+  '<rect x="16" y="4" width="4" height="16" rx="1" stroke="currentColor" stroke-width="1.8" />' +
+  '</svg>';
+
+const ICON_QUESTS =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+  '<circle cx="12" cy="12" r="8.5" stroke="#60a5fa" stroke-width="1.8" />' +
+  '<polygon points="12,6 14.5,12 12,18 9.5,12" stroke="#e0b96e" stroke-width="1.4" fill="rgba(224,185,110,0.35)" />' +
+  '<circle cx="12" cy="12" r="1.4" fill="#ffffff" />' +
+  '</svg>';
+
+const ICON_EQUIPMENT =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+  '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" stroke="#e0b96e" stroke-width="1.9" stroke-linejoin="round" />' +
+  '<line x1="12" y1="6.5" x2="12" y2="17.5" stroke="currentColor" stroke-width="1.4" />' +
+  '<line x1="8" y1="11" x2="16" y2="11" stroke="currentColor" stroke-width="1.4" />' +
+  '</svg>';
+
+const ICON_COIN =
+  '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+  '<circle cx="8" cy="8" r="6.5" fill="#f59e0b" stroke="#fde047" stroke-width="1.4" />' +
+  '<circle cx="8" cy="8" r="3.5" stroke="#92400e" stroke-width="1" />' +
+  '</svg>';
+
+const TAB_LABELS: Record<RightPanelTab, string> = {
+  combat: 'Combat Options',
+  inventory: 'Backpack',
+  skills: 'Skills',
+  quests: 'Quests',
+  equipment: 'Worn Equipment'
+};
+
 export class HudController {
   private readonly root: HTMLElement;
   private readonly engine: GameEngine;
   private readonly storage: StorageLike;
   private readonly onStateSync?: (state: GameState) => void;
+  private readonly onRunToggle?: (enabled: boolean) => void;
 
   private activeRightTab: RightPanelTab = 'inventory';
-  private activeActivityTab: ActivityTab = 'combat';
-  private activeArtisanSubTab: ArtisanSubTab = 'cooking';
-  private activeTownSubTab: TownSubTab = 'npcs';
+  private isDrawerOpen = false;
+  private isChatExpanded = true;
+  private isPrayerActive = false;
+  private isRunEnabled = true;
+
   private selectedShopId: string = SHOPS_DATA[0].id;
   private selectedInventorySlot: number | null = null;
   private activeDialogue: DialogueView | null = null;
+  private activeStationModal: ArtisanSubTab | null = null;
+  private isShopModalOpen = false;
+
   private statusMessage = '';
   private stageHint: string | null = null;
   private lastAutoSaveTick = 0;
   private lastKillTotal = 0;
+  private topLeftBuilt = false;
+  private lastTopCenterSig = '';
+  private lastEventLogSig = '';
+  private lastRightPanelSig = '';
   private unsubscribe: (() => void) | null = null;
 
   private hudRoot!: HTMLElement;
   private stageEl!: HTMLElement;
-  private statusLeftEl!: HTMLElement;
-  private statusCenterEl!: HTMLElement;
-  private saveBadgeEl!: HTMLElement;
-  private stageTopEl!: HTMLElement;
-  private stageBottomEl!: HTMLElement;
-  private activityBodyEl!: HTMLElement;
-  private activityTabsEl!: HTMLElement;
+  private topLeftEl!: HTMLElement;
+  private topCenterEl!: HTMLElement;
+  private chatBoxEl!: HTMLElement;
   private eventLogEl!: HTMLElement;
   private rightTabsEl!: HTMLElement;
+  private rightDrawerEl!: HTMLElement;
+  private drawerTitleEl!: HTMLElement;
   private rightBodyEl!: HTMLElement;
+  private saveBadgeEl!: HTMLElement;
   private modalHostEl!: HTMLElement;
 
   constructor(options: HudOptions) {
@@ -115,6 +193,7 @@ export class HudController {
     this.engine = options.engine;
     this.storage = options.storage;
     this.onStateSync = options.onStateSync;
+    this.onRunToggle = options.onRunToggle;
     this.lastKillTotal = this.getKillTotal(this.engine.state);
     this.lastAutoSaveTick = this.engine.state.tickCount;
 
@@ -137,58 +216,46 @@ export class HudController {
   private buildShell(): void {
     this.root.innerHTML = `
       <div class="hud-root" data-role="hud-root">
-        <header class="status-bar">
-          <div class="status-left" data-role="status-left"></div>
-          <div class="status-center" data-role="status-center"></div>
-          <div class="status-right">
-            <span class="save-badge" data-role="save-badge"></span>
-            <div class="status-actions">
-              <button type="button" class="btn-compact btn-audio" data-action="toggle-audio" aria-pressed="false">SFX On</button>
-              <button type="button" class="btn-compact btn-primary" data-action="save">Save</button>
-              <button type="button" class="btn-compact" data-action="load">Load</button>
-              <button type="button" class="btn-compact btn-danger" data-action="reset">Reset</button>
+        <div class="stage-viewport" data-role="stage-viewport"></div>
+
+        <div class="hud-top-left" data-role="hud-top-left"></div>
+        <div class="hud-top-center" data-role="hud-top-center"></div>
+
+        <div class="hud-bottom-left" data-role="hud-bottom-left">
+          <div class="chat-panel" data-role="chat-panel">
+            <div class="chat-header">
+              <span class="chat-title">Chronicle</span>
+              <span class="chat-tick" data-role="tick-label">Tick 0</span>
+              <button type="button" class="chat-toggle-btn" data-action="toggle-chat" aria-expanded="true" aria-label="Toggle Chronicle">▾</button>
             </div>
+            <div class="event-log" data-role="event-log"></div>
           </div>
-        </header>
+        </div>
 
-        <main class="hud-main">
-          <section class="stage-column">
-            <div class="stage-viewport" data-role="stage-viewport">
-              <div class="stage-overlay-top" data-role="stage-overlay-top"></div>
-              <div class="stage-overlay-bottom" data-role="stage-overlay-bottom"></div>
+        <div class="hud-right-dock" data-role="hud-right-dock">
+          <aside class="right-drawer is-collapsed" data-role="right-drawer" aria-label="Character Drawer">
+            <div class="drawer-header">
+              <span class="drawer-title" data-role="drawer-title">Backpack</span>
+              <button type="button" class="drawer-close-btn" data-action="close-drawer" aria-label="Close panel">×</button>
             </div>
-
-            <div class="lower-strip">
-              <section class="panel">
-                <div class="tab-row" data-role="activity-tabs" role="tablist" aria-label="Activities">
-                  <button type="button" data-activity-tab="combat" role="tab">Combat</button>
-                  <button type="button" data-activity-tab="gather" role="tab">Gather</button>
-                  <button type="button" data-activity-tab="artisan" role="tab">Artisan</button>
-                  <button type="button" data-activity-tab="town" role="tab">Town</button>
-                </div>
-                <div class="panel-body" data-role="activity-body"></div>
-              </section>
-
-              <section class="panel">
-                <div class="panel-header-bar">
-                  <span>Chronicle</span>
-                  <span data-role="tick-label">Tick 0</span>
-                </div>
-                <div class="panel-body event-log" data-role="event-log"></div>
-              </section>
+            <div class="drawer-body" data-role="right-body"></div>
+            <div class="drawer-footer">
+              <button type="button" class="btn-util btn-audio" data-action="toggle-audio" aria-pressed="false">SFX On</button>
+              <button type="button" class="btn-util btn-primary" data-action="save">Save</button>
+              <button type="button" class="btn-util" data-action="load">Load</button>
+              <button type="button" class="btn-util btn-danger" data-action="reset">Reset</button>
+              <span class="save-badge" data-role="save-badge"></span>
             </div>
-          </section>
-
-          <aside class="panel" aria-label="Character Panel">
-            <div class="tab-row" data-role="right-tabs" role="tablist" aria-label="Character Tabs">
-              <button type="button" data-tab="inventory" role="tab">Inventory</button>
-              <button type="button" data-tab="skills" role="tab">Skills</button>
-              <button type="button" data-tab="quests" role="tab">Quests</button>
-              <button type="button" data-tab="equipment" role="tab">Equipment</button>
-            </div>
-            <div class="panel-body" data-role="right-body"></div>
           </aside>
-        </main>
+
+          <nav class="right-rail" data-role="right-tabs" role="tablist" aria-label="Menu">
+            <button type="button" class="rail-tab-btn" data-tab="combat" role="tab" aria-label="Combat Options" title="Combat">${ICON_COMBAT}</button>
+            <button type="button" class="rail-tab-btn" data-tab="inventory" role="tab" aria-label="Inventory" title="Inventory">${ICON_INVENTORY}</button>
+            <button type="button" class="rail-tab-btn" data-tab="skills" role="tab" aria-label="Skills" title="Skills">${ICON_SKILLS}</button>
+            <button type="button" class="rail-tab-btn" data-tab="quests" role="tab" aria-label="Quests" title="Quests">${ICON_QUESTS}</button>
+            <button type="button" class="rail-tab-btn" data-tab="equipment" role="tab" aria-label="Equipment" title="Equipment">${ICON_EQUIPMENT}</button>
+          </nav>
+        </div>
 
         <div data-role="modal-host"></div>
 
@@ -211,16 +278,15 @@ export class HudController {
 
     this.hudRoot = this.root.querySelector('[data-role="hud-root"]')!;
     this.stageEl = this.root.querySelector('[data-role="stage-viewport"]')!;
-    this.statusLeftEl = this.root.querySelector('[data-role="status-left"]')!;
-    this.statusCenterEl = this.root.querySelector('[data-role="status-center"]')!;
-    this.saveBadgeEl = this.root.querySelector('[data-role="save-badge"]')!;
-    this.stageTopEl = this.root.querySelector('[data-role="stage-overlay-top"]')!;
-    this.stageBottomEl = this.root.querySelector('[data-role="stage-overlay-bottom"]')!;
-    this.activityTabsEl = this.root.querySelector('[data-role="activity-tabs"]')!;
-    this.activityBodyEl = this.root.querySelector('[data-role="activity-body"]')!;
+    this.topLeftEl = this.root.querySelector('[data-role="hud-top-left"]')!;
+    this.topCenterEl = this.root.querySelector('[data-role="hud-top-center"]')!;
+    this.chatBoxEl = this.root.querySelector('[data-role="chat-panel"]')!;
     this.eventLogEl = this.root.querySelector('[data-role="event-log"]')!;
     this.rightTabsEl = this.root.querySelector('[data-role="right-tabs"]')!;
+    this.rightDrawerEl = this.root.querySelector('[data-role="right-drawer"]')!;
+    this.drawerTitleEl = this.root.querySelector('[data-role="drawer-title"]')!;
     this.rightBodyEl = this.root.querySelector('[data-role="right-body"]')!;
+    this.saveBadgeEl = this.root.querySelector('[data-role="save-badge"]')!;
     this.modalHostEl = this.root.querySelector('[data-role="modal-host"]')!;
   }
 
@@ -232,14 +298,13 @@ export class HudController {
 
       const rightTab = target.getAttribute('data-tab') as RightPanelTab | null;
       if (rightTab) {
-        this.setRightTab(rightTab);
-        return;
-      }
-
-      const activityTab = target.getAttribute('data-activity-tab') as ActivityTab | null;
-      if (activityTab) {
-        this.activeActivityTab = activityTab;
-        this.renderActivityPanel();
+        if (this.isDrawerOpen && this.activeRightTab === rightTab) {
+          this.isDrawerOpen = false;
+        } else {
+          this.activeRightTab = rightTab;
+          this.isDrawerOpen = true;
+        }
+        this.renderRightPanel();
         return;
       }
 
@@ -247,6 +312,26 @@ export class HudController {
       if (!action) return;
 
       switch (action) {
+        case 'close-drawer':
+          this.isDrawerOpen = false;
+          this.renderRightPanel();
+          break;
+        case 'toggle-chat':
+          this.isChatExpanded = !this.isChatExpanded;
+          this.syncChatState();
+          break;
+        case 'toggle-prayer':
+          this.isPrayerActive = !this.isPrayerActive;
+          this.renderTopLeftOrbs();
+          break;
+        case 'toggle-run':
+          this.isRunEnabled = !this.isRunEnabled;
+          this.onRunToggle?.(this.isRunEnabled);
+          this.renderTopLeftOrbs();
+          break;
+        case 'toggle-auto-retaliate':
+          this.engine.setAutoRetaliate(!this.engine.state.autoRetaliate);
+          break;
         case 'toggle-audio':
           soundEffects.toggleMute();
           this.syncAudioButton();
@@ -263,49 +348,6 @@ export class HudController {
         case 'stop-task':
           this.engine.stopTask();
           break;
-        case 'artisan-sub': {
-          const sub = target.getAttribute('data-id') as ArtisanSubTab | null;
-          if (sub) {
-            this.activeArtisanSubTab = sub;
-            this.renderActivityPanel();
-          }
-          break;
-        }
-        case 'town-sub': {
-          const sub = target.getAttribute('data-id') as TownSubTab | null;
-          if (sub) {
-            this.activeTownSubTab = sub;
-            this.renderActivityPanel();
-          }
-          break;
-        }
-        case 'select-shop': {
-          const shopId = target.getAttribute('data-id');
-          if (shopId) {
-            this.selectedShopId = shopId;
-            this.renderActivityPanel();
-          }
-          break;
-        }
-        case 'buy-item': {
-          const itemId = target.getAttribute('data-id');
-          if (itemId) {
-            this.engine.buyFromShop(this.selectedShopId, itemId, 1);
-          }
-          break;
-        }
-        case 'sell-slot': {
-          const idx = Number(target.getAttribute('data-slot'));
-          if (Number.isInteger(idx)) {
-            this.engine.sellToShop(this.selectedShopId, idx, 1);
-          }
-          break;
-        }
-        case 'fight': {
-          const enemyId = target.getAttribute('data-id');
-          if (enemyId) this.engine.startCombat(enemyId);
-          break;
-        }
         case 'set-style': {
           const style = target.getAttribute('data-id') as CombatStyle | null;
           if (style) this.engine.setCombatStyle(style);
@@ -319,31 +361,62 @@ export class HudController {
           }
           break;
         }
-        case 'gather': {
-          const nodeId = target.getAttribute('data-id');
-          if (nodeId) this.engine.startGathering(nodeId);
+        case 'station-sub': {
+          const sub = target.getAttribute('data-id') as ArtisanSubTab | null;
+          if (sub) {
+            this.activeStationModal = sub;
+            this.renderModal();
+          }
           break;
         }
         case 'cook': {
           const recipeId = target.getAttribute('data-id');
-          if (recipeId) this.engine.startCooking(recipeId);
+          if (recipeId) {
+            this.engine.startCooking(recipeId);
+            this.activeStationModal = null;
+            this.renderModal();
+          }
           break;
         }
         case 'smith': {
           const recipeId = target.getAttribute('data-id');
-          if (recipeId) this.engine.startSmithing(recipeId);
+          if (recipeId) {
+            this.engine.startSmithing(recipeId);
+            this.activeStationModal = null;
+            this.renderModal();
+          }
           break;
         }
         case 'craft': {
           const recipeId = target.getAttribute('data-id');
-          if (recipeId) this.engine.startCrafting(recipeId);
+          if (recipeId) {
+            this.engine.startCrafting(recipeId);
+            this.activeStationModal = null;
+            this.renderModal();
+          }
           break;
         }
-        case 'talk-npc': {
-          const npcId = target.getAttribute('data-id');
-          if (npcId) {
-            this.activeDialogue = this.engine.openDialogue(npcId);
+        case 'select-shop': {
+          const shopId = target.getAttribute('data-id');
+          if (shopId) {
+            this.selectedShopId = shopId;
             this.renderModal();
+          }
+          break;
+        }
+        case 'buy-item': {
+          const itemId = target.getAttribute('data-id');
+          if (itemId) {
+            this.engine.buyFromShop(this.selectedShopId, itemId, 1);
+            if (this.isShopModalOpen) this.renderModal();
+          }
+          break;
+        }
+        case 'sell-slot': {
+          const idx = Number(target.getAttribute('data-slot'));
+          if (Number.isInteger(idx)) {
+            this.engine.sellToShop(this.selectedShopId, idx, 1);
+            if (this.isShopModalOpen) this.renderModal();
           }
           break;
         }
@@ -363,6 +436,8 @@ export class HudController {
         }
         case 'close-modal':
           this.activeDialogue = null;
+          this.activeStationModal = null;
+          this.isShopModalOpen = false;
           this.renderModal();
           break;
         case 'select-slot': {
@@ -416,14 +491,14 @@ export class HudController {
     });
   }
 
-  public setRightTab(tab: RightPanelTab): void {
-    this.activeRightTab = tab;
-    this.renderRightPanel();
+  public isDrawerOpenState(): boolean {
+    return this.isDrawerOpen;
   }
 
-  public setActivityTab(tab: ActivityTab): void {
-    this.activeActivityTab = tab;
-    this.renderActivityPanel();
+  public setRightTab(tab: RightPanelTab, open = true): void {
+    this.activeRightTab = tab;
+    this.isDrawerOpen = open;
+    this.renderRightPanel();
   }
 
   public updateViewportOrientation(width?: number, height?: number): boolean {
@@ -437,11 +512,7 @@ export class HudController {
   public handleSave(silent = false): boolean {
     const res = saveGame(this.engine.state, this.storage);
     this.lastAutoSaveTick = this.engine.state.tickCount;
-    if (res.ok) {
-      this.statusMessage = silent ? 'Auto-saved' : 'Saved';
-    } else {
-      this.statusMessage = 'Save failed';
-    }
+    this.statusMessage = res.ok ? (silent ? 'Auto-saved' : 'Saved') : 'Save failed';
     this.saveBadgeEl.textContent = this.statusMessage;
     return res.ok;
   }
@@ -451,6 +522,8 @@ export class HudController {
     this.engine.replaceState(res.state);
     this.selectedInventorySlot = null;
     this.activeDialogue = null;
+    this.activeStationModal = null;
+    this.isShopModalOpen = false;
     this.lastKillTotal = this.getKillTotal(res.state);
     this.lastAutoSaveTick = res.state.tickCount;
     this.statusMessage = res.ok
@@ -468,6 +541,8 @@ export class HudController {
     this.engine.replaceState(fresh);
     this.selectedInventorySlot = null;
     this.activeDialogue = null;
+    this.activeStationModal = null;
+    this.isShopModalOpen = false;
     this.lastKillTotal = 0;
     this.lastAutoSaveTick = 0;
     this.statusMessage = 'Reset';
@@ -482,44 +557,28 @@ export class HudController {
       this.handleSave(true);
     }
     this.onStateSync?.(state);
-    this.renderAll();
+    this.renderLiveUpdate();
+    if (this.isShopModalOpen) {
+      this.renderModal();
+    }
   }
 
   public renderAll(): void {
-    this.renderStatusBar();
-    this.renderStageOverlay();
-    this.renderActivityPanel();
-    this.renderEventLog();
-    this.renderRightPanel();
+    this.renderTopLeftOrbs(true);
+    this.renderTopCenter(true);
+    this.renderEventLog(true);
+    this.renderRightPanel(true);
+    this.syncAudioButton();
     this.saveBadgeEl.textContent = this.statusMessage;
   }
 
-  private getTaskSummary(state: GameState): string {
-    const task = state.activeTask;
-    switch (task.kind) {
-      case 'idle':
-        return 'Idle';
-      case 'combat': {
-        const enemy = getEnemyDef(task.enemyId);
-        return enemy ? `Fighting ${enemy.name}` : 'In Combat';
-      }
-      case 'gathering': {
-        const node = getGatheringNodeDef(task.nodeId);
-        return node ? node.name : 'Gathering';
-      }
-      case 'cooking': {
-        const recipe = getCookingRecipeDef(task.recipeId);
-        return recipe ? recipe.name : 'Cooking';
-      }
-      case 'smithing': {
-        const recipe = getSmithingRecipeDef(task.recipeId);
-        return recipe ? recipe.name : 'Smithing';
-      }
-      case 'crafting': {
-        const recipe = getCraftingRecipeDef(task.recipeId);
-        return recipe ? recipe.name : 'Crafting';
-      }
-    }
+  private renderLiveUpdate(): void {
+    this.renderTopLeftOrbs(false);
+    this.renderTopCenter(false);
+    this.renderEventLog(false);
+    this.renderRightPanel(false);
+    this.syncAudioButton();
+    this.saveBadgeEl.textContent = this.statusMessage;
   }
 
   private syncAudioButton(): void {
@@ -531,277 +590,267 @@ export class HudController {
     btn.classList.toggle('is-muted', muted);
   }
 
-  private renderStatusBar(): void {
+  private syncChatState(): void {
+    this.chatBoxEl.classList.toggle('is-collapsed', !this.isChatExpanded);
+    const btn = this.chatBoxEl.querySelector('button[data-action="toggle-chat"]');
+    if (btn) {
+      btn.setAttribute('aria-expanded', String(this.isChatExpanded));
+      btn.textContent = this.isChatExpanded ? '▾' : '▸';
+    }
+    this.renderEventLog(true);
+  }
+
+  private renderTopLeftOrbs(force = false): void {
     const state = this.engine.state;
     const combatLevel = calculateCombatLevel(state.skills);
-    const maxHp = state.skills.hitpoints.level;
-    const hpPct = Math.max(0, Math.min(100, (state.currentHp / Math.max(1, maxHp)) * 100));
+    const maxHp = Math.max(1, state.skills.hitpoints.level);
+    const hpPct = Math.max(0, Math.min(100, (state.currentHp / maxHp) * 100));
     const gold = countItem(state.inventory, 'coins');
+    const hintText = this.stageHint ?? 'Tap world to act • Drag to orbit';
 
-    this.statusLeftEl.innerHTML = `
-      <span class="brand-mark">Eldoria</span>
-      <span class="stat-pill" data-role="combat-level">
-        <span class="stat-label">Cmb</span>
-        <span class="stat-value">${combatLevel}</span>
-      </span>
-      <div class="bar-wrap" aria-label="Hitpoints">
-        <div class="bar-fill hp" style="width:${hpPct.toFixed(1)}%"></div>
-        <span class="bar-text" data-role="hp-text">${state.currentHp}/${maxHp} HP</span>
-      </div>
-      <span class="stat-pill" data-role="gold-display">
-        <span class="stat-label">Gold</span>
-        <span class="stat-value gold">${gold}</span>
-      </span>
-    `;
+    if (!this.topLeftBuilt || force) {
+      this.topLeftBuilt = true;
+      this.topLeftEl.innerHTML = `
+        <div class="orb-cluster">
+          <div class="osrs-orb hp-orb" data-role="hp-orb" title="Hitpoints">
+            <div class="orb-liquid" data-role="hp-liquid" style="height:${hpPct.toFixed(1)}%"></div>
+            <span class="orb-value" data-role="hp-text">${state.currentHp}/${maxHp}</span>
+            <span class="orb-tag">HP</span>
+          </div>
 
-    const pct = Math.round(this.engine.getTickProgressFraction() * 100);
-    const summary = this.getTaskSummary(state);
-    this.statusCenterEl.innerHTML = `
-      <span class="task-label" data-role="active-task">${escapeHtml(summary)}</span>
-      <div class="bar-wrap task-bar" aria-label="Task progress">
-        <div class="bar-fill progress" style="width:${pct}%"></div>
-        <span class="bar-text">${state.activeTask.kind === 'idle' ? 'Ready' : `${pct}%`}</span>
-      </div>
-    `;
-    this.syncAudioButton();
+          <button type="button" class="osrs-orb prayer-orb ${this.isPrayerActive ? 'is-active' : ''}" data-role="prayer-orb" data-action="toggle-prayer" aria-pressed="${this.isPrayerActive}" title="Quick-Prayers">
+            <div class="orb-liquid prayer-liquid" style="height:100%"></div>
+            <span class="orb-value">10/10</span>
+            <span class="orb-tag">PR</span>
+          </button>
+
+          <button type="button" class="osrs-orb run-orb ${this.isRunEnabled ? 'is-active' : ''}" data-role="run-orb" data-action="toggle-run" aria-pressed="${this.isRunEnabled}" title="Toggle Run / Walk">
+            <div class="orb-liquid run-liquid" style="height:100%"></div>
+            <span class="orb-value" data-role="run-val">${this.isRunEnabled ? '100%' : 'WLK'}</span>
+            <span class="orb-tag">RN</span>
+          </button>
+
+          <div class="mini-stat-stack">
+            <span class="mini-pill" data-role="combat-level">Cmb <strong data-role="combat-level-val">${combatLevel}</strong></span>
+            <span class="mini-pill gold-pill" data-role="gold-display">${ICON_COIN}<strong data-role="gold-val">${gold}</strong></span>
+          </div>
+        </div>
+        <div class="stage-hint-pill" data-role="stage-hint">${escapeHtml(hintText)}</div>
+      `;
+      return;
+    }
+
+    // In-place patch so clickable orb buttons are never detached mid-click
+    const hpLiq = this.topLeftEl.querySelector('[data-role="hp-liquid"]') as HTMLElement | null;
+    if (hpLiq) hpLiq.style.height = `${hpPct.toFixed(1)}%`;
+    const hpText = this.topLeftEl.querySelector('[data-role="hp-text"]');
+    if (hpText) hpText.textContent = `${state.currentHp}/${maxHp}`;
+    const pOrb = this.topLeftEl.querySelector('button[data-role="prayer-orb"]');
+    if (pOrb) {
+      pOrb.classList.toggle('is-active', this.isPrayerActive);
+      pOrb.setAttribute('aria-pressed', String(this.isPrayerActive));
+    }
+    const rOrb = this.topLeftEl.querySelector('button[data-role="run-orb"]');
+    if (rOrb) {
+      rOrb.classList.toggle('is-active', this.isRunEnabled);
+      rOrb.setAttribute('aria-pressed', String(this.isRunEnabled));
+    }
+    const rVal = this.topLeftEl.querySelector('[data-role="run-val"]');
+    if (rVal) rVal.textContent = this.isRunEnabled ? '100%' : 'WLK';
+    const cmbVal = this.topLeftEl.querySelector('[data-role="combat-level-val"]');
+    if (cmbVal) cmbVal.textContent = String(combatLevel);
+    const goldVal = this.topLeftEl.querySelector('[data-role="gold-val"]');
+    if (goldVal) goldVal.textContent = String(gold);
+    const hintEl = this.topLeftEl.querySelector('[data-role="stage-hint"]');
+    if (hintEl) hintEl.textContent = hintText;
   }
 
-  private renderStageOverlay(): void {
+  private renderTopCenter(force = false): void {
     const state = this.engine.state;
-    let enemyCard = '';
-    if (state.combat) {
+    const task = state.activeTask;
+    const playerLv = calculateCombatLevel(state.skills);
+
+    if (task.kind === 'combat' && state.combat) {
       const enemy = getEnemyDef(state.combat.enemyId);
       if (enemy) {
-        const pct = Math.max(0, Math.min(100, (state.combat.enemyHp / enemy.maxHp) * 100));
-        enemyCard = `
+        const pct = Math.max(0, Math.min(100, (state.combat.enemyHp / Math.max(1, enemy.maxHp)) * 100));
+        const lvlColor = getOsrsLevelColor(enemy.combatLevel, playerLv);
+        const sig = `combat:${enemy.id}:${playerLv}`;
+        if (!force && this.lastTopCenterSig === sig) {
+          const fillEl = this.topCenterEl.querySelector('[data-role="enemy-hp-fill"]') as HTMLElement | null;
+          if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+          const textEl = this.topCenterEl.querySelector('[data-role="enemy-hp-text"]');
+          if (textEl) textEl.textContent = `${state.combat.enemyHp}/${enemy.maxHp}`;
+          return;
+        }
+        this.lastTopCenterSig = sig;
+        this.topCenterEl.innerHTML = `
           <div class="enemy-hud-card" data-role="enemy-hud">
-            <div class="enemy-hud-title">
-              <span>${escapeHtml(enemy.name)}</span>
-              <span>Lv ${enemy.combatLevel}</span>
+            <div class="enemy-hud-main">
+              <div class="enemy-hud-title">
+                <span class="enemy-name">${escapeHtml(enemy.name)}</span>
+                <span class="enemy-lvl" style="color:${lvlColor}">Lv ${enemy.combatLevel}</span>
+              </div>
+              <div class="enemy-hp-track">
+                <div class="enemy-hp-fill" data-role="enemy-hp-fill" style="width:${pct.toFixed(1)}%"></div>
+                <span class="enemy-hp-text" data-role="enemy-hp-text">${state.combat.enemyHp}/${enemy.maxHp}</span>
+              </div>
             </div>
-            <div class="bar-wrap" style="width:100%">
-              <div class="bar-fill enemy" style="width:${pct.toFixed(1)}%"></div>
-              <span class="bar-text">${state.combat.enemyHp}/${enemy.maxHp}</span>
-            </div>
+            <button type="button" class="stop-x-btn" data-action="stop-task" aria-label="Stop combat">×</button>
           </div>
         `;
+        return;
       }
     }
 
-    this.stageTopEl.innerHTML = `
-      <span class="location-tag">${escapeHtml(state.location)}</span>
-      ${enemyCard}
-    `;
-
-    const hintText = this.stageHint ?? 'Tap to move • Drag to orbit';
-    const stopBtn =
-      state.activeTask.kind !== 'idle'
-        ? '<button type="button" class="btn-compact btn-danger" data-action="stop-task">Stop</button>'
-        : '';
-    this.stageBottomEl.innerHTML = `
-      <span class="stage-hint-pill" data-role="stage-hint">${escapeHtml(hintText)}</span>
-      ${stopBtn}
-    `;
-  }
-
-  private renderActivityPanel(): void {
-    const state = this.engine.state;
-    this.activityTabsEl.querySelectorAll('button').forEach((btn) => {
-      const tab = btn.getAttribute('data-activity-tab');
-      const active = tab === this.activeActivityTab;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-selected', String(active));
-    });
-
-    if (this.activeActivityTab === 'combat') {
-      const styleButtons = COMBAT_STYLES.map(
-        (s) =>
-          `<button type="button" class="btn-compact ${state.combatStyle === s.id ? 'is-active' : ''}" data-action="set-style" data-id="${s.id}">${escapeHtml(s.label)}</button>`
-      ).join('');
-      const spellButtons = SPELLS_DATA.map(
-        (sp) =>
-          `<button type="button" class="btn-compact ${state.combatStyle === 'magic_autocast' && state.selectedSpell === sp.id ? 'is-active' : ''}" data-action="set-spell" data-id="${sp.id}">${escapeHtml(sp.name)} (${sp.levelReq})</button>`
-      ).join('');
-      const enemyCards = ENEMIES_DATA.map((e) => {
-        const active = state.combat?.enemyId === e.id;
-        return `
-          <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="fight" data-id="${e.id}">
-            <span class="action-card-name">${escapeHtml(e.name)}</span>
-            <span class="action-card-meta">Lv ${e.combatLevel} · ${e.maxHp} HP · ${e.attackCategory}</span>
-          </button>
-        `;
-      }).join('');
-
-      this.activityBodyEl.innerHTML = `
-        <div class="activity-subrow">${styleButtons}</div>
-        <div class="activity-subrow">${spellButtons}</div>
-        <div class="action-grid">${enemyCards}</div>
-      `;
-      return;
-    }
-
-    if (this.activeActivityTab === 'gather') {
-      const nodes = GATHERING_NODES_DATA.map((node) => {
-        const active = state.activeTask.kind === 'gathering' && state.activeTask.nodeId === node.id;
-        return `
-          <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="gather" data-id="${node.id}">
-            <span class="action-card-name">${escapeHtml(node.name)}</span>
-            <span class="action-card-meta">${node.skill} Lv ${node.levelReq} · +${node.xp} XP</span>
-          </button>
-        `;
-      }).join('');
-      this.activityBodyEl.innerHTML = `<div class="action-grid">${nodes}</div>`;
-      return;
-    }
-
-    if (this.activeActivityTab === 'artisan') {
-      const subBar = `
-        <div class="activity-subrow" data-role="artisan-subtabs">
-          <button type="button" class="btn-compact ${this.activeArtisanSubTab === 'cooking' ? 'is-active' : ''}" data-action="artisan-sub" data-id="cooking">Cooking</button>
-          <button type="button" class="btn-compact ${this.activeArtisanSubTab === 'smithing' ? 'is-active' : ''}" data-action="artisan-sub" data-id="smithing">Smithing</button>
-          <button type="button" class="btn-compact ${this.activeArtisanSubTab === 'crafting' ? 'is-active' : ''}" data-action="artisan-sub" data-id="crafting">Workbench</button>
+    if (task.kind !== 'idle') {
+      const pct = Math.round(this.engine.getTickProgressFraction() * 100);
+      let label = 'Working';
+      let idKey = '';
+      if (task.kind === 'gathering') {
+        idKey = task.nodeId;
+        label = getGatheringNodeDef(task.nodeId)?.name ?? 'Gathering';
+      } else if (task.kind === 'cooking') {
+        idKey = task.recipeId;
+        label = getCookingRecipeDef(task.recipeId)?.name ?? 'Cooking';
+      } else if (task.kind === 'smithing') {
+        idKey = task.recipeId;
+        label = getSmithingRecipeDef(task.recipeId)?.name ?? 'Smithing';
+      } else if (task.kind === 'crafting') {
+        idKey = task.recipeId;
+        label = getCraftingRecipeDef(task.recipeId)?.name ?? 'Crafting';
+      }
+      const sig = `task:${task.kind}:${idKey}`;
+      if (!force && this.lastTopCenterSig === sig) {
+        const lblEl = this.topCenterEl.querySelector('[data-role="task-pill-label"]');
+        if (lblEl) lblEl.textContent = `${label} · ${pct}%`;
+        return;
+      }
+      this.lastTopCenterSig = sig;
+      this.topCenterEl.innerHTML = `
+        <div class="task-pill" data-role="active-task">
+          <span class="task-pill-label" data-role="task-pill-label">${escapeHtml(label)} · ${pct}%</span>
+          <button type="button" class="stop-x-btn" data-action="stop-task" aria-label="Stop task">×</button>
         </div>
       `;
-      if (this.activeArtisanSubTab === 'cooking') {
-        const cookCards = COOKING_RECIPES_DATA.map((r) => {
-          const active = state.activeTask.kind === 'cooking' && state.activeTask.recipeId === r.id;
-          const have = countItem(state.inventory, r.rawItemId);
-          return `
-            <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="cook" data-id="${r.id}">
-              <span class="action-card-name">${escapeHtml(r.name)}</span>
-              <span class="action-card-meta">Cook Lv ${r.levelReq} · Own ${have}</span>
-            </button>
-          `;
-        }).join('');
-        this.activityBodyEl.innerHTML = `${subBar}<div class="action-grid">${cookCards}</div>`;
-        return;
-      }
-      if (this.activeArtisanSubTab === 'smithing') {
-        const smithCards = SMITHING_RECIPES_DATA.map((r) => {
-          const active = state.activeTask.kind === 'smithing' && state.activeTask.recipeId === r.id;
-          return `
-            <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="smith" data-id="${r.id}">
-              <span class="action-card-name">${escapeHtml(r.name)}</span>
-              <span class="action-card-meta">Smith Lv ${r.levelReq} · ${r.tier}</span>
-            </button>
-          `;
-        }).join('');
-        this.activityBodyEl.innerHTML = `${subBar}<div class="action-grid">${smithCards}</div>`;
-        return;
-      }
-      const craftCards = CRAFTING_RECIPES_DATA.map((r) => {
-        const active = state.activeTask.kind === 'crafting' && state.activeTask.recipeId === r.id;
-        return `
-          <button type="button" class="action-card ${active ? 'is-active' : ''}" data-action="craft" data-id="${r.id}">
-            <span class="action-card-name">${escapeHtml(r.name)}</span>
-            <span class="action-card-meta">Craft Lv ${r.levelReq} · ${r.category}</span>
-          </button>
-        `;
-      }).join('');
-      this.activityBodyEl.innerHTML = `${subBar}<div class="action-grid" data-role="crafting-grid">${craftCards}</div>`;
       return;
     }
 
-    // Town tab: NPCs vs Shops
-    const townSubBar = `
-      <div class="activity-subrow" data-role="town-subtabs">
-        <button type="button" class="btn-compact ${this.activeTownSubTab === 'npcs' ? 'is-active' : ''}" data-action="town-sub" data-id="npcs">NPCs</button>
-        <button type="button" class="btn-compact ${this.activeTownSubTab === 'shops' ? 'is-active' : ''}" data-action="town-sub" data-id="shops">Shops</button>
-      </div>
-    `;
-    if (this.activeTownSubTab === 'npcs') {
-      const npcCards = NPCS_DATA.map(
-        (npc) => `
-          <button type="button" class="action-card" data-action="talk-npc" data-id="${npc.id}">
-            <span class="action-card-name">${escapeHtml(npc.name)}</span>
-            <span class="action-card-meta">${escapeHtml(npc.title)} · ${escapeHtml(npc.location)}</span>
-          </button>
-        `
-      ).join('');
-      this.activityBodyEl.innerHTML = `${townSubBar}<div class="action-grid">${npcCards}</div>`;
-      return;
+    if (force || this.lastTopCenterSig !== 'idle') {
+      this.lastTopCenterSig = 'idle';
+      this.topCenterEl.innerHTML = '';
     }
-
-    const shopTabs = SHOPS_DATA.map(
-      (s) =>
-        `<button type="button" class="btn-compact ${this.selectedShopId === s.id ? 'is-active' : ''}" data-action="select-shop" data-id="${s.id}">${escapeHtml(s.ownerName)}</button>`
-    ).join('');
-    const shop = getShopDef(this.selectedShopId) ?? SHOPS_DATA[0];
-    const buyRows = shop.stock
-      .map((entry) => {
-        const def = getItemDef(entry.itemId);
-        const price = getShopBuyPrice(shop.id, entry.itemId);
-        if (!def) return '';
-        return `
-          <button type="button" class="action-card shop-card" data-action="buy-item" data-id="${entry.itemId}">
-            <span class="action-card-name">${escapeHtml(def.name)}</span>
-            <span class="action-card-meta shop-price">Buy: ${price}g</span>
-          </button>
-        `;
-      })
-      .join('');
-    const sellRows = state.inventory
-      .map((slot, idx) => {
-        if (!slot) return '';
-        const def = getItemDef(slot.itemId);
-        if (!def) return '';
-        const sellPrice = getShopSellPrice(shop.id, slot.itemId);
-        if (sellPrice <= 0) return '';
-        return `
-          <button type="button" class="action-card shop-card" data-action="sell-slot" data-slot="${idx}">
-            <span class="action-card-name">${escapeHtml(def.name)}${slot.quantity > 1 ? ` ×${slot.quantity}` : ''}</span>
-            <span class="action-card-meta shop-sell">Sell 1: ${sellPrice}g</span>
-          </button>
-        `;
-      })
-      .filter(Boolean)
-      .join('');
-
-    this.activityBodyEl.innerHTML = `
-      <div class="activity-subrow" data-role="town-subtabs">
-        <button type="button" class="btn-compact" data-action="town-sub" data-id="npcs">NPCs</button>
-        <button type="button" class="btn-compact is-active" data-action="town-sub" data-id="shops">Shops</button>
-        <span class="subrow-divider" aria-hidden="true"></span>
-        ${shopTabs}
-      </div>
-      <div class="shop-section-label">${escapeHtml(shop.name)}</div>
-      <div class="action-grid" data-role="shop-buy-grid">${buyRows}</div>
-      <div class="shop-section-label">Sell from Inventory</div>
-      <div class="action-grid" data-role="shop-sell-grid">${sellRows || '<span class="inv-detail-desc">No sellable items in inventory.</span>'}</div>
-    `;
   }
 
-  private renderEventLog(): void {
+  private renderEventLog(force = false): void {
     const state = this.engine.state;
     const tickEl = this.root.querySelector('[data-role="tick-label"]');
     if (tickEl) tickEl.textContent = `Tick ${state.tickCount}`;
 
-    const recent = state.events.slice(-16).reverse();
+    const lastEvt = state.events[state.events.length - 1];
+    const sig = `${this.isChatExpanded ? 'E' : 'C'}:${state.events.length}:${lastEvt?.id ?? 0}`;
+    if (!force && this.lastEventLogSig === sig) return;
+    this.lastEventLogSig = sig;
+
+    const recent = this.isChatExpanded ? state.events.slice(-12).reverse() : state.events.slice(-1);
     this.eventLogEl.innerHTML = recent
       .map(
         (ev) =>
-          `<div class="event-line kind-${ev.kind}">[${ev.tick}] ${escapeHtml(ev.message)}</div>`
+          `<div class="event-line kind-${ev.kind}"><span class="ev-tick">[${ev.tick}]</span> ${escapeHtml(ev.message)}</div>`
       )
       .join('');
   }
 
-  private renderRightPanel(): void {
+  private computeRightPanelSig(): string {
+    const s = this.engine.state;
+    const open = this.isDrawerOpen ? 'O' : 'C';
+    if (this.activeRightTab === 'combat') {
+      return `${open}:combat:${calculateCombatLevel(s.skills)}:${s.equipment.weapon?.itemId ?? ''}:${s.combatStyle}:${s.selectedSpell}:${s.autoRetaliate}`;
+    }
+    if (this.activeRightTab === 'inventory') {
+      const invSig = s.inventory.map((slot) => (slot ? `${slot.itemId}x${slot.quantity}` : '')).join(',');
+      return `${open}:inv:${this.selectedInventorySlot ?? -1}:${invSig}`;
+    }
+    if (this.activeRightTab === 'skills') {
+      const skSig = ALL_SKILLS.map((k) => {
+        const boost = BOOSTABLE_SET.has(k) ? s.skillBoosts[k as BoostableSkillId] : 0;
+        return `${s.skills[k].level}:${Math.floor(s.skills[k].xp)}:${boost}`;
+      }).join(',');
+      return `${open}:skills:${skSig}`;
+    }
+    if (this.activeRightTab === 'quests') {
+      const qSig = Object.entries(s.quests)
+        .map(([id, q]) => `${id}:${q.status}:${q.stepIndex}:${q.branch ?? ''}`)
+        .join(',');
+      return `${open}:quests:${qSig}:${Object.values(s.killCounts).join(',')}`;
+    }
+    const eqSig = EQUIPMENT_SLOTS.map((sl) => {
+      const e = s.equipment[sl];
+      return e ? `${e.itemId}x${e.quantity}` : '';
+    }).join(',');
+    return `${open}:equip:${eqSig}`;
+  }
+
+  private renderRightPanel(force = true): void {
+    this.rightDrawerEl.classList.toggle('is-open', this.isDrawerOpen);
+    this.rightDrawerEl.classList.toggle('is-collapsed', !this.isDrawerOpen);
+    this.drawerTitleEl.textContent = TAB_LABELS[this.activeRightTab];
+
     this.rightTabsEl.querySelectorAll('button').forEach((btn) => {
       const tab = btn.getAttribute('data-tab');
-      const active = tab === this.activeRightTab;
+      const active = this.isDrawerOpen && tab === this.activeRightTab;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
     });
 
-    if (this.activeRightTab === 'inventory') {
-      this.renderInventoryTab();
-    } else if (this.activeRightTab === 'skills') {
-      this.renderSkillsTab();
-    } else if (this.activeRightTab === 'quests') {
-      this.renderQuestsTab();
-    } else {
-      this.renderEquipmentTab();
-    }
+    const sig = this.computeRightPanelSig();
+    if (!force && sig === this.lastRightPanelSig) return;
+    this.lastRightPanelSig = sig;
+
+    if (this.activeRightTab === 'combat') this.renderCombatTab();
+    else if (this.activeRightTab === 'inventory') this.renderInventoryTab();
+    else if (this.activeRightTab === 'skills') this.renderSkillsTab();
+    else if (this.activeRightTab === 'quests') this.renderQuestsTab();
+    else this.renderEquipmentTab();
+  }
+
+  private renderCombatTab(): void {
+    const state = this.engine.state;
+    const combatLevel = calculateCombatLevel(state.skills);
+    const weaponDef = state.equipment.weapon ? getItemDef(state.equipment.weapon.itemId) : undefined;
+    const rangeLabel = getWeaponRangeLabel(state.combatStyle);
+
+    const meleeStyles = COMBAT_STYLES.slice(0, 4).map(
+      (s) =>
+        `<button type="button" class="drawer-chip ${state.combatStyle === s.id ? 'is-active' : ''}" data-action="set-style" data-id="${s.id}">${escapeHtml(s.label)}</button>`
+    ).join('');
+    const rangeMagicStyles = COMBAT_STYLES.slice(4).map(
+      (s) =>
+        `<button type="button" class="drawer-chip ${state.combatStyle === s.id ? 'is-active' : ''}" data-action="set-style" data-id="${s.id}">${escapeHtml(s.label)}</button>`
+    ).join('');
+
+    const spellButtons = SPELLS_DATA.map(
+      (sp) =>
+        `<button type="button" class="drawer-chip ${state.combatStyle === 'magic_autocast' && state.selectedSpell === sp.id ? 'is-active' : ''}" data-action="set-spell" data-id="${sp.id}">${escapeHtml(sp.name)} (${sp.levelReq})</button>`
+    ).join('');
+
+    this.rightBodyEl.innerHTML = `
+      <div class="combat-panel" data-panel="combat">
+        <div class="combat-summary">
+          <div><span class="sub-label">Combat Lv</span> <strong>${combatLevel}</strong></div>
+          <div><span class="sub-label">Weapon</span> <strong>${escapeHtml(weaponDef?.name ?? 'Unarmed')}</strong></div>
+          <div><span class="sub-label">Range</span> <strong>${rangeLabel}</strong></div>
+        </div>
+        <div class="section-cap">Attack Styles</div>
+        <div class="style-grid-melee">${meleeStyles}</div>
+        <div class="style-grid-range">${rangeMagicStyles}</div>
+        <div class="section-cap">Autocast Spells</div>
+        <div class="chip-grid">${spellButtons}</div>
+        <button type="button" class="retaliate-btn ${state.autoRetaliate ? 'is-active' : ''}" data-action="toggle-auto-retaliate" aria-pressed="${state.autoRetaliate}">
+          Auto-Retaliate: ${state.autoRetaliate ? 'ON' : 'OFF'}
+        </button>
+      </div>
+    `;
   }
 
   private renderInventoryTab(): void {
@@ -813,9 +862,11 @@ export class HudController {
         }
         const def = getItemDef(slot.itemId);
         const label = def?.name ?? slot.itemId;
+        const cat = def?.category ?? 'misc';
         const selected = this.selectedInventorySlot === idx;
         return `
-          <button type="button" class="inv-slot ${selected ? 'selected' : ''}" data-action="select-slot" data-slot="${idx}" title="${escapeHtml(label)}">
+          <button type="button" class="inv-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="select-slot" data-slot="${idx}" title="${escapeHtml(label)}">
+            <span class="inv-cat-dot cat-${cat}" aria-hidden="true"></span>
             ${slot.quantity > 1 ? `<span class="inv-slot-qty">${slot.quantity}</span>` : ''}
             <span class="inv-slot-name">${escapeHtml(label)}</span>
           </button>
@@ -835,7 +886,6 @@ export class HudController {
         detailHtml = `
           <div class="inv-detail-bar" data-role="inv-detail">
             <div class="inv-detail-title">${escapeHtml(def.name)} ${slot.quantity > 1 ? `×${slot.quantity}` : ''}</div>
-            <div class="inv-detail-desc">${escapeHtml(def.description)}</div>
             <div class="inv-detail-actions">
               <button type="button" class="btn-primary" data-action="equip-slot" ${def.slot ? '' : 'disabled'}>Equip</button>
               <button type="button" data-action="eat-slot" ${def.edible ? '' : 'disabled'}>Eat</button>
@@ -861,19 +911,13 @@ export class HudController {
       const s = state.skills[skillId];
       const pct = Math.round(levelProgress(s.xp) * 100);
       const next = Math.ceil(xpToNextLevel(s.xp));
-      const boost = BOOSTABLE_SET.has(skillId)
-        ? state.skillBoosts[skillId as BoostableSkillId]
-        : 0;
+      const boost = BOOSTABLE_SET.has(skillId) ? state.skillBoosts[skillId as BoostableSkillId] : 0;
       const boostLabel = boost !== 0 ? ` <span class="skill-boost">(${boost > 0 ? `+${boost}` : boost})</span>` : '';
       return `
-        <div class="skill-row" data-skill="${skillId}">
+        <div class="skill-row" data-skill="${skillId}" title="${Math.floor(s.xp).toLocaleString()} XP (${s.level >= 99 ? 'MAX' : `${next.toLocaleString()} to next`})">
           <div class="skill-row-top">
             <span class="skill-name">${escapeHtml(skillId)}</span>
-            <span class="skill-level">Lv ${s.level}${boostLabel}</span>
-          </div>
-          <div class="skill-row-top">
-            <span class="skill-xp">${Math.floor(s.xp).toLocaleString()} XP</span>
-            <span class="skill-xp">${s.level >= 99 ? 'MAX' : `${next.toLocaleString()} to next`}</span>
+            <span class="skill-level">${s.level}${boostLabel}</span>
           </div>
           <div class="skill-bar-track">
             <div class="skill-bar-fill" style="width:${pct}%"></div>
@@ -881,7 +925,7 @@ export class HudController {
         </div>
       `;
     }).join('');
-    this.rightBodyEl.innerHTML = `<div class="skills-list" data-panel="skills">${rows}</div>`;
+    this.rightBodyEl.innerHTML = `<div class="skills-grid" data-panel="skills">${rows}</div>`;
   }
 
   private renderQuestsTab(): void {
@@ -892,10 +936,10 @@ export class HudController {
           q.status === 'not_started'
             ? 'Not Started'
             : q.status === 'in_progress'
-              ? 'In Progress'
-              : 'Completed';
+              ? 'Active'
+              : 'Done';
         const branchPill = q.branch
-          ? `<span class="quest-branch">Path: ${escapeHtml(q.branch)}</span>`
+          ? `<span class="quest-branch">${escapeHtml(q.branch)}</span>`
           : '';
         const stepsHtml = q.steps
           .map((step) => {
@@ -919,7 +963,6 @@ export class HudController {
             ${branchPill}
             <div class="quest-summary">${escapeHtml(q.summary)}</div>
             <div class="quest-steps">${stepsHtml}</div>
-            <div class="quest-rewards">Rewards: ${escapeHtml(q.rewardsSummary)}</div>
           </div>
         `;
       })
@@ -966,56 +1009,156 @@ export class HudController {
   }
 
   private renderModal(): void {
-    if (!this.activeDialogue) {
-      this.modalHostEl.innerHTML = '';
-      return;
-    }
-    const view = this.activeDialogue;
-    const choicesHtml = view.choices
-      .map(
-        (c) =>
-          `<button type="button" class="dialogue-choice-btn" data-action="dialogue-choice" data-id="${c.id}">${escapeHtml(c.label)}</button>`
-      )
-      .join('');
-    this.modalHostEl.innerHTML = `
-      <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(view.node.speaker)} dialogue">
-        <div class="dialogue-modal">
-          <div class="dialogue-header">
-            <span class="dialogue-speaker">${escapeHtml(view.node.speaker)}</span>
-            <button type="button" class="btn-compact" data-action="close-modal">Close</button>
-          </div>
-          <div class="dialogue-body">
-            <p class="dialogue-text">${escapeHtml(view.node.text)}</p>
-            <div class="dialogue-choices">${choicesHtml}</div>
+    if (this.activeDialogue) {
+      const view = this.activeDialogue;
+      const choicesHtml = view.choices
+        .map(
+          (c) =>
+            `<button type="button" class="dialogue-choice-btn" data-action="dialogue-choice" data-id="${c.id}">${escapeHtml(c.label)}</button>`
+        )
+        .join('');
+      this.modalHostEl.innerHTML = `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(view.node.speaker)} dialogue">
+          <div class="dialogue-modal">
+            <div class="dialogue-header">
+              <span class="dialogue-speaker">${escapeHtml(view.node.speaker)}</span>
+              <button type="button" class="btn-util" data-action="close-modal">Close</button>
+            </div>
+            <div class="dialogue-body">
+              <p class="dialogue-text">${escapeHtml(view.node.text)}</p>
+              <div class="dialogue-choices">${choicesHtml}</div>
+            </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
+      return;
+    }
+
+    if (this.activeStationModal) {
+      const sub = this.activeStationModal;
+      const state = this.engine.state;
+      const tabsHtml = `
+        <div class="modal-subtabs">
+          <button type="button" class="drawer-chip ${sub === 'cooking' ? 'is-active' : ''}" data-action="station-sub" data-id="cooking">Hearth</button>
+          <button type="button" class="drawer-chip ${sub === 'smithing' ? 'is-active' : ''}" data-action="station-sub" data-id="smithing">Forge</button>
+          <button type="button" class="drawer-chip ${sub === 'crafting' ? 'is-active' : ''}" data-action="station-sub" data-id="crafting">Workbench</button>
+        </div>
+      `;
+      let cards = '';
+      if (sub === 'cooking') {
+        cards = COOKING_RECIPES_DATA.map((r) => {
+          const have = countItem(state.inventory, r.rawItemId);
+          return `<button type="button" class="modal-item-card" data-action="cook" data-id="${r.id}"><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Cook Lv ${r.levelReq} · Own ${have}</span></button>`;
+        }).join('');
+      } else if (sub === 'smithing') {
+        cards = SMITHING_RECIPES_DATA.map(
+          (r) =>
+            `<button type="button" class="modal-item-card" data-action="smith" data-id="${r.id}"><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Smith Lv ${r.levelReq} · ${r.tier}</span></button>`
+        ).join('');
+      } else {
+        cards = CRAFTING_RECIPES_DATA.map(
+          (r) =>
+            `<button type="button" class="modal-item-card" data-action="craft" data-id="${r.id}"><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Craft Lv ${r.levelReq} · ${r.category}</span></button>`
+        ).join('');
+      }
+      const title = sub === 'cooking' ? 'Courtyard Hearth' : sub === 'smithing' ? 'Oakhaven Forge' : 'Artisan Workbench';
+      this.modalHostEl.innerHTML = `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${title}">
+          <div class="station-modal" data-role="station-modal">
+            <div class="dialogue-header">
+              <span class="dialogue-speaker">${title}</span>
+              <button type="button" class="btn-util" data-action="close-modal">Close</button>
+            </div>
+            <div class="dialogue-body">
+              ${tabsHtml}
+              <div class="modal-item-grid" data-role="station-grid">${cards}</div>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (this.isShopModalOpen) {
+      const state = this.engine.state;
+      const shop = getShopDef(this.selectedShopId) ?? SHOPS_DATA[0];
+      const switcher = SHOPS_DATA.map(
+        (s) =>
+          `<button type="button" class="drawer-chip ${shop.id === s.id ? 'is-active' : ''}" data-action="select-shop" data-id="${s.id}">${escapeHtml(s.ownerName)}</button>`
+      ).join('');
+      const buyRows = shop.stock
+        .map((entry) => {
+          const def = getItemDef(entry.itemId);
+          if (!def) return '';
+          const price = getShopBuyPrice(shop.id, entry.itemId);
+          return `<button type="button" class="modal-item-card" data-action="buy-item" data-id="${entry.itemId}"><span class="m-name">${escapeHtml(def.name)}</span><span class="m-meta shop-price">Buy ${price}g</span></button>`;
+        })
+        .join('');
+      const sellRows = state.inventory
+        .map((slot, idx) => {
+          if (!slot) return '';
+          const def = getItemDef(slot.itemId);
+          if (!def) return '';
+          const price = getShopSellPrice(shop.id, slot.itemId);
+          if (price <= 0) return '';
+          return `<button type="button" class="modal-item-card" data-action="sell-slot" data-slot="${idx}"><span class="m-name">${escapeHtml(def.name)}${slot.quantity > 1 ? ` ×${slot.quantity}` : ''}</span><span class="m-meta shop-sell">Sell ${price}g</span></button>`;
+        })
+        .filter(Boolean)
+        .join('');
+      this.modalHostEl.innerHTML = `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(shop.name)}">
+          <div class="station-modal shop-modal" data-role="shop-modal">
+            <div class="dialogue-header">
+              <span class="dialogue-speaker">${escapeHtml(shop.name)}</span>
+              <button type="button" class="btn-util" data-action="close-modal">Close</button>
+            </div>
+            <div class="dialogue-body">
+              <div class="modal-subtabs">${switcher}</div>
+              <div class="section-cap">Buy</div>
+              <div class="modal-item-grid" data-role="shop-buy-grid">${buyRows}</div>
+              <div class="section-cap">Sell</div>
+              <div class="modal-item-grid" data-role="shop-sell-grid">${sellRows || '<span class="inv-detail-desc">No sellable items.</span>'}</div>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    this.modalHostEl.innerHTML = '';
   }
 
   public openNpcDialogue(npcId: string): void {
+    this.activeStationModal = null;
+    this.isShopModalOpen = false;
     this.activeDialogue = this.engine.openDialogue(npcId);
     this.renderModal();
   }
 
-  public openTownShop(shopId: string): void {
-    this.activeActivityTab = 'town';
-    this.activeTownSubTab = 'shops';
-    this.selectedShopId = shopId;
-    this.renderActivityPanel();
+  public openStationModal(sub: ArtisanSubTab): void {
+    this.activeDialogue = null;
+    this.isShopModalOpen = false;
+    this.activeStationModal = sub;
+    this.renderModal();
   }
 
   public openArtisanTab(sub: ArtisanSubTab): void {
-    this.activeActivityTab = 'artisan';
-    this.activeArtisanSubTab = sub;
-    this.renderActivityPanel();
+    this.openStationModal(sub);
+  }
+
+  public openTownShop(shopId: string): void {
+    this.activeDialogue = null;
+    this.activeStationModal = null;
+    this.isShopModalOpen = true;
+    this.selectedShopId = shopId;
+    this.renderModal();
   }
 
   public setStageHint(text: string | null): void {
     this.stageHint = text;
-    const pill = this.stageBottomEl.querySelector('[data-role="stage-hint"]');
+    const pill = this.topLeftEl.querySelector('[data-role="stage-hint"]');
     if (pill) {
-      pill.textContent = text ?? 'Tap to move • Drag to orbit';
+      pill.textContent = text ?? 'Tap world to act • Drag to orbit';
     }
   }
 

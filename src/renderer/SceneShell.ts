@@ -1,27 +1,62 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { VignetteShader } from 'three/examples/jsm/shaders/VignetteShader.js';
 import { soundEffects } from '../audio/SoundEffects';
 import { getEnemyDef } from '../data/enemiesData';
 import { QUESTS_DATA } from '../data/questsData';
 import { getCraftingRecipeDef, getGatheringNodeDef } from '../data/skillsData';
-import { GameEvent, GameState } from '../engine/types';
+import { getItemDef } from '../engine/items';
+import { CombatStyle, GameEvent, GameState, GroundLootItem } from '../engine/types';
+import { calculateCombatLevel } from '../engine/xp';
+import {
+  ArticulatedMonsterRig,
+  ArticulatedNpcRig,
+  ArticulatedPlayerRig,
+  animateMonster,
+  animateNpc,
+  animatePlayer,
+  createArticulatedMonster,
+  createArticulatedNpc,
+  createArticulatedPlayer
+} from './ActorModels';
 import { HitsplatManager } from './HitsplatManager';
+import { ProceduralTextureLibrary, createProceduralTextures } from './ProceduralTextures';
 import { WaterMesh, createWaterMesh } from './WaterShader';
 
 export const DEFAULT_STAGE_WIDTH = 844;
 export const DEFAULT_STAGE_HEIGHT = 390;
 export const DEFAULT_ASPECT = DEFAULT_STAGE_WIDTH / DEFAULT_STAGE_HEIGHT;
 
-const FOG_COLOR_HEX = '#281e2d';
-const FOG_DENSITY = 0.022;
+const FOG_COLOR_HEX = '#261d30';
+const FOG_DENSITY = 0.019;
 const POND_CENTER_X = -6.2;
 const POND_CENTER_Z = 4.4;
-const SUN_DIR = new THREE.Vector3(14, 11, 8).normalize();
-const MOON_DIR = new THREE.Vector3(-0.24, 0.115, -0.964).normalize();
+const NORTH_WALL_Z = -8.6;
+const GATE_ARCH_HALF_W = 1.4;
+const RUN_SPEED = 6.0;
+const WALK_SPEED = 3.3;
+const SUN_DIR = new THREE.Vector3(14, 9.5, -14).normalize();
+const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
 
 export interface SceneInteraction {
-  type: 'gathering' | 'combat' | 'cooking' | 'smithing' | 'crafting' | 'npc' | 'shop' | 'move';
+  type:
+    | 'gathering'
+    | 'combat'
+    | 'cooking'
+    | 'smithing'
+    | 'crafting'
+    | 'npc'
+    | 'shop'
+    | 'loot'
+    | 'move';
   id?: string;
   name?: string;
+  spawnId?: string;
+  lootId?: number;
   targetPos?: THREE.Vector3;
 }
 
@@ -33,6 +68,8 @@ export interface ScreenTargetInfo {
   type: string;
   id?: string;
   name?: string;
+  spawnId?: string;
+  lootId?: number;
   x: number;
   y: number;
   inBounds: boolean;
@@ -46,72 +83,39 @@ export interface CameraStateInfo {
   playerZ: number;
 }
 
-interface StationFocus {
-  lookAt: THREE.Vector3;
-  playerPos: THREE.Vector3;
-  yaw: number;
-  pitch: number;
-  distance: number;
+export interface TargetStateInfo {
+  targetedSpawnId: string | null;
+  enemyId: string | null;
+  weaponRange: number;
+  targetRingVisible: boolean;
 }
 
-const STATIONS: Record<string, StationFocus> = {
-  idle: {
-    lookAt: new THREE.Vector3(-0.1, 1.55, -0.5),
-    playerPos: new THREE.Vector3(0.2, 0, 2.2),
-    yaw: 0.06,
-    pitch: 0.24,
-    distance: 16.5
-  },
-  combat: {
-    lookAt: new THREE.Vector3(1.1, 1.0, -0.4),
-    playerPos: new THREE.Vector3(0.5, 0, -0.2),
-    yaw: 0.25,
-    pitch: 0.34,
-    distance: 9.2
-  },
-  woodcutting: {
-    lookAt: new THREE.Vector3(-4.6, 1.3, -1.6),
-    playerPos: new THREE.Vector3(-3.3, 0, -0.9),
-    yaw: -0.58,
-    pitch: 0.45,
-    distance: 8.0
-  },
-  mining: {
-    lookAt: new THREE.Vector3(5.2, 0.9, -2.4),
-    playerPos: new THREE.Vector3(3.9, 0, -1.4),
-    yaw: 0.66,
-    pitch: 0.46,
-    distance: 8.0
-  },
-  fishing: {
-    lookAt: new THREE.Vector3(-4.6, 0.4, 3.6),
-    playerPos: new THREE.Vector3(-2.6, 0, 3.1),
-    yaw: -0.45,
-    pitch: 0.41,
-    distance: 8.4
-  },
-  cooking: {
-    lookAt: new THREE.Vector3(0.0, 0.85, 0.0),
-    playerPos: new THREE.Vector3(-1.1, 0, 0.9),
-    yaw: 0.22,
-    pitch: 0.45,
-    distance: 7.4
-  },
-  smithing: {
-    lookAt: new THREE.Vector3(4.2, 0.95, 1.4),
-    playerPos: new THREE.Vector3(2.9, 0, 1.7),
-    yaw: 0.56,
-    pitch: 0.44,
-    distance: 7.6
-  },
-  crafting: {
-    lookAt: new THREE.Vector3(-5.6, 1.0, -4.1),
-    playerPos: new THREE.Vector3(-4.6, 0, -3.2),
-    yaw: -0.52,
-    pitch: 0.44,
-    distance: 7.8
-  }
-};
+export interface GroundLootTargetInfo {
+  lootId: number;
+  itemId: string;
+  quantity: number;
+  x: number;
+  z: number;
+}
+
+export function getWeaponRangeForStyle(style: CombatStyle): number {
+  if (style === 'ranged_accurate') return 7.2;
+  if (style === 'longrange' || style === 'magic_autocast') return 8.4;
+  return 1.55;
+}
+
+function getOsrsLevelColor(monsterLevel: number, playerLevel: number): string {
+  const diff = monsterLevel - playerLevel;
+  if (diff <= -10) return '#00ff00';
+  if (diff <= -7) return '#40ff00';
+  if (diff <= -4) return '#80ff00';
+  if (diff <= -1) return '#c0ff00';
+  if (diff === 0) return '#ffff00';
+  if (diff <= 3) return '#ffc000';
+  if (diff <= 6) return '#ff8000';
+  if (diff <= 9) return '#ff4000';
+  return '#ff0000';
+}
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -120,7 +124,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 /**
  * Deterministic sculpted terrain height shared across terrain vertices,
- * grounded props, NPCs, markers, and moving actors.
+ * grounded props, NPCs, monsters, loot, and moving actors.
  */
 export function getTerrainHeight(x: number, z: number): number {
   let y = 0;
@@ -149,8 +153,8 @@ export function getTerrainHeight(x: number, z: number): number {
   // 4. Keep central cobbled plaza and radial stone walkways level
   const plazaDist = Math.hypot(x, z);
   const onPlaza = 1 - smoothstep(2.4, 3.8, plazaDist);
-  const onNSPath = (1 - smoothstep(1.0, 1.9, Math.abs(x))) * (z < 6.8 && z > -8.2 ? 1 : 0);
-  const onEWPath = (1 - smoothstep(0.95, 1.75, Math.abs(z - 0.5))) * (Math.abs(x) < 4.4 ? 1 : 0);
+  const onNSPath = (1 - smoothstep(1.0, 1.9, Math.abs(x))) * (z < 9.2 && z > -12.6 ? 1 : 0);
+  const onEWPath = (1 - smoothstep(0.95, 1.75, Math.abs(z - 0.5))) * (Math.abs(x) < 4.6 ? 1 : 0);
   const flatten = Math.max(onPlaza, onNSPath * 0.85, onEWPath * 0.75);
   y *= 1 - flatten * 0.92;
 
@@ -161,21 +165,21 @@ export function getTerrainHeight(x: number, z: number): number {
     y = y * (1 - gf) + 0.14 * gf;
   }
 
-  // 5. Dramatic encircling outer low-poly hills & crags dissolving into FogExp2
-  const edgeX = Math.max(0, Math.abs(x) - 13.2);
-  const edgeZ = Math.max(0, Math.abs(z) - 9.6);
+  // 5. Encircling outer ridges rising cleanly outside walkable perimeter [-14.5..14.5] x [-12.6..11.8]
+  const edgeX = Math.max(0, Math.abs(x) - 14.0);
+  const edgeZ = Math.max(0, Math.abs(z) - 12.1);
   const edge = Math.hypot(edgeX, edgeZ);
   if (edge > 0) {
-    const ramp = smoothstep(0, 7.2, edge);
+    const ramp = smoothstep(0, 4.4, edge);
     const ridge =
       0.72 +
       0.28 * Math.sin(x * 0.37 + z * 0.23) +
       0.18 * Math.cos(x * 0.62 - z * 0.51) +
       0.12 * Math.sin(Math.hypot(x, z) * 0.45);
-    const northBoost = z < -9.2 ? 1.15 : 1.0;
-    // Scenic ridge saddle behind Gatehouse/NW gap so the crescent moon sits framed above keep walls
-    const moonGap = z < -9.0 ? 1 - 0.56 * Math.exp(-Math.pow((x + 2.2) / 5.5, 2)) : 1.0;
-    y += ramp * (2.6 + ridge * 2.8) * northBoost * moonGap;
+    const northBoost = z < -11.8 ? 1.18 : 1.0;
+    const southSoften = z > 9.6 ? 0.36 : 1.0;
+    const moonGap = z < -11.5 ? 1 - 0.48 * Math.exp(-Math.pow((x + 2.5) / 5.8, 2)) : 1.0;
+    y += ramp * (2.5 + ridge * 2.9) * northBoost * southSoften * moonGap;
   }
 
   return y;
@@ -194,40 +198,72 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uZenithColor;
   uniform vec3 uMidColor;
   uniform vec3 uHorizonColor;
+  uniform vec3 uHorizonGoldColor;
   uniform vec3 uSunDir;
-  uniform vec3 uSunGlowColor;
   uniform vec3 uMoonDir;
+  uniform float uTime;
   varying vec3 vWorldDir;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
 
   void main() {
     vec3 dir = normalize(vWorldDir);
     float h = clamp(dir.y, 0.0, 1.0);
 
-    // Three-stop twilight gradient: warm amber-rose horizon -> dusky amethyst -> deep indigo zenith
-    vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.30, h));
-    col = mix(col, uZenithColor, smoothstep(0.24, 0.88, h));
+    // Twilight Princess & FFX gradient: molten gold/rose horizon -> amethyst -> deep indigo zenith
+    vec3 col = mix(uHorizonGoldColor, uHorizonColor, smoothstep(0.0, 0.14, h));
+    col = mix(col, uMidColor, smoothstep(0.09, 0.34, h));
+    col = mix(col, uZenithColor, smoothstep(0.28, 0.88, h));
 
-    // Warm golden sunset horizon bloom toward sun side
+    // Warm sunset bloom toward setting sun direction
     float sunAlign = max(0.0, dot(dir, normalize(uSunDir)));
-    float sunsetBand = pow(1.0 - h, 3.0) * pow(sunAlign, 2.2);
-    col += uSunGlowColor * sunsetBand * 0.48;
+    float sunsetGlow = pow(1.0 - h, 2.4) * pow(sunAlign, 2.0);
+    col += uHorizonGoldColor * sunsetGlow * 0.72;
+    float sunDisc = smoothstep(0.9965, 0.9982, sunAlign) * smoothstep(0.0, 0.06, h);
+    col += vec3(1.0, 0.84, 0.56) * sunDisc * 1.1;
 
-    // Stylized glowing crescent moon & soft twilight halo opposite sun
+    // 2-octave drifting volumetric-style twilight clouds lit warm gold from below
+    if (h > 0.02) {
+      vec2 cloudUv = dir.xz / (h + 0.24) * 1.35;
+      float c1 = vnoise(cloudUv + vec2(uTime * 0.012, uTime * 0.006));
+      float c2 = vnoise(cloudUv * 2.1 - vec2(uTime * 0.018, -uTime * 0.009));
+      float density = smoothstep(0.46, 0.78, c1 * 0.65 + c2 * 0.35);
+      density *= smoothstep(0.02, 0.18, h) * (1.0 - smoothstep(0.55, 0.92, h));
+      vec3 cloudBase = mix(vec3(0.24, 0.18, 0.34), vec3(0.86, 0.56, 0.38), pow(sunAlign, 1.6) * 0.85 + (1.0 - h) * 0.35);
+      vec3 cloudRim = vec3(0.98, 0.78, 0.52) * pow(sunAlign, 2.2) * 0.6;
+      col = mix(col, cloudBase + cloudRim, density * 0.62);
+    }
+
+    // Glowing crescent moon & halo
     vec3 mDir = normalize(uMoonDir);
     float moonDot = dot(dir, mDir);
-    float halo = pow(max(0.0, moonDot), 28.0) * 0.28 + pow(max(0.0, moonDot), 6.0) * 0.09;
-    col += vec3(0.55, 0.68, 0.96) * halo;
+    float halo = pow(max(0.0, moonDot), 32.0) * 0.32 + pow(max(0.0, moonDot), 7.0) * 0.11;
+    col += vec3(0.58, 0.72, 1.0) * halo;
 
-    float disc = smoothstep(0.9966, 0.9974, moonDot);
-    float cutDot = dot(dir, normalize(mDir + vec3(0.032, 0.022, 0.0)));
-    float shadowMask = 1.0 - smoothstep(0.9968, 0.9976, cutDot);
-    float crescent = clamp(disc * shadowMask, 0.0, 1.0);
-    col = mix(col, vec3(0.92, 0.95, 1.0), crescent * 0.95);
+    float disc = smoothstep(0.9964, 0.9973, moonDot);
+    float cutDot = dot(dir, normalize(mDir + vec3(0.03, 0.02, 0.0)));
+    float shadowMask = 1.0 - smoothstep(0.9966, 0.9975, cutDot);
+    col = mix(col, vec3(0.95, 0.97, 1.0), clamp(disc * shadowMask, 0.0, 1.0) * 0.96);
 
-    // Subtle twilight star pinpoints high in zenith
-    float starCell = sin(dir.x * 185.0) * sin(dir.y * 213.0) * sin(dir.z * 197.0);
-    float starMask = smoothstep(0.985, 0.996, starCell) * smoothstep(0.28, 0.72, h);
-    col += vec3(0.85, 0.9, 1.0) * starMask * 0.55;
+    // Crisp zenith stars
+    float starCell = sin(dir.x * 192.0) * sin(dir.y * 221.0) * sin(dir.z * 203.0);
+    float starMask = smoothstep(0.985, 0.996, starCell) * smoothstep(0.25, 0.68, h);
+    col += vec3(0.86, 0.92, 1.0) * starMask * 0.62;
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -246,8 +282,18 @@ function canCreateWebGLContext(): boolean {
   }
 }
 
+function canUse2DCanvas(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const probe = document.createElement('canvas');
+    return typeof probe.getContext === 'function' && probe.getContext('2d') !== null;
+  } catch {
+    return false;
+  }
+}
+
 function createSoftParticleTexture(): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
+  if (!canUse2DCanvas()) return null;
   try {
     const size = 64;
     const canvas = document.createElement('canvas');
@@ -259,28 +305,66 @@ function createSoftParticleTexture(): THREE.CanvasTexture | null {
     const half = size / 2;
     const grad = ctx.createRadialGradient(half, half, 1, half, half, half);
     grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-    grad.addColorStop(0.28, 'rgba(255, 255, 255, 0.75)');
+    grad.addColorStop(0.28, 'rgba(255, 255, 255, 0.72)');
     grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.22)');
     grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    return tex;
+    return new THREE.CanvasTexture(canvas);
   } catch {
     return null;
   }
 }
 
-interface PatrolProxy {
+interface WorldMonsterSpawnDef {
+  spawnId: string;
   enemyId: string;
-  group: THREE.Group;
+  x: number;
+  z: number;
+  radius: number;
+  speed: number;
+  phase: number;
+}
+
+const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
+  { spawnId: 'rat_1', enemyId: 'field_rat', x: 2.8, z: -1.1, radius: 0.45, speed: 0.95, phase: 0.4 },
+  { spawnId: 'rat_2', enemyId: 'field_rat', x: 2.1, z: 3.0, radius: 0.5, speed: 0.85, phase: 2.0 },
+  { spawnId: 'goblin_1', enemyId: 'goblin_raider', x: 3.2, z: -5.4, radius: 0.7, speed: 0.7, phase: 1.1 },
+  { spawnId: 'goblin_2', enemyId: 'goblin_raider', x: -1.8, z: -10.6, radius: 0.85, speed: 0.65, phase: 3.2 },
+  { spawnId: 'wolf_1', enemyId: 'dire_wolf', x: -9.0, z: -2.0, radius: 0.8, speed: 0.9, phase: 0.8 },
+  { spawnId: 'skeleton_1', enemyId: 'skeleton_archer', x: 4.8, z: -10.4, radius: 0.75, speed: 0.55, phase: 2.6 },
+  { spawnId: 'bandit_1', enemyId: 'highway_bandit', x: 9.6, z: 2.2, radius: 0.7, speed: 0.68, phase: 4.0 },
+  { spawnId: 'cultist_1', enemyId: 'dark_cultist', x: -8.8, z: 9.2, radius: 0.65, speed: 0.5, phase: 1.7 },
+  { spawnId: 'wraith_1', enemyId: 'frost_wraith', x: 9.2, z: 9.0, radius: 0.72, speed: 0.6, phase: 5.1 }
+];
+
+interface WorldMonsterInstance {
+  spawnId: string;
+  enemyId: string;
+  name: string;
+  combatLevel: number;
+  rig: ArticulatedMonsterRig;
   homeX: number;
   homeZ: number;
   radius: number;
   speed: number;
   phase: number;
-  tailOrClub?: THREE.Object3D;
+  movePhase: number;
+  attackPulse: number;
+  isDead: boolean;
+  curX: number;
+  curZ: number;
+}
+
+interface GroundLootVisual {
+  lootId: number;
+  itemId: string;
+  quantity: number;
+  mesh: THREE.Group;
+  x: number;
+  z: number;
+  bobPhase: number;
 }
 
 interface ProjectileAnim {
@@ -300,6 +384,15 @@ interface QuestMarkerEntry {
   secondaryForVeylan?: boolean;
 }
 
+interface HaloEntry {
+  sprite: THREE.Sprite;
+  baseScale: number;
+  phase: number;
+}
+
+const DEFAULT_IDLE_LOOK = new THREE.Vector3(-0.3, 1.45, -1.2);
+const DEFAULT_IDLE_PLAYER_POS = new THREE.Vector3(0.2, 0, 2.2);
+
 export class SceneShell {
   public readonly container: HTMLElement;
   public readonly scene: THREE.Scene;
@@ -309,30 +402,46 @@ export class SceneShell {
   public onHoverChange?: (label: string | null) => void;
 
   private renderer: THREE.WebGLRenderer | null = null;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private fallbackEl: HTMLElement | null = null;
   private hitsplatMgr: HitsplatManager;
+  private textures: ProceduralTextureLibrary;
   private waterMesh: WaterMesh | null = null;
+  private skyMat: THREE.ShaderMaterial | null = null;
+  private windTimeUniform = { value: 0 };
 
   // Scene entities
+  private playerRig!: ArticulatedPlayerRig;
   private playerGroup!: THREE.Group;
-  private swordGroup!: THREE.Group;
-  private swordMesh!: THREE.Mesh;
-  private shieldMesh!: THREE.Mesh;
-  private enemyGroup!: THREE.Group;
-  private activeRatRig!: THREE.Group;
-  private activeGoblinRig!: THREE.Group;
-  private activeHumanoidRig!: THREE.Group;
-  private activeRatTail!: THREE.Mesh;
-  private activeGoblinClub!: THREE.Mesh;
-  private enemyBodyMat!: THREE.MeshStandardMaterial;
-  private enemyWeaponMesh!: THREE.Mesh;
-  private activeEnemyId = 'field_rat';
-  private patrolProxies: PatrolProxy[] = [];
+  private npcRigs: ArticulatedNpcRig[] = [];
+  private monsters: WorldMonsterInstance[] = [];
+  private monsterMap = new Map<string, WorldMonsterInstance>();
   private questMarkers: QuestMarkerEntry[] = [];
   private rippleRings: THREE.Mesh[] = [];
   private projectiles: ProjectileAnim[] = [];
+  private grassMesh: THREE.InstancedMesh | null = null;
+  private lootVisuals = new Map<number, GroundLootVisual>();
+  private lastDeadMonsterPos: { x: number; z: number } | null = null;
 
-  // Dynamic lights & emissives
+  // Target & Hover state
+  private targetedSpawnId: string | null = null;
+  private hoveredSpawnId: string | null = null;
+  private currentCombatStyle: CombatStyle = 'accurate';
+  private playerCombatLevel = 3;
+  private runEnabled = true;
+  private playerAttackPulse = 0;
+  private lastWasCombatEnemyHp = 0;
+  private inActiveCombat = false;
+
+  // Overhead Monster Tag Sprite
+  private tagSprite: THREE.Sprite | null = null;
+  private tagCanvas: HTMLCanvasElement | null = null;
+  private tagCtx: CanvasRenderingContext2D | null = null;
+  private tagTexture: THREE.CanvasTexture | null = null;
+  private lastTagKey = '';
+
+  // Dynamic lights, halos & emissives
   private hearthLight!: THREE.PointLight;
   private forgeLight!: THREE.PointLight;
   private gateTorchLight!: THREE.PointLight;
@@ -340,8 +449,9 @@ export class SceneShell {
   private guildWindowLight!: THREE.PointLight;
   private dockLanternLight!: THREE.PointLight;
   private shrineCrystalLight!: THREE.PointLight;
-  private flameMesh!: THREE.Mesh;
-  private torchFlames: THREE.Mesh[] = [];
+  private hearthFlames: THREE.Mesh[] = [];
+  private torchFlames: THREE.Object3D[] = [];
+  private glowHalos: HaloEntry[] = [];
   private crystalMesh!: THREE.Mesh;
   private shrineAuraRing!: THREE.Mesh;
 
@@ -361,16 +471,17 @@ export class SceneShell {
   private pointerNdc = new THREE.Vector2();
   private lastHoveredLabel: string | null = null;
 
-  // Tap-to-move destination marker
+  // Destination ring (gold) & Target ring (OSRS red)
   private destRing!: THREE.Mesh;
   private destRingTimer = 999;
+  private targetRing!: THREE.Group;
 
-  // Orbital Follow Camera State
-  private orbitYaw = STATIONS.idle.yaw;
-  private orbitPitch = STATIONS.idle.pitch;
-  private orbitDistance = STATIONS.idle.distance;
-  private currentLookAt = STATIONS.idle.lookAt.clone();
-  private targetLookAt = STATIONS.idle.lookAt.clone();
+  // Orbital Follow Camera State (heroic full-screen 844x390 framing)
+  private orbitYaw = 0.08;
+  private orbitPitch = 0.28;
+  private orbitDistance = 17.4;
+  private currentLookAt = DEFAULT_IDLE_LOOK.clone();
+  private targetLookAt = DEFAULT_IDLE_LOOK.clone();
   private isPointerDown = false;
   private isDragging = false;
   private pointerStartX = 0;
@@ -379,13 +490,15 @@ export class SceneShell {
   private lastPointerY = 0;
   private lastUserOrbitTime = 0;
 
-  // Player Navigation & Movement
+  // Player Navigation & Waypoint Routing
   private isPlayerWalking = false;
-  private playerTargetPos = STATIONS.idle.playerPos.clone();
+  private playerTargetPos = DEFAULT_IDLE_PLAYER_POS.clone();
+  private moveWaypoints: THREE.Vector3[] = [];
   private pendingInteraction: SceneInteraction | null = null;
+  private pendingTargetSpawnId: string | null = null;
   private walkTime = 0;
 
-  // Station & Animation State
+  // Animation & lifecycle state
   private currentStationKey = 'idle';
   private animTime = 0;
   private lastEventId = 0;
@@ -400,8 +513,9 @@ export class SceneShell {
     this.onInteract = onInteract;
     this.onHoverChange = options?.onHoverChange;
     this.scene = new THREE.Scene();
+    this.textures = createProceduralTextures();
 
-    // Twilight sky & exponential distance fog (FFX / Twilight Princess mood)
+    // Twilight Princess & FFX mood fog
     this.scene.background = new THREE.Color(FOG_COLOR_HEX);
     this.scene.fog = new THREE.FogExp2(FOG_COLOR_HEX, FOG_DENSITY);
 
@@ -409,57 +523,87 @@ export class SceneShell {
     const height = container.clientHeight || DEFAULT_STAGE_HEIGHT;
     const aspect = height > 0 ? width / height : DEFAULT_ASPECT;
 
-    this.camera = new THREE.PerspectiveCamera(46, aspect, 0.1, 140);
+    this.camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 150);
     const initialCam = this.computeOrbitCameraPos(
-      STATIONS.idle.lookAt,
-      STATIONS.idle.yaw,
-      STATIONS.idle.pitch,
-      STATIONS.idle.distance
+      DEFAULT_IDLE_LOOK,
+      this.orbitYaw,
+      this.orbitPitch,
+      this.orbitDistance
     );
+    initialCam.y = Math.max(initialCam.y, getTerrainHeight(initialCam.x, initialCam.z) + 2.2);
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const sx = DEFAULT_IDLE_LOOK.x + (initialCam.x - DEFAULT_IDLE_LOOK.x) * frac;
+      const sz = DEFAULT_IDLE_LOOK.z + (initialCam.z - DEFAULT_IDLE_LOOK.z) * frac;
+      const sy = DEFAULT_IDLE_LOOK.y + (initialCam.y - DEFAULT_IDLE_LOOK.y) * frac;
+      const minClear = getTerrainHeight(sx, sz) + 1.6;
+      if (sy < minClear) {
+        initialCam.y += (minClear - sy) / frac;
+      }
+    }
     this.camera.position.copy(initialCam);
-    this.camera.lookAt(STATIONS.idle.lookAt);
+    this.camera.lookAt(DEFAULT_IDLE_LOOK);
 
-    // Warm-vs-Twilight Lighting Architecture (lush enchanted FFX/TP dusk)
-    const hemi = new THREE.HemisphereLight('#96b2e6', '#4a3b49', 1.28);
+    // Lifted cool-twilight hemisphere vs warm golden sunset key & courtyard fill
+    const hemi = new THREE.HemisphereLight('#9db8f2', '#54446b', 1.65);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#ffd79c', 1.95);
-    sun.position.copy(SUN_DIR).multiplyScalar(26);
+    const sun = new THREE.DirectionalLight('#ffd79c', 2.2);
+    sun.position.copy(SUN_DIR).multiplyScalar(28);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 1024;
+    sun.shadow.mapSize.height = 1024;
+    sun.shadow.camera.left = -22;
+    sun.shadow.camera.right = 22;
+    sun.shadow.camera.top = 22;
+    sun.shadow.camera.bottom = -22;
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 70;
+    sun.shadow.bias = -0.0008;
+    sun.shadow.normalBias = 0.025;
     this.scene.add(sun);
 
-    const rimLight = new THREE.DirectionalLight('#83a8ff', 0.95);
-    rimLight.position.set(-14, 11, -12);
+    const rimLight = new THREE.DirectionalLight('#7ca4ff', 0.85);
+    rimLight.position.set(-16, 12, -10);
     this.scene.add(rimLight);
 
-    // Dynamic flickering point lights
-    this.hearthLight = new THREE.PointLight('#ff9b42', 3.4, 15);
+    // Soft cool courtyard fill illuminating north keep masonry, gatehouse arch & timber
+    const courtyardFill = new THREE.DirectionalLight('#8da8e8', 0.95);
+    courtyardFill.position.set(-12, 14, 14);
+    this.scene.add(courtyardFill);
+
+    // Warm flickering point lights
+    this.hearthLight = new THREE.PointLight('#ff9b3d', 3.8, 15);
     this.hearthLight.position.set(0, 1.55, 0);
     this.scene.add(this.hearthLight);
 
-    this.forgeLight = new THREE.PointLight('#ff6a22', 3.3, 13);
+    this.forgeLight = new THREE.PointLight('#ff6e24', 3.6, 13);
     this.forgeLight.position.set(4.8, 1.45, 1.45);
     this.scene.add(this.forgeLight);
 
-    this.gateTorchLight = new THREE.PointLight('#ff953d', 3.0, 13);
+    this.gateTorchLight = new THREE.PointLight('#ff9b3d', 3.4, 14);
     this.gateTorchLight.position.set(0, 2.75, -6.25);
     this.scene.add(this.gateTorchLight);
 
-    this.guildWindowLight = new THREE.PointLight('#ffaa42', 2.4, 10.5);
+    this.guildWindowLight = new THREE.PointLight('#ffaa42', 2.5, 11);
     this.guildWindowLight.position.set(-6.3, 1.85, -4.5);
     this.scene.add(this.guildWindowLight);
 
-    this.dockLanternLight = new THREE.PointLight('#f0c476', 2.5, 10.0);
+    this.dockLanternLight = new THREE.PointLight('#f5bc62', 2.8, 11);
     this.dockLanternLight.position.set(-1.7, 1.65, 3.0);
     this.scene.add(this.dockLanternLight);
 
-    this.shrineCrystalLight = new THREE.PointLight('#5ce1ff', 2.85, 11.0);
+    this.shrineCrystalLight = new THREE.PointLight('#5ce1ff', 3.0, 11.5);
     this.shrineCrystalLight.position.set(0, 1.85, 6.4);
     this.scene.add(this.shrineCrystalLight);
 
+    this.particleTexture = createSoftParticleTexture();
     this.hitsplatMgr = new HitsplatManager(this.scene);
+    this.initOverheadTagSprite();
 
     this.buildSkyDome();
+    this.buildMountainRings();
     this.buildWorld();
+    this.buildInstancedGrass();
     this.buildParticles();
 
     // Check WebGL availability
@@ -471,16 +615,20 @@ export class SceneShell {
         this.renderer.setSize(width, height, false);
         try {
           this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-          this.renderer.toneMappingExposure = 1.32;
+          this.renderer.toneMappingExposure = 1.26;
+          this.renderer.shadowMap.enabled = true;
+          this.renderer.shadowMap.type = THREE.PCFShadowMap;
         } catch {
-          // Safe fallback if mock renderer omits toneMapping
+          // Safe fallback if mock renderer omits properties
         }
+        this.initPostProcessing(width, height);
         this.renderer.domElement.className = 'scene-canvas';
         this.renderer.domElement.style.cursor = 'grab';
         this.container.appendChild(this.renderer.domElement);
         this.bindPointerEvents(this.renderer.domElement);
       } catch {
         this.renderer = null;
+        this.composer = null;
         this.mountFallback();
       }
     } else {
@@ -491,6 +639,229 @@ export class SceneShell {
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.container);
     }
+  }
+
+  private initPostProcessing(width: number, height: number): void {
+    if (!this.renderer) return;
+    try {
+      const composer = new EffectComposer(this.renderer);
+      composer.setSize(width, height);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const bloom = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
+        0.26,
+        0.48,
+        0.86
+      );
+      composer.addPass(bloom);
+      composer.addPass(new OutputPass());
+      const vignette = new ShaderPass(VignetteShader);
+      if (vignette.uniforms && vignette.uniforms.offset) {
+        vignette.uniforms.offset.value = 0.86;
+      }
+      if (vignette.uniforms && vignette.uniforms.darkness) {
+        vignette.uniforms.darkness.value = 0.42;
+      }
+      composer.addPass(vignette);
+      this.composer = composer;
+      this.bloomPass = bloom;
+    } catch {
+      this.composer = null;
+      this.bloomPass = null;
+    }
+  }
+
+  private initOverheadTagSprite(): void {
+    if (!canUse2DCanvas()) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 360;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    this.tagCanvas = canvas;
+    this.tagCtx = ctx;
+    this.tagTexture = new THREE.CanvasTexture(canvas);
+    this.tagTexture.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: this.tagTexture,
+      transparent: true,
+      depthTest: false
+    });
+    this.tagSprite = new THREE.Sprite(mat);
+    this.tagSprite.scale.set(2.9, 0.52, 1);
+    this.tagSprite.visible = false;
+    this.tagSprite.renderOrder = 980;
+    this.scene.add(this.tagSprite);
+  }
+
+  private updateOverheadMonsterTag(): void {
+    if (!this.tagSprite || !this.tagCtx || !this.tagCanvas || !this.tagTexture) return;
+    const activeId = this.hoveredSpawnId ?? this.targetedSpawnId;
+    if (!activeId) {
+      this.tagSprite.visible = false;
+      return;
+    }
+    const inst = this.monsterMap.get(activeId);
+    if (!inst || !inst.rig.root.visible) {
+      this.tagSprite.visible = false;
+      return;
+    }
+
+    const pos = inst.rig.root.position;
+    this.tagSprite.position.set(pos.x, pos.y + inst.rig.tagOffsetY, pos.z);
+    this.tagSprite.visible = true;
+
+    const key = `${inst.spawnId}:${this.playerCombatLevel}:${this.targetedSpawnId === inst.spawnId ? 'T' : 'H'}`;
+    if (key === this.lastTagKey) return;
+    this.lastTagKey = key;
+
+    const ctx = this.tagCtx;
+    const w = this.tagCanvas.width;
+    const h = this.tagCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Dark translucent pill badge
+    ctx.fillStyle = this.targetedSpawnId === inst.spawnId ? 'rgba(42, 14, 16, 0.86)' : 'rgba(18, 14, 22, 0.84)';
+    ctx.beginPath();
+    ctx.moveTo(22, 10);
+    ctx.lineTo(w - 22, 10);
+    ctx.quadraticCurveTo(w - 8, 10, w - 8, 32);
+    ctx.quadraticCurveTo(w - 8, h - 10, w - 22, h - 10);
+    ctx.lineTo(22, h - 10);
+    ctx.quadraticCurveTo(8, h - 10, 8, 32);
+    ctx.quadraticCurveTo(8, 10, 22, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = this.targetedSpawnId === inst.spawnId ? '#ef4444' : 'rgba(224, 185, 110, 0.65)';
+    ctx.stroke();
+
+    const lvlColor = getOsrsLevelColor(inst.combatLevel, this.playerCombatLevel);
+    const namePart = `${inst.name} `;
+    const lvlPart = `(Lv-${inst.combatLevel})`;
+
+    ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+    ctx.textBaseline = 'middle';
+    const nameW = ctx.measureText(namePart).width;
+    const lvlW = ctx.measureText(lvlPart).width;
+    const startX = (w - (nameW + lvlW)) / 2;
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#000000';
+    ctx.fillText(namePart, startX + 1.5, h / 2 + 1.5);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(namePart, startX, h / 2);
+
+    ctx.fillStyle = '#000000';
+    ctx.fillText(lvlPart, startX + nameW + 1.5, h / 2 + 1.5);
+    ctx.fillStyle = lvlColor;
+    ctx.fillText(lvlPart, startX + nameW, h / 2);
+
+    this.tagTexture.needsUpdate = true;
+  }
+
+  private applyWindSway(mat: THREE.MeshStandardMaterial, amplitude: number, speed = 1.6): void {
+    const prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader, renderer) => {
+      if (typeof prev === 'function') prev(shader, renderer);
+      if (!shader || !shader.uniforms || !shader.vertexShader) return;
+      shader.uniforms.uWindTime = this.windTimeUniform;
+      shader.vertexShader = `uniform float uWindTime;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         float _wh = max(0.0, transformed.y + 0.4);
+         float _wp = position.x * 1.1 + position.z * 0.9;
+         transformed.x += sin(uWindTime * ${speed.toFixed(2)} + _wp) * ${amplitude.toFixed(3)} * _wh;
+         transformed.z += cos(uWindTime * ${(speed * 0.82).toFixed(2)} + _wp * 1.3) * ${(amplitude * 0.65).toFixed(3)} * _wh;`
+      );
+    };
+    mat.customProgramCacheKey = () => `wind_${amplitude}_${speed}`;
+  }
+
+  private addGlowHalo(pos: THREE.Vector3, colorHex: string, baseScale = 1.5, phase = 0): void {
+    if (!this.particleTexture) return;
+    const mat = new THREE.SpriteMaterial({
+      map: this.particleTexture,
+      color: colorHex,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.copy(pos);
+    sprite.scale.set(baseScale * 0.85, baseScale * 0.85, 1);
+    this.scene.add(sprite);
+    this.glowHalos.push({ sprite, baseScale: baseScale * 0.85, phase });
+  }
+
+  private createLayeredFlame(scale = 1.0): THREE.Group {
+    const flameGroup = new THREE.Group();
+    const outer = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.16 * scale, 0),
+      new THREE.MeshBasicMaterial({ color: '#ea580c', transparent: true, opacity: 0.86 })
+    );
+    outer.scale.set(0.85, 1.85, 0.85);
+    outer.position.y = 0.14 * scale;
+
+    const mid = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.115 * scale, 0),
+      new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, opacity: 0.92 })
+    );
+    mid.scale.set(0.8, 1.6, 0.8);
+    mid.position.set(0.02 * scale, 0.12 * scale, 0.01 * scale);
+
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.075 * scale, 0),
+      new THREE.MeshBasicMaterial({ color: '#fef08a' })
+    );
+    core.scale.set(0.75, 1.35, 0.75);
+    core.position.y = 0.09 * scale;
+
+    flameGroup.add(outer, mid, core);
+    return flameGroup;
+  }
+
+  private addLanternPost(x: number, z: number, woodMat: THREE.Material, ironMat: THREE.Material, glowMat: THREE.Material, lightColor = '#ff9b3d'): void {
+    const y = getTerrainHeight(x, z);
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 2.0, 6), woodMat);
+    post.position.y = 1.0;
+    post.castShadow = true;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.07, 0.07), ironMat);
+    arm.position.set(0.18, 1.92, 0);
+    const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.34, 6), glowMat);
+    cage.position.set(0.34, 1.72, 0);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.16, 6), ironMat);
+    cap.position.set(0.34, 1.95, 0);
+    group.add(post, arm, cage, cap);
+    this.scene.add(group);
+
+    this.addGlowHalo(new THREE.Vector3(x + 0.34, y + 1.72, z), lightColor, 1.5, x * 0.7 + z * 0.5);
+  }
+
+  private addStoneBrazier(x: number, z: number, stoneMat: THREE.Material, ironMat: THREE.Material, _flameMat: THREE.Material): void {
+    const y = getTerrainHeight(x, z);
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 0.72, 8), stoneMat);
+    ped.position.y = 0.36;
+    ped.castShadow = true;
+    ped.receiveShadow = true;
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.24, 0.26, 8), ironMat);
+    bowl.position.y = 0.8;
+    bowl.castShadow = true;
+    const flm = this.createLayeredFlame(1.25);
+    flm.position.y = 0.9;
+    this.torchFlames.push(flm);
+    group.add(ped, bowl, flm);
+    this.scene.add(group);
+
+    this.addGlowHalo(new THREE.Vector3(x, y + 1.15, z), '#ff9b3d', 1.8, x + z);
   }
 
   public getTerrainHeight(x: number, z: number): number {
@@ -521,45 +892,84 @@ export class SceneShell {
   }
 
   private buildSkyDome(): void {
-    const skyGeo = new THREE.SphereGeometry(68, 24, 16);
-    const skyMat = new THREE.ShaderMaterial({
+    const skyGeo = new THREE.SphereGeometry(76, 28, 18);
+    this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
       uniforms: {
-        uZenithColor: { value: new THREE.Color('#191b3b') },
-        uMidColor: { value: new THREE.Color('#37274a') },
-        uHorizonColor: { value: new THREE.Color('#8a4b52') },
+        uZenithColor: { value: new THREE.Color('#141836') },
+        uMidColor: { value: new THREE.Color('#3b2854') },
+        uHorizonColor: { value: new THREE.Color('#cf714c') },
+        uHorizonGoldColor: { value: new THREE.Color('#f5af64') },
         uSunDir: { value: SUN_DIR.clone() },
-        uSunGlowColor: { value: new THREE.Color('#ffc27a') },
-        uMoonDir: { value: MOON_DIR.clone() }
+        uMoonDir: { value: MOON_DIR.clone() },
+        uTime: { value: 0 }
       },
       side: THREE.BackSide,
       depthWrite: false,
       fog: false
     });
-    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    const skyDome = new THREE.Mesh(skyGeo, this.skyMat);
     skyDome.renderOrder = -10;
     this.scene.add(skyDome);
   }
 
+  private buildMountainRings(): void {
+    const makeRing = (radius: number, baseY: number, amp: number, color: string, seed: number) => {
+      const segs = 48;
+      const geo = new THREE.CylinderGeometry(radius, radius + 3.5, 1, segs, 1, true);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const ang = Math.atan2(z, x);
+        if (y > 0) {
+          const ridge =
+            0.55 +
+            0.3 * Math.sin(ang * 5 + seed) +
+            0.22 * Math.cos(ang * 9 - seed * 1.4) +
+            0.14 * Math.sin(ang * 15 + seed * 0.7);
+          // Slight framing dip north-northwest so moon shines cleanly above keep
+          const dip = Math.sin(ang + 1.8) > 0.72 ? 0.65 : 1.0;
+          pos.setY(i, baseY + ridge * amp * dip);
+        } else {
+          pos.setY(i, -4);
+        }
+      }
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        side: THREE.BackSide,
+        fog: true
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = -5;
+      this.scene.add(mesh);
+    };
+
+    makeRing(35, 3.2, 8.2, '#2d2442', 0.6);
+    makeRing(49, 5.2, 13.5, '#483254', 2.4);
+  }
+
   private buildSculptedTerrain(): THREE.Mesh {
-    const geo = new THREE.PlaneGeometry(46, 40, 48, 42);
+    const geo = new THREE.PlaneGeometry(50, 44, 56, 48);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     const tmpColor = new THREE.Color();
 
-    const cCobble = new THREE.Color('#7e7163');
-    const cCobbleAlt = new THREE.Color('#685c4f');
-    const cSand = new THREE.Color('#857054');
-    const cPondBed = new THREE.Color('#36444e');
-    const cGrove = new THREE.Color('#4e7a3b');
-    const cGroveLight = new THREE.Color('#648f43');
-    const cQuarry = new THREE.Color('#6a645d');
-    const cSlate = new THREE.Color('#56586e');
-    const cPeak = new THREE.Color('#807f99');
-    const cMeadow = new THREE.Color('#546c3c');
+    const cCobble = new THREE.Color('#b4a088');
+    const cCobbleAlt = new THREE.Color('#8e7f6d');
+    const cSand = new THREE.Color('#b0956e');
+    const cPondBed = new THREE.Color('#39505a');
+    const cGrove = new THREE.Color('#5a8745');
+    const cGroveLight = new THREE.Color('#7da852');
+    const cQuarry = new THREE.Color('#7e786e');
+    const cSlate = new THREE.Color('#63647b');
+    const cPeak = new THREE.Color('#8a88a8');
+    const cMeadow = new THREE.Color('#648249');
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -570,15 +980,15 @@ export class SceneShell {
       const pd = Math.hypot((x - POND_CENTER_X) / 3.9, (z - POND_CENTER_Z) / 2.85);
       const plazaDist = Math.hypot(x, z);
       const onPath =
-        plazaDist < 3.1 ||
-        (Math.abs(x) < 1.55 && z > -8.2 && z < 6.8) ||
-        (Math.abs(z - 0.5) < 1.3 && Math.abs(x) < 4.5);
+        plazaDist < 3.2 ||
+        (Math.abs(x) < 1.6 && z > -12.6 && z < 9.2) ||
+        (Math.abs(z - 0.5) < 1.35 && Math.abs(x) < 4.6);
 
       const noise = (Math.sin(x * 1.9 + z * 1.3) + Math.cos(x * 0.8 - z * 2.1)) * 0.25 + 0.5;
 
       if (y > 1.2) {
-        const rockMix = smoothstep(1.2, 5.8, y);
-        tmpColor.copy(cSlate).lerp(cPeak, rockMix * 0.75 + noise * 0.25);
+        const rockMix = smoothstep(1.2, 5.2, y);
+        tmpColor.copy(cSlate).lerp(cPeak, rockMix * 0.72 + noise * 0.28);
       } else if (y < -0.14 || pd < 1.05) {
         const shoreMix = smoothstep(-0.46, 0.0, y);
         tmpColor.copy(cPondBed).lerp(cSand, shoreMix);
@@ -589,7 +999,7 @@ export class SceneShell {
       } else if (x < -1.8 && z < 2.1) {
         tmpColor.copy(cGrove).lerp(cGroveLight, noise);
       } else if (x > 2.6 && z < 0.8) {
-        tmpColor.copy(cQuarry).lerp(cSlate, smoothstep(0.05, 0.5, y) * 0.65);
+        tmpColor.copy(cQuarry).lerp(cSlate, smoothstep(0.05, 0.5, y) * 0.6);
       } else {
         tmpColor.copy(cMeadow).lerp(cGrove, noise * 0.45);
       }
@@ -602,214 +1012,356 @@ export class SceneShell {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
+    const grassTex = this.textures.getRepeat('grass', 9, 8);
     const terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      flatShading: true,
-      roughness: 0.92,
-      metalness: 0.04
+      roughness: 0.9,
+      metalness: 0.04,
+      ...(grassTex.map ? { map: grassTex.map } : {}),
+      ...(grassTex.bumpMap ? { bumpMap: grassTex.bumpMap, bumpScale: 0.08 } : {}),
+      ...(grassTex.roughnessMap ? { roughnessMap: grassTex.roughnessMap } : {})
     });
     const mesh = new THREE.Mesh(geo, terrainMat);
+    mesh.receiveShadow = true;
     mesh.name = 'terrain';
     return mesh;
   }
 
+  private buildInstancedGrass(): void {
+    const tuftCount = 210;
+    // Thin 3-blade tapered grass tuft cross-cluster with warm olive tips
+    const positions = new Float32Array([
+      // Blade 1 (center tall)
+      -0.032, 0, 0,  0.032, 0, 0,  0.015, 0.56, 0.04,
+      // Blade 2 (angled left)
+      -0.055, 0, 0.02,  0.01, 0, -0.02,  -0.14, 0.44, 0.06,
+      // Blade 3 (angled right)
+      -0.01, 0, -0.02,  0.055, 0, 0.02,  0.14, 0.42, -0.05
+    ]);
+    const bladeGeo = new THREE.BufferGeometry();
+    bladeGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    bladeGeo.computeVertexNormals();
+
+    const bladeMat = new THREE.MeshStandardMaterial({
+      color: '#6e9a48',
+      roughness: 0.86,
+      side: THREE.DoubleSide
+    });
+    this.applyWindSway(bladeMat, 0.12, 2.1);
+
+    const inst = new THREE.InstancedMesh(bladeGeo, bladeMat, tuftCount);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const palette = ['#56803d', '#6d9847', '#86ad52', '#4c703c', '#98b95c'];
+
+    let placed = 0;
+    let seed = 91;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    for (let attempt = 0; attempt < 650 && placed < tuftCount; attempt++) {
+      const gx = (rand() - 0.5) * 26;
+      const gz = (rand() - 0.5) * 22;
+      const y = getTerrainHeight(gx, gz);
+      const pd = Math.hypot((gx - POND_CENTER_X) / 4.0, (gz - POND_CENTER_Z) / 2.9);
+      const onPath =
+        Math.hypot(gx, gz) < 3.4 ||
+        (Math.abs(gx) < 1.9 && gz > -12.6 && gz < 9.2) ||
+        (Math.abs(gz - 0.5) < 1.5 && Math.abs(gx) < 4.8);
+      const onWall = Math.abs(gz - NORTH_WALL_Z) < 1.3 || Math.abs(Math.abs(gx) - 12.4) < 1.2;
+      const onGuild = Math.hypot(gx + 8.4, gz + 5.4) < 2.8;
+      if (y < -0.05 || y > 0.9 || pd < 1.08 || onPath || onWall || onGuild) continue;
+
+      dummy.position.set(gx, y - 0.02, gz);
+      dummy.rotation.set((rand() - 0.5) * 0.2, rand() * Math.PI * 2, (rand() - 0.5) * 0.2);
+      const sc = 0.72 + rand() * 0.78;
+      dummy.scale.set(sc, sc * (0.8 + rand() * 0.55), sc);
+      dummy.updateMatrix();
+      inst.setMatrixAt(placed, dummy.matrix);
+      color.set(palette[placed % palette.length]);
+      inst.setColorAt(placed, color);
+      placed++;
+    }
+    inst.count = placed;
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.receiveShadow = true;
+    this.grassMesh = inst;
+    this.scene.add(inst);
+  }
+
   private buildWorld(): void {
-    // Shared stylized materials
-    const darkStoneMat = new THREE.MeshStandardMaterial({ color: '#534b46', roughness: 0.92, flatShading: true });
-    const stoneMat = new THREE.MeshStandardMaterial({ color: '#756a60', roughness: 0.86, flatShading: true });
-    const plasterMat = new THREE.MeshStandardMaterial({ color: '#dfd0b6', roughness: 0.84 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: '#785132', roughness: 0.82, flatShading: true });
-    const darkWoodMat = new THREE.MeshStandardMaterial({ color: '#452d1c', roughness: 0.88, flatShading: true });
-    const roofSlateMat = new THREE.MeshStandardMaterial({ color: '#494158', roughness: 0.8, flatShading: true });
-    const pineMat = new THREE.MeshStandardMaterial({ color: '#33592d', roughness: 0.83, flatShading: true });
-    const oakLeafMat = new THREE.MeshStandardMaterial({ color: '#5c8239', roughness: 0.82, flatShading: true });
-    const willowMat = new THREE.MeshStandardMaterial({ color: '#68844b', roughness: 0.86, flatShading: true });
-    const yewMat = new THREE.MeshStandardMaterial({ color: '#274231', roughness: 0.84, flatShading: true });
-    const goldMat = new THREE.MeshStandardMaterial({ color: '#e5b84c', metalness: 0.72, roughness: 0.34 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: '#adb5bf', metalness: 0.82, roughness: 0.28 });
-    const ironMat = new THREE.MeshStandardMaterial({ color: '#2a2d34', metalness: 0.78, roughness: 0.42 });
+    const cobblePlaza = this.textures.getRepeat('cobble', 3, 3);
+    const cobbleRoad = this.textures.getRepeat('cobble', 1.4, 5.5);
+    const masonryLong = this.textures.getRepeat('masonry', 6, 1.4);
+    const masonrySide = this.textures.getRepeat('masonry', 4.5, 1.2);
+    const masonryBlock = this.textures.getRepeat('masonry', 1.5, 1.5);
+    const timberPlank = this.textures.getRepeat('timber', 2, 1);
+    const timberDock = this.textures.getRepeat('timber', 1, 2);
+    const barkTex = this.textures.getRepeat('bark', 1, 2);
+    const slateRoof = this.textures.getRepeat('slate', 2.4, 1.6);
+
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: '#b0a599',
+      roughness: 0.86,
+      ...(masonryBlock.map ? { map: masonryBlock.map } : {}),
+      ...(masonryBlock.bumpMap ? { bumpMap: masonryBlock.bumpMap, bumpScale: 0.08 } : {}),
+      ...(masonryBlock.roughnessMap ? { roughnessMap: masonryBlock.roughnessMap } : {})
+    });
+    const darkStoneMat = new THREE.MeshStandardMaterial({
+      color: '#8c8279',
+      roughness: 0.9,
+      ...(masonryLong.map ? { map: masonryLong.map } : {}),
+      ...(masonryLong.bumpMap ? { bumpMap: masonryLong.bumpMap, bumpScale: 0.1 } : {}),
+      ...(masonryLong.roughnessMap ? { roughnessMap: masonryLong.roughnessMap } : {})
+    });
+    const sideWallStoneMat = new THREE.MeshStandardMaterial({
+      color: '#8e847b',
+      roughness: 0.9,
+      ...(masonrySide.map ? { map: masonrySide.map } : {}),
+      ...(masonrySide.bumpMap ? { bumpMap: masonrySide.bumpMap, bumpScale: 0.09 } : {})
+    });
+    const cobbleMat = new THREE.MeshStandardMaterial({
+      color: '#d4c5b0',
+      roughness: 0.82,
+      ...(cobblePlaza.map ? { map: cobblePlaza.map } : {}),
+      ...(cobblePlaza.bumpMap ? { bumpMap: cobblePlaza.bumpMap, bumpScale: 0.1 } : {}),
+      ...(cobblePlaza.roughnessMap ? { roughnessMap: cobblePlaza.roughnessMap } : {})
+    });
+    const roadMat = new THREE.MeshStandardMaterial({
+      color: '#c9b9a3',
+      roughness: 0.84,
+      ...(cobbleRoad.map ? { map: cobbleRoad.map } : {}),
+      ...(cobbleRoad.bumpMap ? { bumpMap: cobbleRoad.bumpMap, bumpScale: 0.09 } : {})
+    });
+    const plasterMat = new THREE.MeshStandardMaterial({ color: '#ece0c9', roughness: 0.86 });
+    const woodMat = new THREE.MeshStandardMaterial({
+      color: '#a17045',
+      roughness: 0.8,
+      ...(timberPlank.map ? { map: timberPlank.map } : {}),
+      ...(timberPlank.bumpMap ? { bumpMap: timberPlank.bumpMap, bumpScale: 0.07 } : {})
+    });
+    const darkWoodMat = new THREE.MeshStandardMaterial({
+      color: '#63442a',
+      roughness: 0.86,
+      ...(timberDock.map ? { map: timberDock.map } : {}),
+      ...(timberDock.bumpMap ? { bumpMap: timberDock.bumpMap, bumpScale: 0.06 } : {})
+    });
+    const barkMat = new THREE.MeshStandardMaterial({
+      color: '#6b4f3a',
+      roughness: 0.92,
+      ...(barkTex.map ? { map: barkTex.map } : {}),
+      ...(barkTex.bumpMap ? { bumpMap: barkTex.bumpMap, bumpScale: 0.11 } : {})
+    });
+    const roofSlateMat = new THREE.MeshStandardMaterial({
+      color: '#887ea3',
+      roughness: 0.78,
+      ...(slateRoof.map ? { map: slateRoof.map } : {}),
+      ...(slateRoof.bumpMap ? { bumpMap: slateRoof.bumpMap, bumpScale: 0.08 } : {}),
+      ...(slateRoof.roughnessMap ? { roughnessMap: slateRoof.roughnessMap } : {})
+    });
+
+    const pineMat = new THREE.MeshStandardMaterial({ color: '#335f31', roughness: 0.84, flatShading: true });
+    const oakLeafMat = new THREE.MeshStandardMaterial({ color: '#5c883c', roughness: 0.82, flatShading: true });
+    const willowMat = new THREE.MeshStandardMaterial({ color: '#6b8c4e', roughness: 0.85, flatShading: true });
+    const yewMat = new THREE.MeshStandardMaterial({ color: '#274734', roughness: 0.84, flatShading: true });
+    this.applyWindSway(pineMat, 0.045, 1.35);
+    this.applyWindSway(oakLeafMat, 0.05, 1.5);
+    this.applyWindSway(willowMat, 0.065, 1.85);
+    this.applyWindSway(yewMat, 0.04, 1.25);
+
+    const goldMat = new THREE.MeshStandardMaterial({ color: '#e5b84c', metalness: 0.74, roughness: 0.32 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#b4bcc8', metalness: 0.82, roughness: 0.26 });
+    const ironMat = new THREE.MeshStandardMaterial({ color: '#2a2e36', metalness: 0.78, roughness: 0.42 });
     const flameMat = new THREE.MeshStandardMaterial({
-      color: '#ff9a3c',
-      emissive: '#e04f0a',
-      emissiveIntensity: 1.4,
-      roughness: 0.35
+      color: '#ffb048',
+      emissive: '#e85d0a',
+      emissiveIntensity: 1.85,
+      roughness: 0.3
     });
     const windowGlowMat = new THREE.MeshStandardMaterial({
-      color: '#ffd080',
+      color: '#ffd68a',
       emissive: '#ff9e2c',
-      emissiveIntensity: 1.35,
-      roughness: 0.28
+      emissiveIntensity: 1.65,
+      roughness: 0.25
     });
     const crystalMat = new THREE.MeshStandardMaterial({
-      color: '#5be0ff',
+      color: '#67e8f9',
       emissive: '#0284c7',
-      emissiveIntensity: 1.15,
-      roughness: 0.18,
-      metalness: 0.35,
+      emissiveIntensity: 1.55,
+      roughness: 0.16,
+      metalness: 0.32,
       flatShading: true
     });
     const runeMat = new THREE.MeshStandardMaterial({
       color: '#67e8f9',
       emissive: '#06b6d4',
-      emissiveIntensity: 1.25,
-      roughness: 0.25
+      emissiveIntensity: 1.5,
+      roughness: 0.22
     });
 
-    // 1. Sculpted Low-Poly Terrain
+    const castShadowMesh = (mesh: THREE.Mesh, receive = true) => {
+      mesh.castShadow = true;
+      mesh.receiveShadow = receive;
+      return mesh;
+    };
+
+    // 1. Sculpted Textured Terrain + Cobblestone Plaza & North Gate Road
     this.groundMesh = this.buildSculptedTerrain();
     this.scene.add(this.groundMesh);
 
-    // Subtle stepping stone ring around plaza hearth
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const slab = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.5, 0.08, 6), stoneMat);
-      slab.position.set(Math.cos(a) * 2.1, getTerrainHeight(Math.cos(a) * 2.1, Math.sin(a) * 2.1) + 0.02, Math.sin(a) * 2.1);
-      slab.rotation.y = a;
-      this.scene.add(slab);
-    }
+    const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(3.15, 3.25, 0.08, 24), cobbleMat);
+    plazaDisc.position.set(0, 0.01, 0);
+    plazaDisc.receiveShadow = true;
+    this.scene.add(plazaDisc);
 
-    // 2. Keep Walls, Watchtowers & Upgraded Gatehouse (North)
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(26.4, 4.0, 1.4), darkStoneMat);
-    backWall.position.set(0, 1.9, -8.6);
-    this.scene.add(backWall);
+    // North cobblestone avenue running RIGHT THROUGH the raised Gatehouse archway
+    const northRoad = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.06, 17.5), roadMat);
+    northRoad.position.set(0, 0.015, -3.5);
+    northRoad.receiveShadow = true;
+    this.scene.add(northRoad);
+
+    // 2. Keep Walls (split cleanly for open walkable Gatehouse arch!)
+    const leftBackWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(11.1, 4.0, 1.4), darkStoneMat));
+    leftBackWall.position.set(-7.65, 1.9, NORTH_WALL_Z);
+    const rightBackWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(11.1, 4.0, 1.4), darkStoneMat));
+    rightBackWall.position.set(7.65, 1.9, NORTH_WALL_Z);
+    this.scene.add(leftBackWall, rightBackWall);
 
     for (let x = -11.5; x <= 11.5; x += 2.3) {
-      const merlon = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.95, 1.55), stoneMat);
-      merlon.position.set(x, 4.35, -8.6);
+      if (Math.abs(x) < 2.2) continue;
+      const merlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.95, 1.55), stoneMat));
+      merlon.position.set(x, 4.35, NORTH_WALL_Z);
       this.scene.add(merlon);
     }
 
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.3, 18.2), darkStoneMat);
+    const leftWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.3, 18.2), sideWallStoneMat));
     leftWall.position.set(-12.4, 1.55, -0.4);
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.3, 18.2), darkStoneMat);
+    const rightWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.3, 18.2), sideWallStoneMat));
     rightWall.position.set(12.4, 1.55, -0.4);
     this.scene.add(leftWall, rightWall);
 
-    // Side wall crenellations, stone buttresses, corner pillars & warm courtyard torches
     for (const side of [-1, 1]) {
       const wx = side * 12.4;
       for (let wz = -6.6; wz <= 7.8; wz += 2.4) {
-        const sMerlon = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.85, 1.15), stoneMat);
+        const sMerlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.85, 1.15), stoneMat));
         sMerlon.position.set(wx, 3.55, wz);
         this.scene.add(sMerlon);
       }
       for (const bz of [-4.2, 0.4, 4.8]) {
-        const buttress = new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.0, 0.9), stoneMat);
+        const buttress = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.0, 0.9), stoneMat));
         buttress.position.set(wx - side * 0.85, 1.4, bz);
         this.scene.add(buttress);
       }
-      // South corner wall pillars
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.2, 4.4, 8), stoneMat);
+      const pillar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.2, 4.4, 10), stoneMat));
       pillar.position.set(wx, 2.1, 8.4);
-      const pCap = new THREE.Mesh(new THREE.ConeGeometry(1.3, 1.4, 8), roofSlateMat);
-      pCap.position.set(wx, 4.95, 8.4);
+      const pCap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.32, 1.55, 10), roofSlateMat));
+      pCap.position.set(wx, 5.05, 8.4);
       this.scene.add(pillar, pCap);
 
-      // Wall torches on inner rampart face
       for (const tz of [-3.6, 1.6]) {
         const brk = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.12), ironMat);
         brk.position.set(wx - side * 0.88, 2.25, tz);
         const hdl = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.5, 6), darkWoodMat);
         hdl.position.set(wx - side * 1.02, 2.4, tz);
-        const flm = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.38, 6), flameMat);
-        flm.position.set(wx - side * 1.02, 2.75, tz);
+        const flm = this.createLayeredFlame(0.95);
+        flm.position.set(wx - side * 1.02, 2.58, tz);
         this.torchFlames.push(flm);
         this.scene.add(brk, hdl, flm);
+        this.addGlowHalo(new THREE.Vector3(wx - side * 1.02, 2.75, tz), '#ff9b3d', 1.35, wzPhase(tz));
       }
-      const sLight = new THREE.PointLight('#ff9a40', 1.6, 9.5);
+      const sLight = new THREE.PointLight('#ff9b3d', 1.8, 10.5);
       sLight.position.set(wx - side * 1.5, 2.6, -1.0);
       this.sideTorchLights.push(sLight);
       this.scene.add(sLight);
     }
 
     const makeTower = (x: number, z: number) => {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.9, 6.2, 10), stoneMat);
+      const base = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.92, 6.2, 12), stoneMat));
       base.position.set(x, 2.9, z);
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.72, 0.45, 10), darkStoneMat);
+      const collar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.88, 1.72, 0.48, 12), darkStoneMat));
       collar.position.set(x, 5.95, z);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.15, 2.8, 10), roofSlateMat);
-      roof.position.set(x, 7.55, z);
-      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 0.16), windowGlowMat);
+      const roof = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(2.22, 3.0, 12), roofSlateMat));
+      roof.position.set(x, 7.65, z);
+      const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.9, 6), goldMat);
+      finial.position.set(x, 9.35, z);
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.78, 0.16), windowGlowMat);
       slit.position.set(x, 4.1, z + 1.66);
-      this.scene.add(base, collar, roof, slit);
+      this.scene.add(base, collar, roof, finial, slit);
+      this.addGlowHalo(new THREE.Vector3(x, 4.1, z + 1.82), '#ffaa42', 1.4, x * 0.3);
     };
-    makeTower(-12.2, -8.6);
-    makeTower(12.2, -8.6);
+    makeTower(-12.2, NORTH_WALL_Z);
+    makeTower(12.2, NORTH_WALL_Z);
 
-    // Gatehouse with iron portcullis & twin flickering wall torches
-    const gateL = new THREE.Mesh(new THREE.BoxGeometry(1.7, 5.0, 2.3), stoneMat);
-    gateL.position.set(-2.2, 2.4, -7.6);
+    // Arched Stone Gatehouse with RAISED iron portcullis so players can physically walk right through!
+    const gateL = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.8, 5.2, 2.5), stoneMat));
+    gateL.position.set(-2.3, 2.5, NORTH_WALL_Z + 0.35);
     const gateR = gateL.clone();
-    gateR.position.x = 2.2;
-    const gateTop = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.35, 2.4), stoneMat);
-    gateTop.position.set(0, 5.15, -7.6);
-    const gateDoors = new THREE.Mesh(new THREE.BoxGeometry(2.7, 3.6, 0.35), darkWoodMat);
-    gateDoors.position.set(0, 1.8, -7.95);
-    this.scene.add(gateL, gateR, gateTop, gateDoors);
+    gateR.position.x = 2.3;
+    const gateTop = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.45, 2.65), stoneMat));
+    gateTop.position.set(0, 5.2, NORTH_WALL_Z + 0.35);
+    const gateArchTrim = new THREE.Mesh(
+      new THREE.TorusGeometry(1.5, 0.22, 8, 16, Math.PI),
+      darkStoneMat
+    );
+    gateArchTrim.position.set(0, 3.0, NORTH_WALL_Z + 1.6);
+    const gateArchTrimBack = gateArchTrim.clone();
+    gateArchTrimBack.position.z = NORTH_WALL_Z - 0.9;
+    this.scene.add(gateL, gateR, gateTop, gateArchTrim, gateArchTrimBack);
 
-    // Portcullis iron bars
-    for (let px = -1.05; px <= 1.06; px += 0.42) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.9, 6), ironMat);
-      bar.position.set(px, 2.35, -7.25);
-      this.scene.add(bar);
+    // Raised Iron Portcullis (bottom spikes sit at y = 3.25 leaving wide open arch below!)
+    for (let px = -1.15; px <= 1.16; px += 0.46) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.35, 6), ironMat);
+      bar.position.set(px, 3.92, NORTH_WALL_Z + 0.72);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.22, 4), ironMat);
+      spike.rotation.x = Math.PI;
+      spike.position.set(px, 3.16, NORTH_WALL_Z + 0.72);
+      this.scene.add(bar, spike);
     }
-    for (const py of [1.2, 2.0, 2.8, 3.6]) {
-      const hBar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 0.08), ironMat);
-      hBar.position.set(0, py, -7.25);
+    for (const py of [3.55, 4.15]) {
+      const hBar = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 0.08), ironMat);
+      hBar.position.set(0, py, NORTH_WALL_Z + 0.72);
       this.scene.add(hBar);
     }
 
-    // Twin wall torches flanking the gatehouse arch
-    for (const tx of [-1.7, 1.7]) {
-      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.45), ironMat);
-      bracket.position.set(tx, 2.4, -6.35);
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.55, 6), darkWoodMat);
-      handle.position.set(tx, 2.55, -6.22);
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.42, 6), flameMat);
-      flame.position.set(tx, 2.95, -6.22);
-      this.torchFlames.push(flame);
-      this.scene.add(bracket, handle, flame);
+    // Open double oak gate doors swung inward flanking the passageway
+    for (const side of [-1, 1]) {
+      const door = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.1, 1.25), darkWoodMat));
+      door.position.set(side * 1.32, 1.55, NORTH_WALL_Z - 0.35);
+      this.scene.add(door);
     }
 
-    // Distant pine silhouettes atop north ridges for atmospheric depth
-    const ridgePines: [number, number, number][] = [
-      [-9.5, -12.6, 1.25],
-      [-5.2, -13.4, 1.4],
-      [-1.0, -14.0, 1.15],
-      [4.2, -13.2, 1.35],
-      [9.4, -12.5, 1.2],
-      [-15.6, -4.5, 1.3],
-      [15.6, -3.2, 1.35]
-    ];
-    for (const [rx, rz, rs] of ridgePines) {
-      const ry = getTerrainHeight(rx, rz);
-      const tMesh = new THREE.Mesh(new THREE.ConeGeometry(0.95 * rs, 3.0 * rs, 6), yewMat);
-      tMesh.position.set(rx, ry + 1.25 * rs, rz);
-      this.scene.add(tMesh);
-    }
+    // Twin flickering Gatehouse braziers framing the road
+    this.addStoneBrazier(-2.2, -6.5, stoneMat, ironMat, flameMat);
+    this.addStoneBrazier(2.2, -6.5, stoneMat, ironMat, flameMat);
+
+    // Courtyard wrought-iron lanterns
+    this.addLanternPost(-2.4, 1.8, woodMat, ironMat, windowGlowMat);
+    this.addLanternPost(2.5, 4.2, woodMat, ironMat, windowGlowMat);
+    this.addLanternPost(-3.2, -3.2, woodMat, ironMat, windowGlowMat);
 
     // 3. Half-Timbered Guildhall (Northwest Courtyard)
     const ghX = -8.4;
     const ghZ = -5.4;
-    const ghBaseY = getTerrainHeight(ghX, ghZ);
     const guildGroup = new THREE.Group();
-    guildGroup.position.set(ghX, ghBaseY, ghZ);
+    guildGroup.position.set(ghX, getTerrainHeight(ghX, ghZ), ghZ);
 
-    const ghPlinth = new THREE.Mesh(new THREE.BoxGeometry(4.3, 1.0, 3.1), stoneMat);
-    ghPlinth.position.y = 0.05; // extends underground so corners never float
-    const ghBody = new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.25, 2.8), plasterMat);
+    const ghPlinth = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.3, 1.0, 3.1), stoneMat));
+    ghPlinth.position.y = 0.05;
+    const ghBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.25, 2.8), plasterMat));
     ghBody.position.y = 1.65;
 
-    // Dark oak vertical/horizontal/diagonal half-timber framing
     for (const bx of [-1.98, -0.65, 0.65, 1.98]) {
-      const postF = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.32, 0.12), darkWoodMat);
+      const postF = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.32, 0.12), darkWoodMat));
       postF.position.set(bx, 1.65, 1.42);
       const postB = postF.clone();
       postB.position.z = -1.42;
       guildGroup.add(postF, postB);
     }
     for (const by of [0.62, 1.72, 2.75]) {
-      const beamF = new THREE.Mesh(new THREE.BoxGeometry(4.12, 0.14, 0.12), darkWoodMat);
+      const beamF = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.12, 0.14, 0.12), darkWoodMat));
       beamF.position.set(0, by, 1.42);
       guildGroup.add(beamF);
     }
@@ -819,25 +1371,22 @@ export class SceneShell {
       brace.rotation.z = side > 0 ? 0.55 : -0.55;
       guildGroup.add(brace);
     }
-    // East gable timbers facing plaza
     for (const bz of [-1.36, 0, 1.36]) {
       const sidePost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.32, 0.14), darkWoodMat);
       sidePost.position.set(2.02, 1.65, bz);
       guildGroup.add(sidePost);
     }
 
-    // Steep pitched roof with ridge beam & chimney
-    const roofGeo = new THREE.ConeGeometry(3.25, 2.2, 4);
+    const roofGeo = new THREE.ConeGeometry(3.28, 2.28, 4);
     roofGeo.rotateY(Math.PI / 4);
-    const ghRoof = new THREE.Mesh(roofGeo, roofSlateMat);
+    const ghRoof = castShadowMesh(new THREE.Mesh(roofGeo, roofSlateMat));
     ghRoof.scale.set(1.06, 1.0, 0.78);
-    ghRoof.position.y = 3.8;
+    ghRoof.position.y = 3.82;
     const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(4.35, 0.16, 0.16), darkWoodMat);
-    ridgeBeam.position.y = 4.82;
-    const ghChimney = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.7, 0.58), darkStoneMat);
+    ridgeBeam.position.y = 4.86;
+    const ghChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.75, 0.58), darkStoneMat));
     ghChimney.position.set(-1.35, 4.3, -0.55);
 
-    // Warm glowing leaded-glass windows & arched door
     const winPositions: [number, number, number, number][] = [
       [-1.3, 1.25, 1.45, 0],
       [1.3, 1.25, 1.45, 0],
@@ -853,15 +1402,15 @@ export class SceneShell {
       pane.rotation.y = wRot;
       guildGroup.add(frame, pane);
     }
+    this.addGlowHalo(new THREE.Vector3(ghX, getTerrainHeight(ghX, ghZ) + 2.1, ghZ + 1.6), '#ffaa42', 2.1, 1.2);
     const ghDoor = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.4, 0.12), darkWoodMat);
     ghDoor.position.set(0, 1.25, 1.44);
     guildGroup.add(ghPlinth, ghBody, ghRoof, ridgeBeam, ghChimney, ghDoor);
 
-    // Timber lean-to awning sheltering the Artisan Crafting Workbench on the east side
-    const awningRoof = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.12, 2.3), roofSlateMat);
+    const awningRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.12, 2.3), roofSlateMat));
     awningRoof.position.set(2.95, 2.35, 1.05);
     awningRoof.rotation.z = -0.22;
-    const awnPost1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.12), darkWoodMat);
+    const awnPost1 = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.12), darkWoodMat));
     awnPost1.position.set(3.82, 1.05, 0.15);
     const awnPost2 = awnPost1.clone();
     awnPost2.position.set(3.82, 1.05, 1.95);
@@ -871,19 +1420,18 @@ export class SceneShell {
     // Artisan Crafting Workbench (`craft_arrow_shafts`)
     const wbX = -5.6;
     const wbZ = -4.1;
-    const wbY = getTerrainHeight(wbX, wbZ);
     const benchGroup = new THREE.Group();
-    benchGroup.position.set(wbX, wbY, wbZ);
-    const benchTop = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.16, 0.85), woodMat);
+    benchGroup.position.set(wbX, getTerrainHeight(wbX, wbZ), wbZ);
+    const benchTop = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.16, 0.85), woodMat));
     benchTop.position.y = 0.78;
     for (const lx of [-0.62, 0.62]) {
       for (const lz of [-0.32, 0.32]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.82, 0.12), darkWoodMat);
+        const leg = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.82, 0.12), darkWoodMat));
         leg.position.set(lx, 0.36, lz);
         benchGroup.add(leg);
       }
     }
-    const benchLogs = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.55, 6), woodMat);
+    const benchLogs = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.55, 6), barkMat);
     benchLogs.rotation.z = Math.PI / 2;
     benchLogs.position.set(-0.32, 0.94, 0.05);
     const benchTool = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 0.1), steelMat);
@@ -897,20 +1445,42 @@ export class SceneShell {
       name: 'Artisan Workbench'
     });
 
-    // 4. Central Courtyard Hearth & Campfire (`cook_shrimp`)
+    // 4. Central Courtyard Hearth & Campfire (`cook_shrimp`) — charred logs + layered flame tongues
     const hearthGroup = new THREE.Group();
-    const hy = getTerrainHeight(0, 0);
-    hearthGroup.position.set(0, hy, 0);
-    const hearthRing = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.32, 0.42, 12), stoneMat);
+    hearthGroup.position.set(0, getTerrainHeight(0, 0), 0);
+    const hearthRing = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.32, 0.42, 12), stoneMat));
     hearthRing.position.y = 0.18;
     const ashBed = new THREE.Mesh(
       new THREE.CylinderGeometry(0.86, 0.86, 0.1, 10),
-      new THREE.MeshStandardMaterial({ color: '#2b1e19', roughness: 0.95 })
+      new THREE.MeshStandardMaterial({ color: '#241914', roughness: 0.96 })
     );
     ashBed.position.y = 0.38;
-    const flameMesh = new THREE.Mesh(new THREE.ConeGeometry(0.52, 1.15, 7), flameMat);
-    flameMesh.position.y = 0.92;
-    this.flameMesh = flameMesh;
+
+    const charLogMat = new THREE.MeshStandardMaterial({ color: '#2d1c12', roughness: 0.92 });
+    for (let i = 0; i < 3; i++) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.95, 6), charLogMat);
+      log.rotation.z = Math.PI / 2 - 0.18;
+      log.rotation.y = (i * Math.PI) / 3 + 0.25;
+      log.position.y = 0.46;
+      hearthGroup.add(log);
+    }
+
+    // 3 offset layered flickering flame tongues in crimson-orange, warm orange-amber & gold
+    const tongueSpecs: [number, number, number, number, string, number][] = [
+      [0, 0.62, 0, 0.28, '#dc2626', 0.72],
+      [-0.14, 0.58, 0.1, 0.22, '#f97316', 0.62],
+      [0.14, 0.56, -0.08, 0.18, '#facc15', 0.52]
+    ];
+    for (const [fx, fy, fz, rad, col, h] of tongueSpecs) {
+      const tongue = new THREE.Mesh(
+        new THREE.OctahedronGeometry(rad, 0),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: col === '#facc15' ? 0.94 : 0.84 })
+      );
+      tongue.scale.set(0.82, h / rad, 0.82);
+      tongue.position.set(fx, fy, fz);
+      this.hearthFlames.push(tongue);
+      hearthGroup.add(tongue);
+    }
 
     const spitL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.65, 6), ironMat);
     spitL.position.set(-0.68, 0.82, 0);
@@ -921,37 +1491,28 @@ export class SceneShell {
     const spitBar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.5, 6), ironMat);
     spitBar.rotation.z = Math.PI / 2;
     spitBar.position.y = 1.48;
-    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.21, 0.36, 8), ironMat);
+    const pot = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.21, 0.36, 8), ironMat));
     pot.position.y = 1.18;
-    hearthGroup.add(hearthRing, ashBed, flameMesh, spitL, spitR, spitBar, pot);
+    hearthGroup.add(hearthRing, ashBed, spitL, spitR, spitBar, pot);
     this.scene.add(hearthGroup);
+    this.addGlowHalo(new THREE.Vector3(0, 0.95, 0), '#ff9b3d', 2.1, 0.2);
     this.registerInteractive(hearthGroup, {
       type: 'cooking',
       id: 'cook_shrimp',
       name: 'Courtyard Hearth'
     });
 
-    // 5. Whisperwood Grove Trees (using 100% valid src/data/skillsData.ts IDs)
-    const makePine = (
-      x: number,
-      z: number,
-      scale: number,
-      mat: THREE.Material,
-      nodeId: string,
-      name: string
-    ) => {
+    // 5. Whisperwood Grove Trees (textured bark + wind-swaying canopies)
+    const makePine = (x: number, z: number, scale: number, mat: THREE.Material, nodeId: string, name: string) => {
       const treeGroup = new THREE.Group();
       treeGroup.position.set(x, getTerrainHeight(x, z), z);
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.23 * scale, 0.34 * scale, 1.85 * scale, 7),
-        woodMat
-      );
+      const trunk = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.23 * scale, 0.34 * scale, 1.85 * scale, 8), barkMat));
       trunk.position.y = 0.82 * scale;
-      const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.32 * scale, 1.55 * scale, 7), mat);
+      const c1 = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.32 * scale, 1.55 * scale, 8), mat));
       c1.position.y = 2.05 * scale;
-      const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.0 * scale, 1.38 * scale, 7), mat);
+      const c2 = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.0 * scale, 1.38 * scale, 8), mat));
       c2.position.y = 2.95 * scale;
-      const c3 = new THREE.Mesh(new THREE.ConeGeometry(0.68 * scale, 1.2 * scale, 7), mat);
+      const c3 = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(0.68 * scale, 1.2 * scale, 8), mat));
       c3.position.y = 3.75 * scale;
       treeGroup.add(trunk, c1, c2, c3);
       this.scene.add(treeGroup);
@@ -961,16 +1522,13 @@ export class SceneShell {
     const makeOak = (x: number, z: number, scale: number, nodeId: string, name: string) => {
       const treeGroup = new THREE.Group();
       treeGroup.position.set(x, getTerrainHeight(x, z), z);
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28 * scale, 0.42 * scale, 2.0 * scale, 7),
-        darkWoodMat
-      );
+      const trunk = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28 * scale, 0.42 * scale, 2.0 * scale, 8), barkMat));
       trunk.position.y = 0.85 * scale;
-      const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.15 * scale, 0), oakLeafMat);
+      const crown1 = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(1.15 * scale, 0), oakLeafMat));
       crown1.position.set(0, 2.55 * scale, 0);
-      const crown2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85 * scale, 0), oakLeafMat);
+      const crown2 = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.85 * scale, 0), oakLeafMat));
       crown2.position.set(-0.65 * scale, 2.25 * scale, 0.3 * scale);
-      const crown3 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.78 * scale, 0), oakLeafMat);
+      const crown3 = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.78 * scale, 0), oakLeafMat));
       crown3.position.set(0.62 * scale, 2.35 * scale, -0.25 * scale);
       treeGroup.add(trunk, crown1, crown2, crown3);
       this.scene.add(treeGroup);
@@ -980,18 +1538,15 @@ export class SceneShell {
     const makeWillow = (x: number, z: number, scale: number, nodeId: string, name: string) => {
       const treeGroup = new THREE.Group();
       treeGroup.position.set(x, getTerrainHeight(x, z), z);
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.22 * scale, 0.38 * scale, 2.2 * scale, 7),
-        woodMat
-      );
+      const trunk = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.22 * scale, 0.38 * scale, 2.2 * scale, 8), barkMat));
       trunk.position.y = 0.95 * scale;
       trunk.rotation.z = -0.14;
-      const canopyTop = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05 * scale, 0), willowMat);
+      const canopyTop = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(1.05 * scale, 0), willowMat));
       canopyTop.position.set(0.2 * scale, 2.55 * scale, 0);
       canopyTop.scale.set(1.2, 0.72, 1.15);
       for (let i = 0; i < 6; i++) {
         const ang = (i / 6) * Math.PI * 2;
-        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.32 * scale, 1.75 * scale, 5), willowMat);
+        const frond = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(0.32 * scale, 1.75 * scale, 5), willowMat));
         frond.position.set(
           0.2 * scale + Math.cos(ang) * 0.85 * scale,
           1.62 * scale,
@@ -1005,76 +1560,92 @@ export class SceneShell {
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
 
-    // Flanking tree placement leaves Guildhall facade, glowing windows & Workbench unobstructed!
     makePine(-5.6, -0.3, 1.05, pineMat, 'normal_tree', 'Courtyard Pine');
     makeOak(-9.5, -1.2, 1.0, 'oak_tree', 'Oak Tree');
     makeWillow(-9.7, 2.5, 1.0, 'willow_tree', 'Willow Tree');
-    makePine(-3.2, -6.4, 1.22, yewMat, 'yew_tree', 'Ancient Yew');
+    makePine(-3.8, -6.5, 1.2, yewMat, 'yew_tree', 'Ancient Yew');
 
-    // 6. Quarry Mining Outcrop (using 100% valid src/data/skillsData.ts IDs)
+    // Outer ridge pines for depth beyond walkable walls
+    const ridgePines: [number, number, number][] = [
+      [-9.6, -13.2, 1.3],
+      [-5.4, -14.0, 1.45],
+      [4.5, -13.6, 1.35],
+      [9.4, -13.0, 1.25],
+      [-15.8, -4.5, 1.35],
+      [15.8, -3.2, 1.4]
+    ];
+    for (const [rx, rz, rs] of ridgePines) {
+      const ry = getTerrainHeight(rx, rz);
+      const tMesh = new THREE.Mesh(new THREE.ConeGeometry(0.95 * rs, 3.1 * rs, 6), yewMat);
+      tMesh.position.set(rx, ry + 1.3 * rs, rz);
+      this.scene.add(tMesh);
+    }
+
+    // 6. Quarry Mining Outcrops (including Coal & Mithril veins!)
     const makeOreRock = (x: number, z: number, color: string, nodeId: string, name: string) => {
       const rockGroup = new THREE.Group();
       rockGroup.position.set(x, getTerrainHeight(x, z), z);
-      const baseRock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.92, 0), stoneMat);
+      const baseRock = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.92, 0), stoneMat));
       baseRock.position.y = 0.56;
       baseRock.scale.set(1.22, 0.85, 1.08);
       const oreMat = new THREE.MeshStandardMaterial({
         color,
-        roughness: 0.32,
-        metalness: 0.68,
+        roughness: 0.3,
+        metalness: 0.72,
         flatShading: true
       });
-      const vein1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), oreMat);
-      vein1.position.set(0.26, 0.86, 0.24);
-      const vein2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), oreMat);
-      vein2.position.set(-0.28, 0.72, -0.22);
-      const vein3 = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), oreMat);
-      vein3.position.set(0.05, 1.02, -0.18);
-      rockGroup.add(baseRock, vein1, vein2, vein3);
-      rockGroup.scale.setScalar(1.1);
+      const v1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), oreMat);
+      v1.position.set(0.26, 0.86, 0.24);
+      const v2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), oreMat);
+      v2.position.set(-0.28, 0.72, -0.22);
+      const v3 = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), oreMat);
+      v3.position.set(0.05, 1.02, -0.18);
+      rockGroup.add(baseRock, v1, v2, v3);
+      rockGroup.scale.setScalar(1.06);
       this.scene.add(rockGroup);
       this.registerInteractive(rockGroup, { type: 'gathering', id: nodeId, name });
     };
     makeOreRock(5.5, -2.1, '#f59e0b', 'copper_rock', 'Copper Vein');
     makeOreRock(7.6, -1.1, '#e2e8f0', 'tin_rock', 'Tin Vein');
     makeOreRock(6.2, -4.4, '#38bdf8', 'iron_rock', 'Iron Vein');
+    makeOreRock(8.9, -4.1, '#334155', 'coal_rock', 'Coal Seam');
+    makeOreRock(9.6, -6.0, '#6366f1', 'mithril_rock', 'Mithril Vein');
 
-    // 7. Blacksmith Pavilion, Forge & Anvil (`smelt_bronze_bar`) — open pitch facing courtyard camera!
+    // 7. Blacksmith Forge Pavilion (`smelt_bronze_bar`) + Torin's Armory Rack (`torins_armory`)
     const smithX = 5.9;
     const smithZ = 1.45;
     const smithGroup = new THREE.Group();
     smithGroup.position.set(smithX, getTerrainHeight(smithX, smithZ), smithZ);
 
-    const furnace = new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.05, 1.5), darkStoneMat);
+    const furnace = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.05, 1.5), darkStoneMat));
     furnace.position.set(0.35, 0.92, -0.05);
-    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.88, 2.15, 0.88), stoneMat);
+    const chimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.88, 2.15, 0.88), stoneMat));
     chimney.position.set(0.35, 2.95, -0.05);
-    const chimneyCap = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.2, 1.12), darkStoneMat);
+    const chimneyCap = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.2, 1.12), darkStoneMat));
     chimneyCap.position.set(0.35, 4.08, -0.05);
     const emberSlot = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.78, 0.88), flameMat);
     emberSlot.position.set(-0.5, 0.76, -0.05);
+    this.addGlowHalo(new THREE.Vector3(smithX - 0.55, getTerrainHeight(smithX, smithZ) + 0.9, smithZ), '#ff6e24', 2.2, 1.9);
 
-    // Tall rear-pitched timber canopy opened toward courtyard so glowing embers & anvil shine clearly
     for (const [px, pz, ph] of [
       [-1.7, -1.0, 2.95],
       [-1.7, 1.05, 3.05],
       [0.98, -1.0, 2.45],
       [0.98, 1.05, 2.55]
     ]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, ph, 0.14), darkWoodMat);
+      const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, ph, 0.14), darkWoodMat));
       post.position.set(px, ph / 2 - 0.1, pz);
       smithGroup.add(post);
     }
-    const smithRoof = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.15, 2.45), roofSlateMat);
+    const smithRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.15, 2.45), roofSlateMat));
     smithRoof.position.set(-0.36, 2.75, 0.02);
-    smithRoof.rotation.z = -0.22; // tilts open toward the courtyard camera!
+    smithRoof.rotation.z = -0.22;
 
-    // Anvil & quench trough
-    const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.46, 0.54, 8), woodMat);
+    const stump = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.46, 0.54, 8), barkMat));
     stump.position.set(-1.32, 0.24, 0.58);
-    const anvil = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.4, 0.38), ironMat);
+    const anvil = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.4, 0.38), ironMat));
     anvil.position.set(-1.32, 0.64, 0.58);
-    const trough = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.46, 1.08), woodMat);
+    const trough = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.46, 1.08), woodMat));
     trough.position.set(-0.08, 0.2, 1.32);
 
     smithGroup.add(furnace, chimney, chimneyCap, emberSlot, smithRoof, stump, anvil, trough);
@@ -1085,15 +1656,42 @@ export class SceneShell {
       name: 'Oakhaven Forge'
     });
 
-    // Granary Crates near Field Rat patrol for storytelling
+    // Torin's Armory Weapon Rack (`torins_armory`)
+    const rackX = 7.9;
+    const rackZ = 3.2;
+    const rackGroup = new THREE.Group();
+    rackGroup.position.set(rackX, getTerrainHeight(rackX, rackZ), rackZ);
+    const rFrameL = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.45, 0.12), darkWoodMat));
+    rFrameL.position.set(-0.65, 0.72, 0);
+    const rFrameR = rFrameL.clone();
+    rFrameR.position.x = 0.65;
+    const rBar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.1, 0.12), woodMat);
+    rBar.position.y = 1.2;
+    const rBase = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.16, 0.55), woodMat);
+    rBase.position.y = 0.08;
+    for (const sx of [-0.35, 0, 0.35]) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.96, 0.04), steelMat);
+      blade.position.set(sx, 0.75, 0.12);
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.06), goldMat);
+      guard.position.set(sx, 1.05, 0.12);
+      rackGroup.add(blade, guard);
+    }
+    rackGroup.add(rFrameL, rFrameR, rBar, rBase);
+    this.scene.add(rackGroup);
+    this.registerInteractive(rackGroup, {
+      type: 'shop',
+      id: 'torins_armory',
+      name: "Torin's Armory"
+    });
+
     const addCrate = (x: number, z: number, s = 1, rot = 0.2) => {
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.68 * s, 0.68 * s, 0.68 * s), woodMat);
+      const crate = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.68 * s, 0.68 * s, 0.68 * s), woodMat));
       crate.position.set(x, getTerrainHeight(x, z) + 0.31 * s, z);
       crate.rotation.y = rot;
       this.scene.add(crate);
     };
     const addBarrel = (x: number, z: number) => {
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.72, 8), woodMat);
+      const barrel = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.72, 8), woodMat));
       barrel.position.set(x, getTerrainHeight(x, z) + 0.34, z);
       this.scene.add(barrel);
     };
@@ -1101,47 +1699,45 @@ export class SceneShell {
     addCrate(4.25, -1.25, 0.78, -0.35);
     addBarrel(3.45, -1.0);
 
-    // 8. Fishing Pond, Fog-Integrated Elliptical Water Shader, Shoreline Boulders/Reeds & Dock Pier
+    // 8. Fishing Pond with Normal-Mapped Ripples, Shoreline Details & Higher-Tier Spots
     this.waterMesh = createWaterMesh({
-      width: 8.4,
-      depth: 6.4,
-      segments: 34,
+      width: 8.6,
+      depth: 6.5,
+      segments: 36,
       deepColor: '#0e4163',
       shallowColor: '#22d3ee',
       foamColor: '#dff8fa',
-      sunColor: '#ffd79c',
-      twilightColor: '#4c3b78',
+      sunColor: '#ffd18c',
+      twilightColor: '#583f82',
       fogColor: FOG_COLOR_HEX,
       fogDensity: FOG_DENSITY,
-      sunDirection: SUN_DIR
+      sunDirection: SUN_DIR,
+      normalMap: this.textures.getWaterNormal(1, 1)
     });
     this.waterMesh.position.set(POND_CENTER_X, 0.02, POND_CENTER_Z);
     this.scene.add(this.waterMesh);
 
-    // Mossy low-poly shoreline boulders & reed tufts blending pond bank organically
-    const reedMat = new THREE.MeshStandardMaterial({ color: '#4d6f3b', roughness: 0.9, flatShading: true });
+    const reedMat = new THREE.MeshStandardMaterial({ color: '#4d6f3b', roughness: 0.9 });
     const cattailMat = new THREE.MeshStandardMaterial({ color: '#5c3c24', roughness: 0.85 });
-    const pondBoulders: [number, number, number][] = [
+    for (const [bx, bz, bs] of [
       [-9.5, 4.9, 0.42],
       [-8.6, 6.7, 0.38],
       [-3.4, 6.4, 0.35],
       [-3.2, 2.0, 0.34],
       [-7.6, 1.9, 0.4],
       [-9.8, 3.2, 0.32]
-    ];
-    for (const [bx, bz, bs] of pondBoulders) {
-      const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(bs, 0), stoneMat);
+    ] as [number, number, number][]) {
+      const boulder = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(bs, 0), stoneMat));
       boulder.scale.set(1.25, 0.72, 1.0);
       boulder.position.set(bx, getTerrainHeight(bx, bz) + bs * 0.25, bz);
       this.scene.add(boulder);
     }
-    const reedClusters: [number, number][] = [
+    for (const [rx, rz] of [
       [-8.9, 2.5],
       [-9.2, 5.7],
       [-4.2, 6.9],
       [-3.6, 2.0]
-    ];
-    for (const [rx, rz] of reedClusters) {
+    ] as [number, number][]) {
       const ry = getTerrainHeight(rx, rz);
       for (let i = 0; i < 3; i++) {
         const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.8 + i * 0.14, 5), reedMat);
@@ -1158,9 +1754,8 @@ export class SceneShell {
 
     const dockGroup = new THREE.Group();
     const deckBaseY = 0.22;
-    // Individual wooden planks & crossbeams
     for (let i = 0; i < 8; i++) {
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 1.48), woodMat);
+      const plank = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 1.48), woodMat));
       plank.position.set(-1.95 - i * 0.4, deckBaseY, 3.2);
       dockGroup.add(plank);
     }
@@ -1169,82 +1764,78 @@ export class SceneShell {
       beam.position.set(-3.35, deckBaseY - 0.1, bz);
       dockGroup.add(beam);
     }
-    // Mooring posts
     for (const [px, pz] of [
       [-4.65, 2.52],
       [-4.65, 3.88],
       [-2.85, 2.52],
       [-2.85, 3.88]
     ]) {
-      const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.45, 7), darkWoodMat);
+      const piling = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.45, 7), darkWoodMat));
       piling.position.set(px, 0.25, pz);
       dockGroup.add(piling);
     }
-    // Lantern post at landward end of pier
-    const lanternPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.85, 6), darkWoodMat);
+    const lanternPost = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.85, 6), darkWoodMat));
     lanternPost.position.set(-1.7, 0.9, 3.0);
-    const lanternGlass = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.12, 0.34, 6),
-      new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#f59e0b', emissiveIntensity: 1.25 })
-    );
+    const lanternGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.34, 6), windowGlowMat);
     lanternGlass.position.set(-1.7, 1.65, 3.0);
     dockGroup.add(lanternPost, lanternGlass);
     this.scene.add(dockGroup);
+    this.addGlowHalo(new THREE.Vector3(-1.7, 1.65, 3.0), '#ffaa42', 1.7, 2.7);
 
-    const makeFishingSpot = (x: number, z: number, nodeId: string, name: string) => {
+    const makeFishingSpot = (x: number, z: number, nodeId: string, name: string, colorHex = '#a5f3fc') => {
       const spotGroup = new THREE.Group();
       spotGroup.position.set(x, 0.07, z);
       const hitDisc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.85, 0.85, 0.28, 12),
+        new THREE.CylinderGeometry(0.85, 0.85, 0.28, 10),
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
       );
-      const ringGeo = new THREE.RingGeometry(0.32, 0.44, 20);
+      const ringGeo = new THREE.RingGeometry(0.3, 0.44, 20);
       ringGeo.rotateX(-Math.PI / 2);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: '#a5f3fc',
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide,
-        depthWrite: false
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
+      const ring = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        })
+      );
       this.rippleRings.push(ring);
-      const bobber = new THREE.Group();
       const floatBot = new THREE.Mesh(
         new THREE.SphereGeometry(0.085, 7, 7),
         new THREE.MeshStandardMaterial({ color: '#e5d8bd', roughness: 0.6 })
       );
       const floatTop = new THREE.Mesh(
         new THREE.SphereGeometry(0.088, 7, 7, 0, Math.PI * 2, 0, Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: '#b94444', roughness: 0.55 })
+        new THREE.MeshStandardMaterial({ color: '#c44040', roughness: 0.55 })
       );
       floatTop.position.y = 0.015;
-      bobber.add(floatBot, floatTop);
-      bobber.position.y = 0.08;
-      spotGroup.add(hitDisc, ring, bobber);
+      spotGroup.add(hitDisc, ring, floatBot, floatTop);
       this.scene.add(spotGroup);
       this.registerInteractive(spotGroup, { type: 'gathering', id: nodeId, name });
     };
     makeFishingSpot(-4.9, 3.4, 'shrimp_spot', 'Shrimp Shallows');
     makeFishingSpot(-7.3, 5.2, 'trout_spot', 'Trout Rapids');
-    // Allow tapping the wooden dock planks to fish shrimp too
+    makeFishingSpot(-6.4, 2.7, 'salmon_spot', 'Salmon Weir', '#fdba74');
+    makeFishingSpot(-8.4, 4.6, 'lobster_spot', 'Lobster Cove', '#f87171');
     this.registerInteractive(dockGroup, { type: 'gathering', id: 'shrimp_spot', name: 'Shrimp Shallows' });
 
-    // 9. Ancient Magic Shrine (South) with Glowing Rune Obelisks & Pulsing Aura Ring
+    // 9. Ancient Magic Shrine (South) + Veylan's Arcane Rune Table (`veylans_emporium`)
     const shrineGroup = new THREE.Group();
     const shrineY = getTerrainHeight(0, 6.4);
     shrineGroup.position.set(0, shrineY, 6.4);
-    const shrineBase = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.45, 0.36, 8), stoneMat);
+    const shrineBase = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.45, 0.36, 10), stoneMat));
     shrineBase.position.y = 0.16;
 
-    const auraGeo = new THREE.RingGeometry(0.85, 1.15, 28);
+    const auraGeo = new THREE.RingGeometry(0.85, 1.18, 28);
     auraGeo.rotateX(-Math.PI / 2);
     this.shrineAuraRing = new THREE.Mesh(
       auraGeo,
       new THREE.MeshBasicMaterial({
         color: '#38bdf8',
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.65,
         side: THREE.DoubleSide,
         depthWrite: false
       })
@@ -1256,9 +1847,9 @@ export class SceneShell {
       const angle = (i * Math.PI) / 2 + Math.PI / 4;
       const ox = Math.cos(angle) * 1.55;
       const oz = Math.sin(angle) * 1.55;
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.48, 0.32), darkStoneMat);
+      const pillar = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.48, 0.32), darkStoneMat));
       pillar.position.set(ox, 0.9, oz);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.32, 4), darkStoneMat);
+      const cap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.32, 4), darkStoneMat));
       cap.position.set(ox, 1.78, oz);
       cap.rotation.y = Math.PI / 4;
       const band = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.12, 0.35), runeMat);
@@ -1270,32 +1861,49 @@ export class SceneShell {
     this.crystalMesh.position.y = 1.75;
     shrineGroup.add(this.crystalMesh);
     this.scene.add(shrineGroup);
+    this.addGlowHalo(new THREE.Vector3(0, shrineY + 1.75, 6.4), '#38bdf8', 2.6, 3.1);
 
-    // 10. Market Stall with Red-and-Cream Striped Canopy (`oakhaven_general`)
+    // Veylan's Arcane Emporium Rune Table (`veylans_emporium`)
+    const rtX = 2.8;
+    const rtZ = 6.9;
+    const rtGroup = new THREE.Group();
+    rtGroup.position.set(rtX, getTerrainHeight(rtX, rtZ), rtZ);
+    const rtTop = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.56, 0.14, 8), darkStoneMat));
+    rtTop.position.y = 0.72;
+    const rtBase = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 0.7, 8), stoneMat));
+    rtBase.position.y = 0.35;
+    const rtOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), crystalMat);
+    rtOrb.position.y = 1.08;
+    rtGroup.add(rtBase, rtTop, rtOrb);
+    this.scene.add(rtGroup);
+    this.registerInteractive(rtGroup, {
+      type: 'shop',
+      id: 'veylans_emporium',
+      name: "Veylan's Arcane Emporium"
+    });
+
+    // 10. Market Stall (`oakhaven_general`)
     const stallX = 4.6;
     const stallZ = 4.9;
     const stallGroup = new THREE.Group();
     stallGroup.position.set(stallX, getTerrainHeight(stallX, stallZ), stallZ);
     stallGroup.rotation.y = -0.35;
 
-    const stallCounter = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.92, 0.95), woodMat);
+    const stallCounter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.92, 0.95), woodMat));
     stallCounter.position.y = 0.44;
-    // Weathered muted burgundy & aged linen awning matching twilight palette
-    const clothRed = new THREE.MeshStandardMaterial({ color: '#7f2f2f', roughness: 0.88, flatShading: true });
-    const clothCream = new THREE.MeshStandardMaterial({ color: '#cfc0a4', roughness: 0.9, flatShading: true });
-    const stripeCount = 5;
-    for (let i = 0; i < stripeCount; i++) {
-      const sw = 2.6 / stripeCount;
-      const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(sw, 0.14, 1.48),
-        i % 2 === 0 ? clothRed : clothCream
+    const clothRed = new THREE.MeshStandardMaterial({ color: '#8a2c2c', roughness: 0.88 });
+    const clothCream = new THREE.MeshStandardMaterial({ color: '#d8c9ae', roughness: 0.9 });
+    for (let i = 0; i < 5; i++) {
+      const sw = 2.6 / 5;
+      const stripe = castShadowMesh(
+        new THREE.Mesh(new THREE.BoxGeometry(sw, 0.14, 1.48), i % 2 === 0 ? clothRed : clothCream)
       );
       stripe.position.set(-1.3 + sw * (i + 0.5), 2.12, 0);
       stripe.rotation.x = 0.18;
       stallGroup.add(stripe);
     }
     for (const px of [-1.16, 1.16]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.15, 6), darkWoodMat);
+      const post = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.15, 6), darkWoodMat));
       post.position.set(px, 1.05, -0.45);
       stallGroup.add(post);
     }
@@ -1303,14 +1911,13 @@ export class SceneShell {
     this.scene.add(stallGroup);
     addCrate(6.05, 4.75, 0.85, 0.4);
     addBarrel(6.05, 5.45);
-
     this.registerInteractive(stallGroup, {
       type: 'shop',
       id: 'oakhaven_general',
       name: 'Oakhaven General Supply'
     });
 
-    // 11. All 6 Interactive NPCs with Quest Markers
+    // 11. All 6 Articulated NPCs with Quest Markers
     const npcSpecs: Array<{
       id: string;
       name: string;
@@ -1329,107 +1936,163 @@ export class SceneShell {
     ];
 
     for (const spec of npcSpecs) {
-      const npc = this.createNpcProxy(spec.id, spec.robe, spec.trim, darkWoodMat, steelMat, goldMat);
-      const ny = getTerrainHeight(spec.x, spec.z);
-      npc.position.set(spec.x, ny, spec.z);
-      this.scene.add(npc);
-      this.registerInteractive(npc, { type: 'npc', id: spec.id, name: spec.name });
+      const rig = createArticulatedNpc(spec, this.textures);
+      rig.root.position.set(spec.x, getTerrainHeight(spec.x, spec.z), spec.z);
+      this.scene.add(rig.root);
+      this.npcRigs.push(rig);
+      this.registerInteractive(rig.root, { type: 'npc', id: spec.id, name: spec.name });
 
       if (spec.questId) {
         const markerMat = new THREE.MeshStandardMaterial({
           color: '#fbbf24',
           emissive: '#d97706',
-          emissiveIntensity: 0.95,
+          emissiveIntensity: 1.25,
           roughness: 0.25,
           metalness: 0.3
         });
         const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), markerMat);
-        marker.position.set(0, 2.02, 0);
-        npc.add(marker);
-        this.questMarkers.push({
-          questId: spec.questId,
-          marker,
-          mat: markerMat,
-          baseY: 2.02
-        });
+        marker.position.set(0, 2.28, 0);
+        rig.root.add(marker);
+        this.questMarkers.push({ questId: spec.questId, marker, mat: markerMat, baseY: 2.28 });
       } else if (spec.id === 'veylan') {
         const markerMat = new THREE.MeshStandardMaterial({
           color: '#38bdf8',
           emissive: '#0284c7',
-          emissiveIntensity: 0.95,
+          emissiveIntensity: 1.2,
           roughness: 0.25
         });
         const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), markerMat);
-        marker.position.set(0, 2.02, 0);
+        marker.position.set(0, 2.28, 0);
         marker.visible = false;
-        npc.add(marker);
+        rig.root.add(marker);
         this.questMarkers.push({
           questId: 'shadows_whisperwood',
           marker,
           mat: markerMat,
-          baseY: 2.02,
+          baseY: 2.28,
           secondaryForVeylan: true
         });
       }
     }
 
-    // 12. Tap-to-Move Animated Destination Ring
-    const ringGeo = new THREE.RingGeometry(0.26, 0.5, 28);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: '#fbbf24',
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      depthWrite: false
-    });
-    this.destRing = new THREE.Mesh(ringGeo, ringMat);
+    // 12. Golden Destination Walk Ring & Red OSRS Target Ring
+    const destGeo = new THREE.RingGeometry(0.24, 0.48, 28);
+    destGeo.rotateX(-Math.PI / 2);
+    this.destRing = new THREE.Mesh(
+      destGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
     this.destRing.visible = false;
     this.scene.add(this.destRing);
 
-    // 13. Player Knight Proxy
-    this.buildPlayerKnight(woodMat, goldMat, steelMat);
+    this.targetRing = new THREE.Group();
+    const tMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444',
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const outerGeo = new THREE.RingGeometry(0.68, 0.82, 32);
+    outerGeo.rotateX(-Math.PI / 2);
+    const innerGeo = new THREE.RingGeometry(0.42, 0.5, 24);
+    innerGeo.rotateX(-Math.PI / 2);
+    this.targetRing.add(new THREE.Mesh(outerGeo, tMat), new THREE.Mesh(innerGeo, tMat));
+    for (let i = 0; i < 4; i++) {
+      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 0.24), tMat);
+      const a = (i * Math.PI) / 2;
+      tick.position.set(Math.sin(a) * 0.86, 0, Math.cos(a) * 0.86);
+      tick.rotation.y = a;
+      this.targetRing.add(tick);
+    }
+    this.targetRing.visible = false;
+    this.scene.add(this.targetRing);
 
-    // 14. Visible Idle Patrol Enemies + Active Combat Enemy Proxy
-    this.buildPatrolEnemies(ironMat);
-    this.buildActiveEnemy(ironMat);
+    // 13. Articulated Player Knight
+    this.playerRig = createArticulatedPlayer(this.textures);
+    this.playerGroup = this.playerRig.root;
+    const px = DEFAULT_IDLE_PLAYER_POS.x;
+    const pz = DEFAULT_IDLE_PLAYER_POS.z;
+    this.playerGroup.position.set(px, getTerrainHeight(px, pz), pz);
+    this.playerGroup.rotation.y = Math.PI;
+    this.scene.add(this.playerGroup);
+
+    // 14. Persistent Direct-World Roaming Monsters
+    this.buildRoamingMonsters();
+  }
+
+  private buildRoamingMonsters(): void {
+    for (const spawn of MONSTER_SPAWNS) {
+      const def = getEnemyDef(spawn.enemyId);
+      if (!def) continue;
+      const rig = createArticulatedMonster(spawn.enemyId, def, this.textures);
+      const y = getTerrainHeight(spawn.x, spawn.z);
+      rig.root.position.set(spawn.x, y, spawn.z);
+      this.scene.add(rig.root);
+
+      const inst: WorldMonsterInstance = {
+        spawnId: spawn.spawnId,
+        enemyId: spawn.enemyId,
+        name: def.name,
+        combatLevel: def.combatLevel,
+        rig,
+        homeX: spawn.x,
+        homeZ: spawn.z,
+        radius: spawn.radius,
+        speed: spawn.speed,
+        phase: spawn.phase,
+        movePhase: 0,
+        attackPulse: 0,
+        isDead: false,
+        curX: spawn.x,
+        curZ: spawn.z
+      };
+      this.monsters.push(inst);
+      this.monsterMap.set(spawn.spawnId, inst);
+      this.registerInteractive(rig.root, {
+        type: 'combat',
+        id: spawn.enemyId,
+        spawnId: spawn.spawnId,
+        name: `${def.name} (Lv-${def.combatLevel})`
+      });
+    }
   }
 
   private buildParticles(): void {
-    this.particleTexture = createSoftParticleTexture();
-
-    // FFX Pyreflies / Twilight Spirit Motes around Shrine, Pond, and Grove
-    const pyreflyCount = 56;
+    const pyreflyCount = 64;
     const pPositions = new Float32Array(pyreflyCount * 3);
     const pColors = new Float32Array(pyreflyCount * 3);
     this.pyreflyBasePos = new Float32Array(pyreflyCount * 3);
     this.pyreflyPhases = new Float32Array(pyreflyCount);
-
     const palette = [
+      new THREE.Color('#fde047'),
       new THREE.Color('#67e8f9'),
-      new THREE.Color('#fef08a'),
+      new THREE.Color('#86efac'),
       new THREE.Color('#c4b5fd')
     ];
 
     for (let i = 0; i < pyreflyCount; i++) {
       let bx = 0;
       let bz = 0;
-      if (i < 20) {
-        // Around Ancient Shrine
+      if (i < 18) {
         const a = Math.random() * Math.PI * 2;
-        const r = 0.8 + Math.random() * 2.4;
+        const r = 0.8 + Math.random() * 2.5;
         bx = Math.cos(a) * r;
         bz = 6.4 + Math.sin(a) * r;
-      } else if (i < 40) {
-        // Floating over Pond
-        bx = POND_CENTER_X + (Math.random() - 0.5) * 6.8;
-        bz = POND_CENTER_Z + (Math.random() - 0.5) * 4.8;
+      } else if (i < 38) {
+        bx = POND_CENTER_X + (Math.random() - 0.5) * 7.2;
+        bz = POND_CENTER_Z + (Math.random() - 0.5) * 5.0;
       } else {
-        // Whisperwood Grove
-        bx = -6.2 + (Math.random() - 0.5) * 5.2;
-        bz = -2.2 + (Math.random() - 0.5) * 4.4;
+        bx = -6.2 + (Math.random() - 0.5) * 5.8;
+        bz = -2.2 + (Math.random() - 0.5) * 4.8;
       }
-      const by = getTerrainHeight(bx, bz) + 0.45 + Math.random() * 2.4;
+      const by = getTerrainHeight(bx, bz) + 0.45 + Math.random() * 2.6;
       pPositions[i * 3] = bx;
       pPositions[i * 3 + 1] = by;
       pPositions[i * 3 + 2] = bz;
@@ -1437,18 +2100,17 @@ export class SceneShell {
       this.pyreflyBasePos[i * 3 + 1] = by;
       this.pyreflyBasePos[i * 3 + 2] = bz;
       this.pyreflyPhases[i] = Math.random() * Math.PI * 2;
-
       const c = palette[i % palette.length];
       pColors[i * 3] = c.r;
       pColors[i * 3 + 1] = c.g;
       pColors[i * 3 + 2] = c.b;
     }
 
-    const pyreflyGeo = new THREE.BufferGeometry();
-    pyreflyGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
-    pyreflyGeo.setAttribute('color', new THREE.BufferAttribute(pColors, 3));
-    const pyreflyMat = new THREE.PointsMaterial({
-      size: 0.34,
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
+    pGeo.setAttribute('color', new THREE.BufferAttribute(pColors, 3));
+    const pMat = new THREE.PointsMaterial({
+      size: 0.32,
       ...(this.particleTexture ? { map: this.particleTexture } : {}),
       vertexColors: true,
       transparent: true,
@@ -1456,42 +2118,39 @@ export class SceneShell {
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    this.pyrefliesPoints = new THREE.Points(pyreflyGeo, pyreflyMat);
+    this.pyrefliesPoints = new THREE.Points(pGeo, pMat);
     this.scene.add(this.pyrefliesPoints);
 
-    // Rising Hearth & Forge Ember Sparks
-    const emberCount = 38;
+    const emberCount = 42;
     const ePositions = new Float32Array(emberCount * 3);
     this.emberOrigins = new Float32Array(emberCount * 3);
     this.emberAges = new Float32Array(emberCount);
-
     for (let i = 0; i < emberCount; i++) {
-      const fromHearth = i < 20;
-      const ox = fromHearth ? (Math.random() - 0.5) * 0.5 : 5.1 + (Math.random() - 0.5) * 0.45;
+      const fromHearth = i < 22;
+      const ox = fromHearth ? (Math.random() - 0.5) * 0.5 : 5.2 + (Math.random() - 0.5) * 0.5;
       const oy = fromHearth ? getTerrainHeight(0, 0) + 0.85 : getTerrainHeight(5.8, 1.45) + 0.9;
-      const oz = fromHearth ? (Math.random() - 0.5) * 0.5 : 1.45 + (Math.random() - 0.5) * 0.45;
+      const oz = fromHearth ? (Math.random() - 0.5) * 0.5 : 1.45 + (Math.random() - 0.5) * 0.5;
       this.emberOrigins[i * 3] = ox;
       this.emberOrigins[i * 3 + 1] = oy;
       this.emberOrigins[i * 3 + 2] = oz;
       const age = Math.random();
       this.emberAges[i] = age;
       ePositions[i * 3] = ox;
-      ePositions[i * 3 + 1] = oy + age * 2.8;
+      ePositions[i * 3 + 1] = oy + age * 3.0;
       ePositions[i * 3 + 2] = oz;
     }
-
-    const emberGeo = new THREE.BufferGeometry();
-    emberGeo.setAttribute('position', new THREE.BufferAttribute(ePositions, 3));
-    const emberMat = new THREE.PointsMaterial({
+    const eGeo = new THREE.BufferGeometry();
+    eGeo.setAttribute('position', new THREE.BufferAttribute(ePositions, 3));
+    const eMat = new THREE.PointsMaterial({
       size: 0.16,
       color: '#ffae42',
       ...(this.particleTexture ? { map: this.particleTexture } : {}),
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    this.emberPoints = new THREE.Points(emberGeo, emberMat);
+    this.emberPoints = new THREE.Points(eGeo, eMat);
     this.scene.add(this.emberPoints);
   }
 
@@ -1499,338 +2158,208 @@ export class SceneShell {
     this.interactiveObjects.push({ object, interaction });
   }
 
-  private createNpcProxy(
-    id: string,
-    robeColor: string,
-    trimColor: string,
-    woodMat: THREE.Material,
-    steelMat: THREE.Material,
-    goldMat: THREE.Material
-  ): THREE.Group {
+  private unregisterInteractive(object: THREE.Object3D): void {
+    this.interactiveObjects = this.interactiveObjects.filter((item) => item.object !== object);
+  }
+
+  private buildLootMesh(item: GroundLootItem): THREE.Group {
     const group = new THREE.Group();
-    const robeMat = new THREE.MeshStandardMaterial({ color: robeColor, roughness: 0.82, flatShading: true });
-    const trimMat = new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.62 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: '#dfbe9f', roughness: 0.72 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: '#2b2420', roughness: 0.9 });
+    const def = getItemDef(item.itemId);
+    const cat = def?.category ?? 'misc';
 
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 1.12, 8), robeMat);
-    body.position.y = 0.56;
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.16, 8), trimMat);
-    collar.position.y = 1.08;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 8, 8), skinMat);
-    head.position.y = 1.38;
-    group.add(body, collar, head);
-
-    // Distinct character silhouette props & headwear per NPC
-    if (id === 'veylan') {
-      // Pointed twilight wizard/scout hat + glowing cyan staff
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 8), robeMat);
-      brim.position.y = 1.54;
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.62, 7), robeMat);
-      cone.position.y = 1.84;
-      const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 1.85, 6), woodMat);
-      staff.position.set(0.38, 0.92, 0.14);
-      const orb = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.11, 0),
+    if (item.itemId === 'coins' || cat === 'currency') {
+      const coinMat = new THREE.MeshStandardMaterial({
+        color: '#facc15',
+        emissive: '#b45309',
+        emissiveIntensity: 0.45,
+        metalness: 0.85,
+        roughness: 0.22
+      });
+      const count = item.quantity >= 25 ? 5 : item.quantity >= 8 ? 3 : 2;
+      for (let i = 0; i < count; i++) {
+        const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.045, 10), coinMat);
+        coin.position.set(((i % 2) - 0.5) * 0.1, 0.04 + i * 0.048, (i >= 2 ? 0.08 : -0.04));
+        coin.castShadow = true;
+        group.add(coin);
+      }
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.22, 1.35, 10, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: '#fde047',
+          transparent: true,
+          opacity: 0.26,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        })
+      );
+      beam.position.y = 0.68;
+      group.add(beam);
+    } else if (cat === 'weapon' || cat === 'armor' || cat === 'tool') {
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#cbd5e1',
+        metalness: 0.82,
+        roughness: 0.25,
+        emissive: '#38bdf8',
+        emissiveIntensity: 0.18
+      });
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.04, 0.62), mat);
+      blade.position.y = 0.14;
+      blade.rotation.y = 0.6;
+      const hilt = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.05, 0.06),
+        new THREE.MeshStandardMaterial({ color: '#e5b84c', metalness: 0.78, roughness: 0.3 })
+      );
+      hilt.position.set(-0.1, 0.14, -0.14);
+      hilt.rotation.y = 0.6;
+      group.add(blade, hilt);
+    } else if (cat === 'ammo') {
+      const shaftMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 });
+      const tipMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.8, roughness: 0.28 });
+      for (const offset of [-0.08, 0, 0.08]) {
+        const s = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.56, 5), shaftMat);
+        s.rotation.z = Math.PI / 2;
+        s.position.set(0, 0.1, offset);
+        const t = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.1, 4), tipMat);
+        t.rotation.z = -Math.PI / 2;
+        t.position.set(0.3, 0.1, offset);
+        group.add(s, t);
+      }
+    } else if (cat === 'rune') {
+      const stone = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.2, 0),
+        new THREE.MeshStandardMaterial({ color: '#d8dee9', roughness: 0.55 })
+      );
+      stone.scale.set(1.0, 0.52, 1.0);
+      stone.position.y = 0.1;
+      const rune = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.09, 0),
         new THREE.MeshBasicMaterial({ color: '#67e8f9' })
       );
-      orb.position.set(0.38, 1.9, 0.14);
-      group.add(brim, cone, staff, orb);
-    } else if (id === 'torin') {
-      // Leather smith apron + forging hammer
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.1), darkMat);
-      apron.position.set(0, 0.54, 0.26);
-      const hHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.75, 5), woodMat);
-      hHandle.position.set(0.38, 0.78, 0.15);
-      hHandle.rotation.z = -0.25;
-      const hHead = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.14), steelMat);
-      hHead.position.set(0.48, 1.12, 0.15);
-      group.add(apron, hHandle, hHead);
-    } else if (id === 'mirabel') {
-      // Arcane hood + open tome
-      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.42, 7), robeMat);
-      hood.position.set(0, 1.54, -0.05);
-      hood.rotation.x = -0.18;
-      const tome = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.34), trimMat);
-      tome.position.set(0.32, 0.92, 0.24);
-      tome.rotation.x = 0.45;
-      group.add(hood, tome);
-    } else if (id === 'aldric') {
-      // Captain steel helm, red plume, cape & shoulder pauldrons
-      const helm = new THREE.Mesh(new THREE.SphereGeometry(0.23, 8, 8), steelMat);
-      helm.position.y = 1.41;
-      const plume = new THREE.Mesh(
-        new THREE.BoxGeometry(0.07, 0.24, 0.38),
-        new THREE.MeshStandardMaterial({ color: '#9f2a2a', roughness: 0.7 })
+      rune.position.y = 0.22;
+      group.add(stone, rune);
+    } else if (cat === 'potion') {
+      const flask = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 8, 8),
+        new THREE.MeshStandardMaterial({
+          color: '#fb7185',
+          emissive: '#e11d48',
+          emissiveIntensity: 0.55,
+          roughness: 0.18
+        })
       );
-      plume.position.set(0, 1.66, -0.02);
-      const cape = new THREE.Mesh(
-        new THREE.BoxGeometry(0.54, 0.88, 0.07),
-        new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.85 })
+      flask.position.y = 0.16;
+      const neck = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.08, 0.14, 6),
+        new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.3 })
       );
-      cape.position.set(0, 0.68, -0.28);
-      const pL = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), goldMat);
-      pL.position.set(-0.34, 1.06, 0);
-      const pR = pL.clone();
-      pR.position.x = 0.34;
-      group.add(helm, plume, cape, pL, pR);
-    } else if (id === 'elara') {
-      // Cream hearthkeeper apron, shawl & hair bun
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.68, 0.1), trimMat);
-      apron.position.set(0, 0.48, 0.25);
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 6), woodMat);
-      bun.position.set(0, 1.49, -0.18);
-      group.add(apron, bun);
-    } else if (id === 'garrick') {
-      // Merchant satchel/pack & feathered cap
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.18, 8), darkMat);
-      cap.position.y = 1.56;
-      const feather = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.28, 0.1), goldMat);
-      feather.position.set(0.18, 1.72, -0.04);
-      feather.rotation.z = -0.35;
-      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.26), woodMat);
-      pack.position.set(0, 0.72, -0.32);
-      group.add(cap, feather, pack);
+      neck.position.y = 0.34;
+      group.add(flask, neck);
+    } else {
+      // Wax-sealed scroll / relic / food pouch
+      const pouch = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.21, 0.22, 8),
+        new THREE.MeshStandardMaterial({ color: '#b48a5a', roughness: 0.82 })
+      );
+      pouch.position.y = 0.11;
+      const seal = new THREE.Mesh(
+        new THREE.SphereGeometry(0.06, 6, 6),
+        new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.5 })
+      );
+      seal.position.set(0, 0.16, 0.18);
+      group.add(pouch, seal);
     }
 
+    // Subtle ground highlight ring + generous invisible touch target
+    const rGeo = new THREE.RingGeometry(0.24, 0.34, 18);
+    rGeo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(
+      rGeo,
+      new THREE.MeshBasicMaterial({
+        color: cat === 'currency' || item.itemId === 'coins' ? '#facc15' : '#fbbf24',
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    ring.position.y = 0.03;
+    const hit = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.55, 0.75, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hit.position.y = 0.38;
+    group.add(ring, hit);
     return group;
   }
 
-  private buildPlayerKnight(
-    woodMat: THREE.Material,
-    goldMat: THREE.Material,
-    steelMat: THREE.Material
-  ): void {
-    const playerGroup = new THREE.Group();
-    const tunicMat = new THREE.MeshStandardMaterial({ color: '#2563eb', roughness: 0.72, flatShading: true });
-    const capeMat = new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.88, flatShading: true });
+  private syncGroundLoot(groundLoot: readonly GroundLootItem[]): void {
+    const activeIds = new Set<number>(groundLoot.map((i) => i.id));
 
-    const tunic = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.39, 1.06, 8), tunicMat);
-    tunic.position.y = 0.62;
-    const cape = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.85, 0.08), capeMat);
-    cape.position.set(0, 0.68, -0.3);
-    cape.rotation.x = 0.14;
-
-    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), steelMat);
-    helm.position.y = 1.42;
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.38), goldMat);
-    crest.position.set(0, 1.62, 0);
-
-    const pauldronL = new THREE.Mesh(new THREE.SphereGeometry(0.17, 6, 6), steelMat);
-    pauldronL.position.set(-0.38, 1.1, 0);
-    const pauldronR = pauldronL.clone();
-    pauldronR.position.x = 0.38;
-
-    const swordGroup = new THREE.Group();
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.96, 0.12), steelMat);
-    blade.position.y = 0.55;
-    const crossguard = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.1), goldMat);
-    crossguard.position.y = 0.1;
-    swordGroup.add(blade, crossguard);
-    swordGroup.position.set(0.43, 0.84, 0.2);
-    swordGroup.rotation.z = -0.28;
-    this.swordGroup = swordGroup;
-    this.swordMesh = blade;
-
-    const shield = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.64, 0.09), woodMat);
-    shield.position.set(-0.38, 0.88, 0.24);
-    const shieldBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 8), goldMat);
-    shieldBoss.rotation.x = Math.PI / 2;
-    shieldBoss.position.set(0, 0, 0.05);
-    shield.add(shieldBoss);
-    this.shieldMesh = shield;
-
-    playerGroup.add(tunic, cape, helm, crest, pauldronL, pauldronR, swordGroup, shield);
-    const px = STATIONS.idle.playerPos.x;
-    const pz = STATIONS.idle.playerPos.z;
-    playerGroup.position.set(px, getTerrainHeight(px, pz), pz);
-    playerGroup.rotation.y = Math.PI; // face Hearth & Courtyard initially
-    this.scene.add(playerGroup);
-    this.playerGroup = playerGroup;
-  }
-
-  private buildPatrolEnemies(ironMat: THREE.Material): void {
-    // 1. Field Rat (Lv 3) — clearly visible near eastern granary crates on initial camera shot
-    const ratGroup = new THREE.Group();
-    const furMat = new THREE.MeshStandardMaterial({ color: '#7a6855', roughness: 0.92, flatShading: true });
-    const earMat = new THREE.MeshStandardMaterial({ color: '#c49691', roughness: 0.8 });
-    const ratBody = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), furMat);
-    ratBody.scale.set(0.88, 0.72, 1.38);
-    ratBody.position.set(0, 0.24, 0);
-    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 6), furMat);
-    snout.rotation.x = Math.PI / 2;
-    snout.position.set(0, 0.22, 0.52);
-    const earL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), earMat);
-    earL.position.set(-0.14, 0.42, 0.26);
-    const earR = earL.clone();
-    earR.position.x = 0.14;
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.055, 0.62, 5), earMat);
-    tail.rotation.x = -Math.PI / 2.2;
-    tail.position.set(0, 0.18, -0.58);
-    // Invisible larger tap target for mobile ergonomics
-    const ratHit = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.7, 0.7, 0.95, 8),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
-    );
-    ratHit.position.y = 0.45;
-    ratGroup.add(ratBody, snout, earL, earR, tail, ratHit);
-    const rx = 2.55;
-    const rz = -1.05;
-    ratGroup.position.set(rx, getTerrainHeight(rx, rz), rz);
-    this.scene.add(ratGroup);
-    this.registerInteractive(ratGroup, { type: 'combat', id: 'field_rat', name: 'Field Rat (Lv 3)' });
-    this.patrolProxies.push({
-      enemyId: 'field_rat',
-      group: ratGroup,
-      homeX: rx,
-      homeZ: rz,
-      radius: 0.42,
-      speed: 0.95,
-      phase: 0.4,
-      tailOrClub: tail
-    });
-
-    // 2. Goblin Raider (Lv 11) — northeast combat ring
-    const gobGroup = new THREE.Group();
-    const gobMat = new THREE.MeshStandardMaterial({ color: '#5a7338', roughness: 0.85, flatShading: true });
-    const loinMat = new THREE.MeshStandardMaterial({ color: '#6b472b', roughness: 0.9 });
-    const gobTorso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.82, 0.42), gobMat);
-    gobTorso.position.y = 0.58;
-    const loin = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.25, 0.44), loinMat);
-    loin.position.y = 0.32;
-    const gobHead = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 0), gobMat);
-    gobHead.position.y = 1.18;
-    const gEarL = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 4), gobMat);
-    gEarL.rotation.z = Math.PI / 2.2;
-    gEarL.position.set(-0.32, 1.22, 0);
-    const gEarR = gEarL.clone();
-    gEarR.rotation.z = -Math.PI / 2.2;
-    gEarR.position.x = 0.32;
-    const club = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.13, 0.78, 6), ironMat);
-    club.position.set(0.42, 0.72, 0.18);
-    club.rotation.z = -0.35;
-    gobGroup.add(gobTorso, loin, gobHead, gEarL, gEarR, club);
-    const gx = 2.2;
-    const gz = -3.9;
-    gobGroup.position.set(gx, getTerrainHeight(gx, gz), gz);
-    this.scene.add(gobGroup);
-    this.registerInteractive(gobGroup, { type: 'combat', id: 'goblin_raider', name: 'Goblin Raider (Lv 11)' });
-    this.patrolProxies.push({
-      enemyId: 'goblin_raider',
-      group: gobGroup,
-      homeX: gx,
-      homeZ: gz,
-      radius: 0.72,
-      speed: 0.75,
-      phase: 2.1,
-      tailOrClub: club
-    });
-  }
-
-  private buildActiveEnemy(ironMat: THREE.Material): void {
-    const enemyGroup = new THREE.Group();
-
-    // 1. Dedicated quadruped Field Rat rig
-    const ratRig = new THREE.Group();
-    const furMat = new THREE.MeshStandardMaterial({ color: '#87725e', roughness: 0.9, flatShading: true });
-    const earMat = new THREE.MeshStandardMaterial({ color: '#cc9d97', roughness: 0.8 });
-    const eyeMat = new THREE.MeshBasicMaterial({ color: '#1a1210' });
-    const rBody = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), furMat);
-    rBody.scale.set(0.88, 0.72, 1.42);
-    rBody.position.set(0, 0.28, 0);
-    const rSnout = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 6), furMat);
-    rSnout.rotation.x = Math.PI / 2;
-    rSnout.position.set(0, 0.25, 0.56);
-    const rNose = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), earMat);
-    rNose.position.set(0, 0.25, 0.75);
-    const rEarL = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), earMat);
-    rEarL.position.set(-0.16, 0.48, 0.28);
-    const rEarR = rEarL.clone();
-    rEarR.position.x = 0.16;
-    const rEyeL = new THREE.Mesh(new THREE.SphereGeometry(0.036, 5, 5), eyeMat);
-    rEyeL.position.set(-0.1, 0.32, 0.45);
-    const rEyeR = rEyeL.clone();
-    rEyeR.position.x = 0.1;
-    const rTail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.06, 0.7, 5), earMat);
-    rTail.rotation.x = -Math.PI / 2.2;
-    rTail.position.set(0, 0.2, -0.66);
-    for (const [px, pz] of [
-      [-0.18, 0.24],
-      [0.18, 0.24],
-      [-0.18, -0.22],
-      [0.18, -0.22]
-    ]) {
-      const paw = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.16), furMat);
-      paw.position.set(px, 0.07, pz);
-      ratRig.add(paw);
+    // Remove picked-up or despawned loot visuals
+    for (const [lootId, vis] of this.lootVisuals.entries()) {
+      if (!activeIds.has(lootId)) {
+        this.unregisterInteractive(vis.mesh);
+        this.scene.remove(vis.mesh);
+        vis.mesh.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.geometry.dispose();
+            const mat = child.material;
+            if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+            else mat.dispose();
+          }
+        });
+        this.lootVisuals.delete(lootId);
+      }
     }
-    ratRig.add(rBody, rSnout, rNose, rEarL, rEarR, rEyeL, rEyeR, rTail);
-    this.activeRatRig = ratRig;
-    this.activeRatTail = rTail;
 
-    // 2. Dedicated Goblin Raider rig
-    const gobRig = new THREE.Group();
-    const gobMat = new THREE.MeshStandardMaterial({ color: '#5a7338', roughness: 0.85, flatShading: true });
-    const loinMat = new THREE.MeshStandardMaterial({ color: '#6b472b', roughness: 0.9 });
-    const gTorso = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.86, 0.44), gobMat);
-    gTorso.position.y = 0.6;
-    const gLoin = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.26, 0.46), loinMat);
-    gLoin.position.y = 0.32;
-    const gHead = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), gobMat);
-    gHead.position.y = 1.2;
-    const gEarL = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.32, 4), gobMat);
-    gEarL.rotation.z = Math.PI / 2.2;
-    gEarL.position.set(-0.35, 1.24, 0);
-    const gEarR = gEarL.clone();
-    gEarR.rotation.z = -Math.PI / 2.2;
-    gEarR.position.x = 0.35;
-    const gClub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.14, 0.84, 6), ironMat);
-    gClub.position.set(0.45, 0.78, 0.22);
-    gClub.rotation.z = -0.35;
-    gobRig.add(gTorso, gLoin, gHead, gEarL, gEarR, gClub);
-    gobRig.visible = false;
-    this.activeGoblinRig = gobRig;
-    this.activeGoblinClub = gClub;
+    // Spawn new loot drops
+    let spawnIdx = 0;
+    for (const item of groundLoot) {
+      if (this.lootVisuals.has(item.id)) continue;
+      let bx = this.playerGroup.position.x;
+      let bz = this.playerGroup.position.z;
+      if (item.enemyId) {
+        if (this.lastDeadMonsterPos) {
+          bx = this.lastDeadMonsterPos.x;
+          bz = this.lastDeadMonsterPos.z;
+        } else {
+          const fallbackSpawn = this.monsters.find((m) => m.enemyId === item.enemyId);
+          if (fallbackSpawn) {
+            bx = fallbackSpawn.curX;
+            bz = fallbackSpawn.curZ;
+          }
+        }
+      }
+      const angle = (item.id * 1.7 + spawnIdx * 1.25) % (Math.PI * 2);
+      const rad = 0.35 + (spawnIdx % 3) * 0.25;
+      const lx = bx + Math.cos(angle) * rad;
+      const lz = bz + Math.sin(angle) * rad;
+      spawnIdx++;
 
-    // 3. Generic creature/humanoid rig tinted per EnemyDef for higher-tier foes
-    const humRig = new THREE.Group();
-    this.enemyBodyMat = new THREE.MeshStandardMaterial({
-      color: '#5a7338',
-      roughness: 0.85,
-      flatShading: true
-    });
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.05, 0.52), this.enemyBodyMat);
-    torso.position.y = 0.65;
-    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), this.enemyBodyMat);
-    head.position.y = 1.42;
-    const weapon = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.14, 0.85, 6), ironMat);
-    weapon.position.set(0.48, 0.88, 0.22);
-    weapon.rotation.z = -0.38;
-    this.enemyWeaponMesh = weapon;
-    humRig.add(torso, head, weapon);
-    humRig.visible = false;
-    this.activeHumanoidRig = humRig;
+      const mesh = this.buildLootMesh(item);
+      mesh.position.set(lx, getTerrainHeight(lx, lz), lz);
+      this.scene.add(mesh);
 
-    // Generous invisible tap target
-    const hitCyl = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.75, 0.75, 1.5, 8),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
-    );
-    hitCyl.position.y = 0.75;
+      const def = getItemDef(item.itemId);
+      const displayName = `Take ${def?.name ?? item.itemId}${item.quantity > 1 ? ` (${item.quantity})` : ''}`;
+      this.registerInteractive(mesh, {
+        type: 'loot',
+        lootId: item.id,
+        id: item.itemId,
+        name: displayName
+      });
 
-    enemyGroup.add(ratRig, gobRig, humRig, hitCyl);
-    const ex = 2.0;
-    const ez = -0.8;
-    enemyGroup.position.set(ex, getTerrainHeight(ex, ez), ez);
-    enemyGroup.visible = false;
-    this.scene.add(enemyGroup);
-    this.enemyGroup = enemyGroup;
-
-    this.registerInteractive(enemyGroup, {
-      type: 'combat',
-      id: 'field_rat',
-      name: 'Active Enemy'
-    });
+      this.lootVisuals.set(item.id, {
+        lootId: item.id,
+        itemId: item.itemId,
+        quantity: item.quantity,
+        mesh,
+        x: lx,
+        z: lz,
+        bobPhase: item.id * 0.9
+      });
+    }
   }
 
   private findInteractiveAtNdc(ndcX: number, ndcY: number): {
@@ -1894,19 +2423,20 @@ export class SceneShell {
           const deltaX = e.clientX - this.lastPointerX;
           const deltaY = e.clientY - this.lastPointerY;
           this.orbitYaw -= deltaX * 0.007;
-          this.orbitPitch = Math.max(0.22, Math.min(1.25, this.orbitPitch + deltaY * 0.006));
+          this.orbitPitch = Math.max(0.18, Math.min(1.22, this.orbitPitch + deltaY * 0.006));
         }
         this.lastPointerX = e.clientX;
         this.lastPointerY = e.clientY;
         return;
       }
 
-      const rect = this.container.getBoundingClientRect();
+      const rect = this.getContainerRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       const hit = this.findInteractiveAtNdc(ndcX, ndcY);
       canvas.style.cursor = hit ? 'pointer' : 'grab';
+      this.hoveredSpawnId = hit?.interaction.type === 'combat' ? (hit.interaction.spawnId ?? null) : null;
       this.emitHoverLabel(hit?.interaction.name ?? null);
     });
 
@@ -1928,6 +2458,7 @@ export class SceneShell {
     canvas.addEventListener('pointercancel', finishPointer);
     canvas.addEventListener('pointerleave', () => {
       if (!this.isPointerDown) {
+        this.hoveredSpawnId = null;
         this.emitHoverLabel(null);
       }
     });
@@ -1937,20 +2468,19 @@ export class SceneShell {
       (e: WheelEvent) => {
         e.preventDefault();
         this.lastUserOrbitTime = performance.now();
-        this.orbitDistance = Math.max(5.0, Math.min(18.0, this.orbitDistance + e.deltaY * 0.012));
+        this.orbitDistance = Math.max(5.5, Math.min(22.0, this.orbitDistance + e.deltaY * 0.012));
       },
       { passive: false }
     );
   }
 
   private handleTap(clientX: number, clientY: number): void {
-    const rect = this.container.getBoundingClientRect();
+    const rect = this.getContainerRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
 
-    // 1. Check Interactive 3D Objects
     const hit = this.findInteractiveAtNdc(ndcX, ndcY);
     if (hit) {
       soundEffects.playUiClick();
@@ -1958,7 +2488,6 @@ export class SceneShell {
       return;
     }
 
-    // 2. Check Ground Mesh for Tap-to-Move
     this.pointerNdc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const groundHits = this.raycaster.intersectObject(this.groundMesh, false);
@@ -1969,55 +2498,117 @@ export class SceneShell {
     }
   }
 
-  public moveToPosition(x: number, z: number): void {
-    let clampedX = Math.max(-10.5, Math.min(10.5, x));
-    let clampedZ = Math.max(-7.2, Math.min(7.5, z));
+  private buildRouteWaypoints(destX: number, destZ: number): THREE.Vector3[] {
+    let clampedX = Math.max(-14.5, Math.min(14.5, destX));
+    let clampedZ = Math.max(-12.6, Math.min(11.8, destZ));
 
     // Gently keep player out of the deep center of the fishing pond
     if (getTerrainHeight(clampedX, clampedZ) < -0.18) {
       const dx = clampedX - POND_CENTER_X;
       const dz = clampedZ - POND_CENTER_Z;
       const len = Math.hypot(dx, dz) || 1;
-      clampedX = Math.max(-10.5, Math.min(10.5, POND_CENTER_X + (dx / len) * 4.0));
-      clampedZ = Math.max(-7.2, Math.min(7.5, POND_CENTER_Z + (dz / len) * 2.9));
+      clampedX = Math.max(-14.5, Math.min(14.5, POND_CENTER_X + (dx / len) * 4.05));
+      clampedZ = Math.max(-12.6, Math.min(11.8, POND_CENTER_Z + (dz / len) * 2.95));
     }
 
-    const ty = getTerrainHeight(clampedX, clampedZ);
-    this.playerTargetPos.set(clampedX, ty, clampedZ);
+    const waypoints: THREE.Vector3[] = [];
+    const startX = this.playerGroup.position.x;
+    const startZ = this.playerGroup.position.z;
+
+    // Route through North Gatehouse arch (0, -8.6) if crossing wall line outside arch gap
+    const crossesNorthWall =
+      (startZ > NORTH_WALL_Z + 0.6 && clampedZ < NORTH_WALL_Z - 0.6) ||
+      (startZ < NORTH_WALL_Z - 0.6 && clampedZ > NORTH_WALL_Z + 0.6);
+    if (crossesNorthWall) {
+      const t = (NORTH_WALL_Z - startZ) / (clampedZ - startZ);
+      const crossX = startX + (clampedX - startX) * t;
+      if (Math.abs(crossX) > GATE_ARCH_HALF_W) {
+        const approachZ = startZ > NORTH_WALL_Z ? NORTH_WALL_Z + 1.4 : NORTH_WALL_Z - 1.4;
+        const exitZ = startZ > NORTH_WALL_Z ? NORTH_WALL_Z - 1.4 : NORTH_WALL_Z + 1.4;
+        waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, approachZ), approachZ));
+        waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, exitZ), exitZ));
+      }
+    }
+
+    waypoints.push(new THREE.Vector3(clampedX, getTerrainHeight(clampedX, clampedZ), clampedZ));
+    return waypoints;
+  }
+
+  public moveToPosition(x: number, z: number): void {
+    const waypoints = this.buildRouteWaypoints(x, z);
+    const finalDest = waypoints[waypoints.length - 1];
+    this.moveWaypoints = waypoints.slice(1);
+    this.playerTargetPos.copy(waypoints[0]);
     this.isPlayerWalking = true;
     this.pendingInteraction = null;
+    this.pendingTargetSpawnId = null;
+    this.targetedSpawnId = null;
+    this.targetRing.visible = false;
 
-    this.destRing.position.set(clampedX, ty + 0.05, clampedZ);
+    this.destRing.position.set(finalDest.x, finalDest.y + 0.05, finalDest.z);
     this.destRing.scale.set(0.18, 0.18, 0.18);
     this.destRing.visible = true;
     this.destRingTimer = 0;
 
     this.onInteract?.({
       type: 'move',
-      targetPos: this.playerTargetPos.clone()
+      targetPos: finalDest.clone()
     });
   }
 
   private triggerInteraction(interaction: SceneInteraction, hitPoint: THREE.Vector3): void {
+    if (interaction.type === 'combat' && interaction.spawnId) {
+      const inst = this.monsterMap.get(interaction.spawnId);
+      if (!inst || inst.isDead) return;
+      this.targetedSpawnId = inst.spawnId;
+      this.pendingTargetSpawnId = inst.spawnId;
+      this.targetRing.position.set(inst.curX, getTerrainHeight(inst.curX, inst.curZ) + 0.05, inst.curZ);
+      this.targetRing.visible = true;
+
+      const range = getWeaponRangeForStyle(this.currentCombatStyle);
+      const dist = Math.hypot(this.playerGroup.position.x - inst.curX, this.playerGroup.position.z - inst.curZ);
+      if (dist <= range) {
+        this.isPlayerWalking = false;
+        this.moveWaypoints = [];
+        this.playerGroup.rotation.y = Math.atan2(
+          inst.curX - this.playerGroup.position.x,
+          inst.curZ - this.playerGroup.position.z
+        );
+        this.pendingInteraction = null;
+        this.executeInteraction(interaction);
+      } else {
+        const waypoints = this.buildRouteWaypoints(inst.curX, inst.curZ);
+        this.moveWaypoints = waypoints.slice(1);
+        this.playerTargetPos.copy(waypoints[0]);
+        this.isPlayerWalking = true;
+        this.pendingInteraction = interaction;
+      }
+      return;
+    }
+
     const gy = getTerrainHeight(hitPoint.x, hitPoint.z);
     this.destRing.position.set(hitPoint.x, Math.max(0.06, gy + 0.05), hitPoint.z);
     this.destRing.scale.set(0.2, 0.2, 0.2);
     this.destRing.visible = true;
     this.destRingTimer = 0;
+    this.pendingTargetSpawnId = null;
 
     const dist = Math.hypot(
       this.playerGroup.position.x - hitPoint.x,
       this.playerGroup.position.z - hitPoint.z
     );
-    if (dist > 2.2) {
+    const stopDist = interaction.type === 'loot' ? 1.4 : 2.1;
+    if (dist > stopDist) {
       const dir = new THREE.Vector3(
         hitPoint.x - this.playerGroup.position.x,
         0,
         hitPoint.z - this.playerGroup.position.z
       ).normalize();
-      const wx = Math.max(-10.5, Math.min(10.5, hitPoint.x - dir.x * 1.4));
-      const wz = Math.max(-7.2, Math.min(7.5, hitPoint.z - dir.z * 1.4));
-      this.playerTargetPos.set(wx, getTerrainHeight(wx, wz), wz);
+      const targetX = hitPoint.x - dir.x * (interaction.type === 'loot' ? 0.5 : 1.3);
+      const targetZ = hitPoint.z - dir.z * (interaction.type === 'loot' ? 0.5 : 1.3);
+      const waypoints = this.buildRouteWaypoints(targetX, targetZ);
+      this.moveWaypoints = waypoints.slice(1);
+      this.playerTargetPos.copy(waypoints[0]);
       this.isPlayerWalking = true;
       this.pendingInteraction = interaction;
     } else {
@@ -2027,6 +2618,30 @@ export class SceneShell {
 
   private executeInteraction(interaction: SceneInteraction): void {
     this.onInteract?.(interaction);
+  }
+
+  public setRunEnabled(enabled: boolean): void {
+    this.runEnabled = enabled;
+  }
+
+  public getTargetState(): TargetStateInfo {
+    const inst = this.targetedSpawnId ? this.monsterMap.get(this.targetedSpawnId) : undefined;
+    return {
+      targetedSpawnId: this.targetedSpawnId,
+      enemyId: inst?.enemyId ?? null,
+      weaponRange: getWeaponRangeForStyle(this.currentCombatStyle),
+      targetRingVisible: this.targetRing.visible
+    };
+  }
+
+  public getGroundLootTargets(): GroundLootTargetInfo[] {
+    return Array.from(this.lootVisuals.values()).map((v) => ({
+      lootId: v.lootId,
+      itemId: v.itemId,
+      quantity: v.quantity,
+      x: v.x,
+      z: v.z
+    }));
   }
 
   private spawnProjectile(kind: 'arrow' | 'spell', start: THREE.Vector3, end: THREE.Vector3): void {
@@ -2050,13 +2665,18 @@ export class SceneShell {
         new THREE.MeshBasicMaterial({ color: '#38bdf8' })
       );
       const halo = new THREE.Mesh(
-        new THREE.RingGeometry(0.2, 0.3, 12),
-        new THREE.MeshBasicMaterial({ color: '#c4b5fd', side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+        new THREE.RingGeometry(0.2, 0.32, 12),
+        new THREE.MeshBasicMaterial({
+          color: '#c4b5fd',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.78
+        })
       );
       group.add(orb, halo);
     }
 
-    const from = start.clone().add(new THREE.Vector3(0, 1.1, 0));
+    const from = start.clone().add(new THREE.Vector3(0, 1.15, 0));
     const to = end.clone().add(new THREE.Vector3(0, 0.9, 0));
     group.position.copy(from);
     group.lookAt(to);
@@ -2071,51 +2691,78 @@ export class SceneShell {
     });
   }
 
+  private getTargetedMonster(): WorldMonsterInstance | null {
+    if (!this.targetedSpawnId) return null;
+    return this.monsterMap.get(this.targetedSpawnId) ?? null;
+  }
+
   public syncState(state: GameState): void {
+    this.currentCombatStyle = state.combatStyle;
+    this.playerCombatLevel = calculateCombatLevel(state.skills);
+
     const task = state.activeTask;
     let stationKey = 'idle';
-    let label = 'Oakhaven Courtyard';
-
+    let label = 'Oakhaven Keep';
     let isGatherOrArtisan = false;
     let ticksElapsed = 0;
     let ticksRequired = 0;
 
     if (task.kind === 'combat') {
       stationKey = 'combat';
+      this.inActiveCombat = true;
       const enemy = getEnemyDef(task.enemyId);
       label = enemy ? `Combat: ${enemy.name}` : 'Combat';
-      const isAlive = !!state.combat && state.combat.enemyHp > 0;
-      this.enemyGroup.visible = isAlive;
-      if (enemy) {
-        this.activeEnemyId = enemy.id;
-        this.activeRatRig.visible = enemy.id === 'field_rat';
-        this.activeGoblinRig.visible = enemy.id === 'goblin_raider';
-        this.activeHumanoidRig.visible = enemy.id !== 'field_rat' && enemy.id !== 'goblin_raider';
-        this.enemyBodyMat.color.set(enemy.color);
-        const s =
-          enemy.id === 'field_rat'
-            ? 1.08
-            : enemy.id === 'adamant_golem' || enemy.id === 'cinder_wyrm' || enemy.id === 'elder_runelord'
-              ? 1.24
-              : 1.0;
-        this.enemyGroup.scale.setScalar(s);
-        const ex = 1.85;
-        const ez = -0.55;
-        this.enemyGroup.position.set(ex, getTerrainHeight(ex, ez), ez);
-        this.enemyGroup.lookAt(this.playerGroup.position.x, getTerrainHeight(ex, ez), this.playerGroup.position.z);
-        const entry = this.interactiveObjects.find((o) => o.object === this.enemyGroup);
-        if (entry) {
-          entry.interaction.id = enemy.id;
-          entry.interaction.name = `${enemy.name} (Lv ${enemy.combatLevel})`;
+
+      // Bind to matching monster spawn if not already targeted
+      let target = this.getTargetedMonster();
+      if (!target || target.enemyId !== task.enemyId) {
+        target = this.monsters.find((m) => m.enemyId === task.enemyId) ?? null;
+        this.targetedSpawnId = target?.spawnId ?? null;
+      }
+
+      const enemyHp = state.combat?.enemyHp ?? 0;
+      const isDeadNow = enemyHp <= 0;
+      if (target) {
+        if (isDeadNow && this.lastWasCombatEnemyHp > 0) {
+          this.lastDeadMonsterPos = { x: target.curX, z: target.curZ };
+        }
+        target.isDead = isDeadNow;
+        if (!isDeadNow) {
+          target.rig.root.visible = true;
+          this.targetRing.visible = true;
+          this.targetRing.position.set(
+            target.curX,
+            getTerrainHeight(target.curX, target.curZ) + 0.05,
+            target.curZ
+          );
+          // Face each other during combat
+          if (!this.isPlayerWalking) {
+            this.playerGroup.rotation.y = Math.atan2(
+              target.curX - this.playerGroup.position.x,
+              target.curZ - this.playerGroup.position.z
+            );
+          }
+          target.rig.root.rotation.y = Math.atan2(
+            this.playerGroup.position.x - target.curX,
+            this.playerGroup.position.z - target.curZ
+          );
+        } else {
+          this.targetRing.visible = false;
         }
       }
-      for (const p of this.patrolProxies) {
-        p.group.visible = !(isAlive && p.enemyId === task.enemyId);
-      }
+      this.lastWasCombatEnemyHp = enemyHp;
     } else {
-      this.enemyGroup.visible = false;
-      for (const p of this.patrolProxies) {
-        p.group.visible = true;
+      this.inActiveCombat = false;
+      this.lastWasCombatEnemyHp = 0;
+      for (const m of this.monsters) {
+        if (m.isDead) {
+          m.isDead = false;
+          m.rig.root.visible = true;
+        }
+      }
+      if (!this.pendingTargetSpawnId) {
+        this.targetedSpawnId = null;
+        this.targetRing.visible = false;
       }
 
       if (task.kind === 'gathering') {
@@ -2147,12 +2794,14 @@ export class SceneShell {
       }
     }
 
+    // Sync physical 3D ground loot drops
+    this.syncGroundLoot(state.groundLoot);
+
     // Update floating quest status markers above NPCs
     for (const qm of this.questMarkers) {
       const progress = state.quests[qm.questId];
       if (qm.secondaryForVeylan) {
-        const show = !!progress && progress.status === 'in_progress' && progress.stepIndex === 0;
-        qm.marker.visible = show;
+        qm.marker.visible = !!progress && progress.status === 'in_progress' && progress.stepIndex === 0;
         continue;
       }
       const status = progress?.status ?? 'not_started';
@@ -2179,7 +2828,7 @@ export class SceneShell {
       }
     }
 
-    // Update overhead progress and health bars
+    // Update overhead progress & targeted enemy health bar
     this.hitsplatMgr.updatePlayerProgress(
       this.playerGroup.position,
       isGatherOrArtisan,
@@ -2188,42 +2837,19 @@ export class SceneShell {
       ticksRequired
     );
 
-    const inCombat = !!state.combat && state.combat.enemyHp > 0;
+    const target = this.getTargetedMonster();
+    const showEnemyHp = !!state.combat && state.combat.enemyHp > 0 && target !== null;
     const enemyDef = state.combat ? getEnemyDef(state.combat.enemyId) : undefined;
-    const barOffsetY = enemyDef?.id === 'field_rat' ? 1.48 : 2.18;
     this.hitsplatMgr.updateEnemyHealth(
-      this.enemyGroup.position,
-      inCombat,
+      target ? target.rig.root.position : this.playerGroup.position,
+      showEnemyHp,
       enemyDef?.name ?? 'Enemy',
       state.combat?.enemyHp ?? 0,
       enemyDef?.maxHp ?? 1,
-      barOffsetY
+      target?.rig.barOffsetY ?? 2.15
     );
 
-    // Station focus mode transitions — physically walk the knight when entering an active station
-    if (stationKey !== this.currentStationKey) {
-      this.currentStationKey = stationKey;
-      const focus = STATIONS[stationKey] ?? STATIONS.idle;
-      this.targetLookAt.copy(focus.lookAt);
-
-      const timeSinceOrbit = performance.now() - this.lastUserOrbitTime;
-      if (timeSinceOrbit > 6000) {
-        this.orbitYaw = focus.yaw;
-        this.orbitPitch = focus.pitch;
-        this.orbitDistance = focus.distance;
-      }
-
-      if (stationKey !== 'idle') {
-        const tx = focus.playerPos.x;
-        const tz = focus.playerPos.z;
-        const ty = getTerrainHeight(tx, tz);
-        const dist = Math.hypot(this.playerGroup.position.x - tx, this.playerGroup.position.z - tz);
-        this.playerTargetPos.set(tx, ty, tz);
-        if (dist > 0.6) {
-          this.isPlayerWalking = true;
-        }
-      }
-    }
+    this.currentStationKey = stationKey;
 
     if (this.fallbackEl) {
       const sub = this.fallbackEl.querySelector('[data-role="fallback-activity"]');
@@ -2235,17 +2861,20 @@ export class SceneShell {
     const isRanged =
       state.combatStyle === 'ranged_accurate' || state.combatStyle === 'longrange';
     const isMagic = state.combatStyle === 'magic_autocast';
+    const target = this.getTargetedMonster();
+    const targetPos = target ? target.rig.root.position : this.playerGroup.position.clone().add(new THREE.Vector3(1.5, 0, 0));
 
     if (evt.kind === 'combat') {
       const hitMatch = evt.message.match(/You hit (.+?) for (\d+)/);
       if (hitMatch) {
         const dmg = Number(hitMatch[2]);
-        this.hitsplatMgr.spawnHitsplat(this.enemyGroup.position, dmg, true);
+        this.playerAttackPulse = 1.0;
+        this.hitsplatMgr.spawnHitsplat(targetPos, dmg, true);
         if (isRanged) {
-          this.spawnProjectile('arrow', this.playerGroup.position, this.enemyGroup.position);
+          this.spawnProjectile('arrow', this.playerGroup.position, targetPos);
           soundEffects.playBowShoot();
         } else if (isMagic) {
-          this.spawnProjectile('spell', this.playerGroup.position, this.enemyGroup.position);
+          this.spawnProjectile('spell', this.playerGroup.position, targetPos);
           soundEffects.playSpellCast();
         } else {
           soundEffects.playCombatSwing();
@@ -2255,12 +2884,13 @@ export class SceneShell {
       }
 
       if (evt.message.includes('You miss')) {
-        this.hitsplatMgr.spawnHitsplat(this.enemyGroup.position, 'MISS', false);
+        this.playerAttackPulse = 1.0;
+        this.hitsplatMgr.spawnHitsplat(targetPos, 'MISS', false);
         if (isRanged) {
-          this.spawnProjectile('arrow', this.playerGroup.position, this.enemyGroup.position);
+          this.spawnProjectile('arrow', this.playerGroup.position, targetPos);
           soundEffects.playBowShoot();
         } else if (isMagic) {
-          this.spawnProjectile('spell', this.playerGroup.position, this.enemyGroup.position);
+          this.spawnProjectile('spell', this.playerGroup.position, targetPos);
           soundEffects.playSpellCast();
         } else {
           soundEffects.playCombatSwing();
@@ -2272,12 +2902,22 @@ export class SceneShell {
       const enemyHitMatch = evt.message.match(/(.+?) hits you for (\d+)/);
       if (enemyHitMatch) {
         const dmg = Number(enemyHitMatch[2]);
+        if (target) {
+          target.attackPulse = 1.0;
+          const def = getEnemyDef(target.enemyId);
+          if (def?.attackCategory === 'ranged') {
+            this.spawnProjectile('arrow', targetPos, this.playerGroup.position);
+          } else if (def?.attackCategory === 'magic') {
+            this.spawnProjectile('spell', targetPos, this.playerGroup.position);
+          }
+        }
         this.hitsplatMgr.spawnHitsplat(this.playerGroup.position, dmg, true);
         soundEffects.playCombatHit();
         return;
       }
 
       if (evt.message.includes('misses you')) {
+        if (target) target.attackPulse = 1.0;
         this.hitsplatMgr.spawnHitsplat(this.playerGroup.position, 'MISS', false);
         soundEffects.playCombatMiss();
         return;
@@ -2298,12 +2938,10 @@ export class SceneShell {
         this.hitsplatMgr.spawnStatusSplat(this.playerGroup.position, 'LEVEL UP!', 'level');
         return;
       }
-
       const xpMatch = evt.message.match(/\(\+(\d+(?:\.\d+)?)\s+\w+\s+XP\)/i);
       if (xpMatch) {
         this.hitsplatMgr.spawnStatusSplat(this.playerGroup.position, `+${xpMatch[1]} XP`, 'xp');
       }
-
       if (state.activeTask.kind === 'gathering') {
         const node = getGatheringNodeDef(state.activeTask.nodeId);
         if (node?.skill === 'woodcutting') soundEffects.playWoodcutChop();
@@ -2343,22 +2981,44 @@ export class SceneShell {
     }
   }
 
-  public getInteractiveCatalog(): Array<{ type: SceneInteraction['type']; id?: string; name?: string }> {
-    return this.interactiveObjects
-      .filter((entry) => entry.object !== this.enemyGroup)
-      .map(({ interaction }) => ({
-        type: interaction.type,
-        id: interaction.id,
-        name: interaction.name
-      }));
+  public getInteractiveCatalog(): Array<{
+    type: SceneInteraction['type'];
+    id?: string;
+    name?: string;
+    spawnId?: string;
+  }> {
+    return this.interactiveObjects.map(({ interaction }) => ({
+      type: interaction.type,
+      id: interaction.id,
+      name: interaction.name,
+      ...(interaction.spawnId ? { spawnId: interaction.spawnId } : {})
+    }));
+  }
+
+  private getContainerRect(): { width: number; height: number; left: number; top: number } {
+    if (typeof this.container.getBoundingClientRect === 'function') {
+      const r = this.container.getBoundingClientRect();
+      return {
+        width: r.width || this.container.clientWidth || DEFAULT_STAGE_WIDTH,
+        height: r.height || this.container.clientHeight || DEFAULT_STAGE_HEIGHT,
+        left: r.left || 0,
+        top: r.top || 0
+      };
+    }
+    return {
+      width: this.container.clientWidth || DEFAULT_STAGE_WIDTH,
+      height: this.container.clientHeight || DEFAULT_STAGE_HEIGHT,
+      left: 0,
+      top: 0
+    };
   }
 
   public getInteractiveScreenTargets(): ScreenTargetInfo[] {
-    const rect = this.container.getBoundingClientRect();
-    const width = rect.width || this.container.clientWidth || DEFAULT_STAGE_WIDTH;
-    const height = rect.height || this.container.clientHeight || DEFAULT_STAGE_HEIGHT;
-    const left = rect.left || 0;
-    const top = rect.top || 0;
+    const rect = this.getContainerRect();
+    const width = rect.width;
+    const height = rect.height;
+    const left = rect.left;
+    const top = rect.top;
 
     this.camera.updateMatrixWorld();
     const box = new THREE.Box3();
@@ -2368,11 +3028,8 @@ export class SceneShell {
       .filter((entry) => entry.object.visible)
       .map(({ object, interaction }) => {
         box.setFromObject(object);
-        if (box.isEmpty()) {
-          object.getWorldPosition(center);
-        } else {
-          box.getCenter(center);
-        }
+        if (box.isEmpty()) object.getWorldPosition(center);
+        else box.getCenter(center);
         const projected = center.clone().project(this.camera);
         const px = left + (projected.x * 0.5 + 0.5) * width;
         const py = top + (-projected.y * 0.5 + 0.5) * height;
@@ -2381,12 +3038,14 @@ export class SceneShell {
           projected.z <= 1 &&
           px >= left + 10 &&
           px <= left + width - 10 &&
-          py >= top + 28 &&
-          py <= top + height - 28;
+          py >= top + 20 &&
+          py <= top + height - 20;
         return {
           type: interaction.type,
           id: interaction.id,
           name: interaction.name,
+          ...(interaction.spawnId ? { spawnId: interaction.spawnId } : {}),
+          ...(interaction.lootId !== undefined ? { lootId: interaction.lootId } : {}),
           x: Math.round(px * 10) / 10,
           y: Math.round(py * 10) / 10,
           inBounds
@@ -2407,46 +3066,149 @@ export class SceneShell {
   public render(deltaMs: number): void {
     const dt = Math.min(0.1, Math.max(0.001, deltaMs / 1000));
     this.animTime += dt;
+    this.windTimeUniform.value = this.animTime;
+    if (this.skyMat && this.skyMat.uniforms.uTime) {
+      this.skyMat.uniforms.uTime.value = this.animTime;
+    }
 
     this.waterMesh?.update(dt);
     this.hitsplatMgr.update(dt);
 
-    // Player Movement grounded to terrain height
+    // Decay attack pulses
+    this.playerAttackPulse = Math.max(0, this.playerAttackPulse - dt * 2.8);
+
+    // Player Movement with Gatehouse Waypoints & Dynamic Weapon Range Stop
+    if (this.isPlayerWalking) {
+      if (this.pendingInteraction?.type === 'combat' && this.pendingTargetSpawnId) {
+        const tgt = this.monsterMap.get(this.pendingTargetSpawnId);
+        if (tgt && !tgt.isDead) {
+          const range = getWeaponRangeForStyle(this.currentCombatStyle);
+          const distToTarget = Math.hypot(
+            tgt.curX - this.playerGroup.position.x,
+            tgt.curZ - this.playerGroup.position.z
+          );
+          if (distToTarget <= range) {
+            this.isPlayerWalking = false;
+            this.moveWaypoints = [];
+            this.playerGroup.rotation.y = Math.atan2(
+              tgt.curX - this.playerGroup.position.x,
+              tgt.curZ - this.playerGroup.position.z
+            );
+            const act = this.pendingInteraction;
+            this.pendingInteraction = null;
+            this.pendingTargetSpawnId = null;
+            this.executeInteraction(act);
+          }
+        }
+      }
+    }
+
     if (this.isPlayerWalking) {
       const dx = this.playerTargetPos.x - this.playerGroup.position.x;
       const dz = this.playerTargetPos.z - this.playerGroup.position.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist > 0.08) {
+      if (dist > 0.1) {
         const targetRot = Math.atan2(dx, dz);
         let diff = targetRot - this.playerGroup.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.playerGroup.rotation.y += diff * Math.min(1, dt * 10);
+        this.playerGroup.rotation.y += diff * Math.min(1, dt * 11);
 
-        const step = Math.min(dist, dt * 4.6);
+        const moveSpeed = this.runEnabled ? RUN_SPEED : WALK_SPEED;
+        const step = Math.min(dist, dt * moveSpeed);
         this.playerGroup.position.x += (dx / dist) * step;
         this.playerGroup.position.z += (dz / dist) * step;
-
-        this.walkTime += dt;
-        const baseH = getTerrainHeight(this.playerGroup.position.x, this.playerGroup.position.z);
-        this.playerGroup.position.y = baseH + Math.abs(Math.sin(this.walkTime * 12)) * 0.09;
-        this.swordMesh.rotation.x = Math.sin(this.walkTime * 12) * 0.25;
-        this.shieldMesh.position.y = 0.88 + Math.sin(this.walkTime * 12 + Math.PI) * 0.04;
-        this.shieldMesh.rotation.x = 0;
+        this.walkTime += dt * (this.runEnabled ? 11.5 : 7.0);
+        this.playerGroup.position.y = getTerrainHeight(
+          this.playerGroup.position.x,
+          this.playerGroup.position.z
+        );
+      } else if (this.moveWaypoints.length > 0) {
+        const nextWp = this.moveWaypoints.shift()!;
+        this.playerTargetPos.copy(nextWp);
       } else {
         this.isPlayerWalking = false;
-        const baseH = getTerrainHeight(this.playerGroup.position.x, this.playerGroup.position.z);
-        this.playerGroup.position.y = baseH;
-        this.swordMesh.rotation.x = 0;
-        this.shieldMesh.position.y = 0.88;
+        this.playerGroup.position.y = getTerrainHeight(
+          this.playerGroup.position.x,
+          this.playerGroup.position.z
+        );
         if (this.pendingInteraction) {
           const act = this.pendingInteraction;
           this.pendingInteraction = null;
+          this.pendingTargetSpawnId = null;
           this.executeInteraction(act);
         }
       }
+    } else {
+      this.playerGroup.position.y = getTerrainHeight(
+        this.playerGroup.position.x,
+        this.playerGroup.position.z
+      );
     }
+
+    const gatherPulse =
+      !this.isPlayerWalking &&
+      this.currentStationKey !== 'idle' &&
+      this.currentStationKey !== 'combat'
+        ? this.animTime * 5.2
+        : 0;
+
+    animatePlayer(this.playerRig, {
+      dt,
+      time: this.animTime,
+      isWalking: this.isPlayerWalking,
+      walkPhase: this.walkTime,
+      combatStyle: this.currentCombatStyle,
+      attackPulse: this.playerAttackPulse,
+      gatherPulse
+    });
+
+    // NPC breathing animations
+    for (const npc of this.npcRigs) {
+      animateNpc(npc, this.animTime);
+    }
+
+    // Roaming Monster AI, Animations & Target Ring Tracking
+    for (const m of this.monsters) {
+      m.attackPulse = Math.max(0, m.attackPulse - dt * 2.8);
+      const isMyTarget = this.targetedSpawnId === m.spawnId;
+      const pauseForCombat = this.inActiveCombat && isMyTarget;
+
+      if (!m.isDead && !pauseForCombat) {
+        const ang = this.animTime * m.speed + m.phase;
+        const nx = m.homeX + Math.cos(ang) * m.radius;
+        const nz = m.homeZ + Math.sin(ang * 0.9) * (m.radius * 0.72);
+        const nextX = m.homeX + Math.cos(ang + 0.08) * m.radius;
+        const nextZ = m.homeZ + Math.sin((ang + 0.08) * 0.9) * (m.radius * 0.72);
+        m.curX = nx;
+        m.curZ = nz;
+        m.rig.root.position.set(nx, getTerrainHeight(nx, nz), nz);
+        m.rig.root.rotation.y = Math.atan2(nextX - nx, nextZ - nz);
+        m.movePhase += dt * (m.speed * 7.5);
+      }
+
+      animateMonster(m.rig, {
+        time: this.animTime,
+        isMoving: !m.isDead && !pauseForCombat,
+        movePhase: m.movePhase,
+        attackPulse: m.attackPulse,
+        isDead: m.isDead
+      });
+
+      if (m.isDead && m.rig.root.visible) {
+        // Briefly show collapse then fade out
+        m.rig.root.visible = false;
+      }
+
+      if (isMyTarget && !m.isDead && this.targetRing.visible) {
+        this.targetRing.position.set(m.curX, getTerrainHeight(m.curX, m.curZ) + 0.05, m.curZ);
+        this.targetRing.rotation.y += dt * 1.1;
+      }
+    }
+
+    // Update Overhead Hover/Target Monster Tag Sprite
+    this.updateOverheadMonsterTag();
 
     // Destination ring pulse
     if (this.destRing.visible) {
@@ -2461,18 +3223,24 @@ export class SceneShell {
       }
     }
 
-    // Camera follow with smooth damping (in idle, preserve hero framing showing moon, keep, pond & shrine)
+    // Loot bob & shimmer
+    for (const vis of this.lootVisuals.values()) {
+      vis.mesh.position.y =
+        getTerrainHeight(vis.x, vis.z) + Math.sin(this.animTime * 2.6 + vis.bobPhase) * 0.035;
+      vis.mesh.rotation.y += dt * 0.9;
+    }
+
+    // Smooth camera follow (hero framing on courtyard at launch)
     const desiredCenter =
-      this.currentStationKey === 'idle' && !this.isPlayerWalking
-        ? STATIONS.idle.lookAt.clone()
+      this.currentStationKey === 'idle' && !this.isPlayerWalking && !this.targetedSpawnId
+        ? DEFAULT_IDLE_LOOK.clone()
         : new THREE.Vector3(
             this.playerGroup.position.x,
-            getTerrainHeight(this.playerGroup.position.x, this.playerGroup.position.z) + 1.0,
+            getTerrainHeight(this.playerGroup.position.x, this.playerGroup.position.z) + 1.05,
             this.playerGroup.position.z
           );
-
-    this.targetLookAt.lerp(desiredCenter, Math.min(1, dt * 4.5));
-    this.currentLookAt.lerp(this.targetLookAt, Math.min(1, dt * 5.0));
+    this.targetLookAt.lerp(desiredCenter, Math.min(1, dt * 4.2));
+    this.currentLookAt.lerp(this.targetLookAt, Math.min(1, dt * 4.8));
 
     const desiredCamPos = this.computeOrbitCameraPos(
       this.currentLookAt,
@@ -2480,53 +3248,70 @@ export class SceneShell {
       this.orbitPitch,
       this.orbitDistance
     );
-    this.camera.position.lerp(desiredCamPos, Math.min(1, dt * 5.5));
+    // Prevent camera from clipping behind/inside southern or flanking hills along sightline
+    desiredCamPos.y = Math.max(
+      desiredCamPos.y,
+      getTerrainHeight(desiredCamPos.x, desiredCamPos.z) + 2.2
+    );
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const sx = this.currentLookAt.x + (desiredCamPos.x - this.currentLookAt.x) * frac;
+      const sz = this.currentLookAt.z + (desiredCamPos.z - this.currentLookAt.z) * frac;
+      const sy = this.currentLookAt.y + (desiredCamPos.y - this.currentLookAt.y) * frac;
+      const minClear = getTerrainHeight(sx, sz) + 1.6;
+      if (sy < minClear) {
+        desiredCamPos.y += (minClear - sy) / frac;
+      }
+    }
+    this.camera.position.lerp(desiredCamPos, Math.min(1, dt * 5.2));
     this.camera.lookAt(this.currentLookAt);
 
-    // Flickering warm lights & flames
+    // Warm flickering lights, layered hearth flame tongues, torches & glow halos
     const hearthFlicker = 0.88 + Math.sin(this.animTime * 10.5) * 0.12;
-    this.hearthLight.intensity = 3.4 * hearthFlicker;
-    this.flameMesh.scale.set(
-      0.95 + Math.sin(this.animTime * 9) * 0.08,
-      0.88 + Math.sin(this.animTime * 12) * 0.2,
-      0.95 + Math.cos(this.animTime * 10) * 0.08
-    );
+    this.hearthLight.intensity = 3.8 * hearthFlicker;
+    for (let i = 0; i < this.hearthFlames.length; i++) {
+      const t = this.hearthFlames[i];
+      const baseH = i === 0 ? 2.57 : i === 1 ? 2.82 : 2.89;
+      t.scale.x = 0.76 + Math.sin(this.animTime * (10 + i * 2) + i) * 0.1;
+      t.scale.y = baseH * (0.86 + Math.sin(this.animTime * (12 + i * 2.5) + i * 1.4) * 0.18);
+      t.scale.z = 0.76 + Math.cos(this.animTime * (9 + i * 2) + i) * 0.1;
+    }
 
-    const torchFlicker = 0.85 + Math.sin(this.animTime * 11.2 + 1.3) * 0.15;
-    this.gateTorchLight.intensity = 3.0 * torchFlicker;
+    this.gateTorchLight.intensity = 3.4 * (0.85 + Math.sin(this.animTime * 11.2 + 1.3) * 0.15);
     for (let i = 0; i < this.sideTorchLights.length; i++) {
-      this.sideTorchLights[i].intensity = 1.6 * (0.86 + Math.sin(this.animTime * 9.5 + i * 1.9) * 0.14);
+      this.sideTorchLights[i].intensity = 1.8 * (0.86 + Math.sin(this.animTime * 9.5 + i * 1.9) * 0.14);
     }
     for (let i = 0; i < this.torchFlames.length; i++) {
-      this.torchFlames[i].scale.y = 0.88 + Math.sin(this.animTime * 14 + i * 2) * 0.22;
+      this.torchFlames[i].scale.y = 0.88 + Math.sin(this.animTime * 14 + i * 2) * 0.18;
+      this.torchFlames[i].rotation.y += dt * 1.4;
+    }
+    for (const h of this.glowHalos) {
+      const pulse = 0.92 + Math.sin(this.animTime * 6.5 + h.phase) * 0.09;
+      h.sprite.scale.set(h.baseScale * pulse, h.baseScale * pulse, 1);
     }
 
-    this.forgeLight.intensity = 3.3 * (0.9 + Math.cos(this.animTime * 8.2) * 0.1);
-    this.guildWindowLight.intensity = 2.4 + Math.sin(this.animTime * 3.1) * 0.15;
-    this.dockLanternLight.intensity = 2.5 + Math.sin(this.animTime * 4.5) * 0.18;
+    this.forgeLight.intensity = 3.6 * (0.9 + Math.cos(this.animTime * 8.2) * 0.1);
+    this.guildWindowLight.intensity = 2.5 + Math.sin(this.animTime * 3.1) * 0.15;
+    this.dockLanternLight.intensity = 2.8 + Math.sin(this.animTime * 4.5) * 0.18;
 
-    // Shrine crystal & aura pulse
     if (this.crystalMesh) {
       this.crystalMesh.rotation.y += dt * 1.25;
       this.crystalMesh.position.y = 1.75 + Math.sin(this.animTime * 2.2) * 0.16;
-      this.shrineCrystalLight.intensity = 2.4 + Math.sin(this.animTime * 3.0) * 0.4;
+      this.shrineCrystalLight.intensity = 2.7 + Math.sin(this.animTime * 3.0) * 0.45;
     }
     if (this.shrineAuraRing) {
       const auraS = 0.92 + Math.sin(this.animTime * 2.4) * 0.1;
       this.shrineAuraRing.scale.set(auraS, auraS, 1);
       (this.shrineAuraRing.material as THREE.MeshBasicMaterial).opacity =
-        0.42 + Math.sin(this.animTime * 2.4) * 0.2;
+        0.44 + Math.sin(this.animTime * 2.4) * 0.2;
     }
 
-    // Fishing spot ripple rings
     for (let i = 0; i < this.rippleRings.length; i++) {
-      const phase = (this.animTime * 0.75 + i * 0.45) % 1;
+      const phase = (this.animTime * 0.75 + i * 0.35) % 1;
       const rScale = 0.55 + phase * 1.35;
       this.rippleRings[i].scale.set(rScale, rScale, 1);
-      (this.rippleRings[i].material as THREE.MeshBasicMaterial).opacity = (1 - phase) * 0.72;
+      (this.rippleRings[i].material as THREE.MeshBasicMaterial).opacity = (1 - phase) * 0.75;
     }
 
-    // Quest marker bob & spin
     for (let i = 0; i < this.questMarkers.length; i++) {
       const qm = this.questMarkers[i];
       if (!qm.marker.visible) continue;
@@ -2534,22 +3319,6 @@ export class SceneShell {
       qm.marker.position.y = qm.baseY + Math.sin(this.animTime * 3.4 + i) * 0.11;
     }
 
-    // Idle patrol enemy animations
-    for (const p of this.patrolProxies) {
-      if (!p.group.visible) continue;
-      const ang = this.animTime * p.speed + p.phase;
-      const nx = p.homeX + Math.cos(ang) * p.radius;
-      const nz = p.homeZ + Math.sin(ang * 0.9) * (p.radius * 0.7);
-      const nextX = p.homeX + Math.cos(ang + 0.08) * p.radius;
-      const nextZ = p.homeZ + Math.sin((ang + 0.08) * 0.9) * (p.radius * 0.7);
-      p.group.position.set(nx, getTerrainHeight(nx, nz) + Math.abs(Math.sin(this.animTime * 5 + p.phase)) * 0.03, nz);
-      p.group.rotation.y = Math.atan2(nextX - nx, nextZ - nz);
-      if (p.tailOrClub) {
-        p.tailOrClub.rotation.y = Math.sin(this.animTime * 6 + p.phase) * 0.25;
-      }
-    }
-
-    // Atmospheric Particles update
     if (this.pyrefliesPoints && this.pyreflyBasePos && this.pyreflyPhases) {
       const attr = this.pyrefliesPoints.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < attr.count; i++) {
@@ -2559,9 +3328,9 @@ export class SceneShell {
         const bz = this.pyreflyBasePos[i * 3 + 2];
         attr.setXYZ(
           i,
-          bx + Math.sin(this.animTime * 0.7 + ph) * 0.32,
-          by + Math.sin(this.animTime * 0.95 + ph * 1.4) * 0.26,
-          bz + Math.cos(this.animTime * 0.65 + ph) * 0.32
+          bx + Math.sin(this.animTime * 0.7 + ph) * 0.34,
+          by + Math.sin(this.animTime * 0.95 + ph * 1.4) * 0.28,
+          bz + Math.cos(this.animTime * 0.65 + ph) * 0.34
         );
       }
       attr.needsUpdate = true;
@@ -2578,14 +3347,13 @@ export class SceneShell {
         attr.setXYZ(
           i,
           ox + Math.sin(this.animTime * 4.0 + i) * (0.12 + a * 0.22),
-          oy + a * 3.1,
+          oy + a * 3.2,
           oz + Math.cos(this.animTime * 3.5 + i) * (0.12 + a * 0.18)
         );
       }
       attr.needsUpdate = true;
     }
 
-    // Brief 3D arrow / spell bolt projectiles
     const activeProj: ProjectileAnim[] = [];
     for (const proj of this.projectiles) {
       proj.elapsed += dt;
@@ -2607,44 +3375,14 @@ export class SceneShell {
     }
     this.projectiles = activeProj;
 
-    // Idle Breathing or Action Animation (animates both sword and shield!)
-    if (!this.isPlayerWalking) {
-      const groundY = getTerrainHeight(this.playerGroup.position.x, this.playerGroup.position.z);
-      if (this.currentStationKey === 'idle') {
-        this.playerGroup.position.y = groundY + Math.sin(this.animTime * 2.2) * 0.025;
-        this.shieldMesh.position.y = 0.88 + Math.sin(this.animTime * 2.2 + 0.6) * 0.02;
-        this.shieldMesh.rotation.x = 0;
-        this.shieldMesh.rotation.z = Math.sin(this.animTime * 1.4) * 0.03;
-      } else if (this.currentStationKey === 'combat') {
-        const swing = Math.sin(this.animTime * 6.5);
-        this.swordGroup.rotation.x = -Math.abs(swing) * 0.88;
-        this.swordMesh.rotation.x = -Math.abs(swing) * 0.15;
-        // Defensive shield raise wobble during combat
-        this.shieldMesh.position.y = 0.96 + Math.cos(this.animTime * 6.5) * 0.06;
-        this.shieldMesh.rotation.x = -0.18 + Math.sin(this.animTime * 6.5) * 0.08;
-        this.shieldMesh.rotation.z = 0.12;
-        this.playerGroup.position.y = groundY + Math.abs(swing) * 0.055;
-      } else {
-        this.swordGroup.rotation.x = -Math.abs(Math.sin(this.animTime * 5.2)) * 0.45;
-        this.shieldMesh.position.y = 0.86 + Math.sin(this.animTime * 5.2) * 0.03;
-        this.shieldMesh.rotation.x = 0.08;
-        this.playerGroup.position.y = groundY + Math.abs(Math.sin(this.animTime * 5.2)) * 0.055;
+    if (this.composer) {
+      try {
+        this.composer.render();
+        return;
+      } catch {
+        this.composer = null;
       }
     }
-
-    // Active combat enemy animation (rat tail wiggle / goblin club swing / humanoid weapon swing)
-    if (this.enemyGroup.visible) {
-      const ey = getTerrainHeight(this.enemyGroup.position.x, this.enemyGroup.position.z);
-      this.enemyGroup.position.y = ey + Math.abs(Math.sin(this.animTime * 4.8 + 0.8)) * 0.07;
-      if (this.activeEnemyId === 'field_rat') {
-        this.activeRatTail.rotation.y = Math.sin(this.animTime * 8.5) * 0.35;
-      } else if (this.activeEnemyId === 'goblin_raider') {
-        this.activeGoblinClub.rotation.x = Math.sin(this.animTime * 5.8) * 0.5;
-      } else {
-        this.enemyWeaponMesh.rotation.x = Math.sin(this.animTime * 5.5) * 0.45;
-      }
-    }
-
     if (this.renderer) {
       this.renderer.render(this.scene, this.camera);
     }
@@ -2659,6 +3397,16 @@ export class SceneShell {
     if (this.renderer) {
       this.renderer.setSize(width, height, false);
     }
+    if (this.composer) {
+      try {
+        this.composer.setSize(width, height);
+      } catch {
+        // Ignore composer resize error in mock context
+      }
+    }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(width, height);
+    }
   }
 
   public dispose(): void {
@@ -2666,8 +3414,25 @@ export class SceneShell {
     this.resizeObserver = null;
     this.hitsplatMgr.dispose();
     this.waterMesh?.disposeWater();
+    this.textures.dispose();
     this.particleTexture?.dispose();
     this.particleTexture = null;
+    if (this.tagSprite) {
+      this.scene.remove(this.tagSprite);
+      this.tagSprite.material.dispose();
+      this.tagTexture?.dispose();
+      this.tagSprite = null;
+    }
+    if (this.grassMesh) {
+      this.scene.remove(this.grassMesh);
+      this.grassMesh.geometry.dispose();
+      (this.grassMesh.material as THREE.Material).dispose();
+      this.grassMesh = null;
+    }
+    for (const vis of this.lootVisuals.values()) {
+      this.scene.remove(vis.mesh);
+    }
+    this.lootVisuals.clear();
     for (const proj of this.projectiles) {
       this.scene.remove(proj.mesh);
       proj.mesh.traverse((obj) => {
@@ -2678,6 +3443,14 @@ export class SceneShell {
       });
     }
     this.projectiles = [];
+    if (this.composer) {
+      try {
+        this.composer.dispose();
+      } catch {
+        // Older composer version may lack dispose
+      }
+      this.composer = null;
+    }
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer.domElement.remove();
@@ -2688,5 +3461,8 @@ export class SceneShell {
   }
 }
 
-// Keep QUESTS_DATA referenced cleanly for validation checks if needed
+function wzPhase(z: number): number {
+  return z * 0.43;
+}
+
 export const SCENE_QUEST_IDS = QUESTS_DATA.map((q) => q.id);

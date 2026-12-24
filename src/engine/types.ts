@@ -156,6 +156,14 @@ export interface LootDrop {
   chance: number;
 }
 
+export interface GroundLootItem {
+  id: number;
+  itemId: string;
+  quantity: number;
+  enemyId?: string;
+  spawnedAtTick: number;
+}
+
 export interface EnemyDef {
   id: string;
   name: string;
@@ -406,8 +414,11 @@ export interface GameState {
   potionCooldownTicks: number;
   combatStyle: CombatStyle;
   selectedSpell: SpellId;
+  autoRetaliate: boolean;
   inventory: (InventorySlot | null)[];
   equipment: EquipmentState;
+  groundLoot: GroundLootItem[];
+  nextLootId: number;
   activeTask: ActiveTask;
   combat: ActiveCombatState | null;
   quests: Record<string, QuestProgressState>;

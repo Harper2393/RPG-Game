@@ -6,23 +6,51 @@ import { SAVE_KEY, createMemoryStorage } from '../src/engine/persistence';
 import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/orientation';
 import { HudController } from '../src/ui/HudController';
 
-describe('Forced-Landscape HUD, Tabs, Persistence Wiring & Orientation', () => {
-  it('renders all 4 right-panel tabs with expected content (28 slots, 12 skills, 5 quests, 8 equipment slots)', () => {
+describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation', () => {
+  it('omits bottom activity strips and renders collapsible right-edge OSRS drawer with 5 tabs', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
     const engine = new GameEngine();
     const hud = new HudController({ root, engine, storage });
 
-    // Default tab: Inventory (28 slots)
+    // No bottom strip or fight/gather buttons
+    expect(root.querySelector('.lower-strip')).toBeNull();
+    expect(root.querySelectorAll('button[data-action="fight"]').length).toBe(0);
+    expect(root.querySelectorAll('button[data-action="gather"]').length).toBe(0);
+
+    // Drawer starts closed
+    const drawer = root.querySelector('[data-role="right-drawer"]')!;
+    expect(hud.isDrawerOpenState()).toBe(false);
+    expect(drawer.classList.contains('is-collapsed')).toBe(true);
+
+    // Open Combat Options tab
+    const combatBtn = root.querySelector('button[data-tab="combat"]') as HTMLButtonElement;
+    combatBtn.click();
+    expect(hud.isDrawerOpenState()).toBe(true);
+    expect(drawer.classList.contains('is-open')).toBe(true);
+    expect(root.querySelectorAll('button[data-action="set-style"]').length).toBe(7);
+    expect(root.querySelectorAll('button[data-action="set-spell"]').length).toBe(5);
+    const retBtn = root.querySelector('button[data-action="toggle-auto-retaliate"]') as HTMLButtonElement;
+    expect(retBtn).not.toBeNull();
+    retBtn.click();
+    expect(engine.state.autoRetaliate).toBe(false);
+
+    // Clicking active tab again collapses drawer
+    combatBtn.click();
+    expect(hud.isDrawerOpenState()).toBe(false);
+    expect(drawer.classList.contains('is-collapsed')).toBe(true);
+
+    // Inventory tab (28 slots)
+    (root.querySelector('button[data-tab="inventory"]') as HTMLButtonElement).click();
     expect(root.querySelectorAll('.inv-slot').length).toBe(28);
 
-    // Skills tab (12 skills including Crafting)
+    // Skills tab (12 skills)
     (root.querySelector('button[data-tab="skills"]') as HTMLButtonElement).click();
     expect(root.querySelectorAll('.skill-row').length).toBe(12);
     expect(root.querySelector('[data-skill="crafting"]')).not.toBeNull();
 
-    // Quests tab (5 multi-step quests)
+    // Quests tab (5 quests)
     (root.querySelector('button[data-tab="quests"]') as HTMLButtonElement).click();
     expect(root.querySelectorAll('.quest-card').length).toBe(5);
 
@@ -35,29 +63,49 @@ describe('Forced-Landscape HUD, Tabs, Persistence Wiring & Orientation', () => {
     root.remove();
   });
 
-  it('wires Save, Load, and Reset buttons directly to storage', () => {
+  it('wires top-left orbs, gold counter, chatbox collapse, and Save/Load/Reset', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
     const engine = new GameEngine();
-    const hud = new HudController({ root, engine, storage });
+    let runState: boolean | null = null;
+    const hud = new HudController({
+      root,
+      engine,
+      storage,
+      onRunToggle: (enabled) => {
+        runState = enabled;
+      }
+    });
+
+    expect(root.querySelector('[data-role="hp-orb"]')).not.toBeNull();
+    expect(root.querySelector('[data-role="hp-text"]')?.textContent).toContain('10/10');
+    (root.querySelector('button[data-role="prayer-orb"]') as HTMLButtonElement).click();
+    expect(root.querySelector('button[data-role="prayer-orb"]')?.classList.contains('is-active')).toBe(true);
+    (root.querySelector('button[data-role="run-orb"]') as HTMLButtonElement).click();
+    expect(runState).toBe(false);
+
+    // Bottom-left chat toggle
+    const chatBtn = root.querySelector('button[data-action="toggle-chat"]') as HTMLButtonElement;
+    expect(chatBtn.getAttribute('aria-expanded')).toBe('true');
+    chatBtn.click();
+    expect(chatBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector('[data-role="chat-panel"]')?.classList.contains('is-collapsed')).toBe(true);
 
     addItem(engine.state.inventory, 'coins', 150);
     hud.renderAll();
     expect(root.querySelector('[data-role="gold-display"]')?.textContent).toContain('200');
 
-    // Save
+    // Save / Load / Reset
     (root.querySelector('button[data-action="save"]') as HTMLButtonElement).click();
     expect(storage.getItem(SAVE_KEY)).not.toBeNull();
     expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Saved');
 
-    // Mutate state in memory then Load to restore saved Gold
     addItem(engine.state.inventory, 'coins', 500);
     (root.querySelector('button[data-action="load"]') as HTMLButtonElement).click();
     expect(countItem(engine.state.inventory, 'coins')).toBe(200);
     expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Loaded');
 
-    // Reset clears save and restores initial 50 Gold
     (root.querySelector('button[data-action="reset"]') as HTMLButtonElement).click();
     expect(storage.getItem(SAVE_KEY)).toBeNull();
     expect(countItem(engine.state.inventory, 'coins')).toBe(50);
@@ -67,13 +115,12 @@ describe('Forced-Landscape HUD, Tabs, Persistence Wiring & Orientation', () => {
     root.remove();
   });
 
-  it('wires Drink potion button, Artisan Workbench crafting tab, and Town Shops UI', () => {
+  it('wires Drink potion button, Station Modal crafting, and Town Shop Modal', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const engine = new GameEngine();
     const hud = new HudController({ root, engine, storage: createMemoryStorage() });
 
-    // Drink potion from Inventory tab
     addItem(engine.state.inventory, 'attack_potion', 1);
     hud.renderAll();
     const potIdx = findItemSlot(engine.state.inventory, 'attack_potion');
@@ -83,14 +130,14 @@ describe('Forced-Landscape HUD, Tabs, Persistence Wiring & Orientation', () => {
     drinkBtn.click();
     expect(engine.state.skillBoosts.attack).toBe(4);
 
-    // Artisan -> Workbench (Crafting recipes)
-    (root.querySelector('button[data-activity-tab="artisan"]') as HTMLButtonElement).click();
-    (root.querySelector('button[data-action="artisan-sub"][data-id="crafting"]') as HTMLButtonElement).click();
-    expect(root.querySelector('[data-role="crafting-grid"]')?.children.length).toBeGreaterThan(10);
+    // Station Modal
+    hud.openStationModal('crafting');
+    expect(root.querySelector('[data-role="station-modal"]')).not.toBeNull();
+    expect(root.querySelector('[data-role="station-grid"]')?.children.length).toBeGreaterThan(10);
 
-    // Town -> Shops -> Buy needle
-    (root.querySelector('button[data-activity-tab="town"]') as HTMLButtonElement).click();
-    (root.querySelector('button[data-action="town-sub"][data-id="shops"]') as HTMLButtonElement).click();
+    // Shop Modal
+    hud.openTownShop('oakhaven_general');
+    expect(root.querySelector('[data-role="shop-modal"]')).not.toBeNull();
     const coinsBefore = countItem(engine.state.inventory, 'coins');
     (root.querySelector('button[data-action="buy-item"][data-id="needle"]') as HTMLButtonElement).click();
     expect(countItem(engine.state.inventory, 'needle')).toBe(1);

@@ -13,8 +13,18 @@ import {
 } from '../src/data/skillsData';
 import { GameEngine } from '../src/engine/game';
 import { createMemoryStorage } from '../src/engine/persistence';
+import { getEnemyDef } from '../src/data/enemiesData';
+import {
+  animateMonster,
+  animateNpc,
+  animatePlayer,
+  createArticulatedMonster,
+  createArticulatedNpc,
+  createArticulatedPlayer
+} from '../src/renderer/ActorModels';
 import { HitsplatManager } from '../src/renderer/HitsplatManager';
-import { SceneShell, getTerrainHeight } from '../src/renderer/SceneShell';
+import { createProceduralTextures } from '../src/renderer/ProceduralTextures';
+import { SceneShell, getTerrainHeight, getWeaponRangeForStyle } from '../src/renderer/SceneShell';
 import { WaterMesh, createWaterMesh } from '../src/renderer/WaterShader';
 import { HudController } from '../src/ui/HudController';
 
@@ -200,8 +210,66 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
     shell.render(16.6);
     shell.resize();
 
+    // Verify roaming monsters exist in catalog
+    const combatIds = new Set(catalog.filter((c) => c.type === 'combat').map((c) => c.id));
+    for (const reqId of ['field_rat', 'goblin_raider', 'dire_wolf', 'skeleton_archer', 'dark_cultist']) {
+      expect(combatIds.has(reqId)).toBe(true);
+    }
+
+    // Verify weapon range calculation and target state
+    expect(getWeaponRangeForStyle('accurate')).toBeCloseTo(1.55, 2);
+    expect(getWeaponRangeForStyle('ranged_accurate')).toBeCloseTo(7.2, 2);
+    expect(getWeaponRangeForStyle('longrange')).toBeCloseTo(8.4, 2);
+    expect(getWeaponRangeForStyle('magic_autocast')).toBeCloseTo(8.4, 2);
+
+    engine.startCombat('field_rat');
+    shell.syncState(engine.state);
+    expect(shell.getTargetState().enemyId).toBe('field_rat');
+    expect(shell.getTargetState().targetRingVisible).toBe(true);
+
+    // Verify 3D ground loot drop spawning & removal
+    engine.state.groundLoot.push({ id: 99, itemId: 'coins', quantity: 25, enemyId: 'field_rat', spawnedAtTick: 1 });
+    shell.syncState(engine.state);
+    expect(shell.getGroundLootTargets().length).toBe(1);
+    engine.state.groundLoot = [];
+    shell.syncState(engine.state);
+    expect(shell.getGroundLootTargets().length).toBe(0);
+
     expect(() => shell.dispose()).not.toThrow();
     container.remove();
+  });
+
+  it('degrades ProceduralTextures cleanly with null 2D canvas and builds articulated rigs', () => {
+    const textures = createProceduralTextures();
+    expect(textures.available).toBe(false);
+    expect(textures.get('cobble').map).toBeNull();
+    expect(textures.getWaterNormal()).toBeNull();
+
+    const playerRig = createArticulatedPlayer(textures);
+    expect(() =>
+      animatePlayer(playerRig, {
+        dt: 0.016,
+        time: 1.0,
+        isWalking: true,
+        walkPhase: 2.0,
+        combatStyle: 'ranged_accurate',
+        attackPulse: 0.5,
+        gatherPulse: 0
+      })
+    ).not.toThrow();
+    expect(playerRig.bowGroup.visible).toBe(true);
+    expect(playerRig.swordGroup.visible).toBe(false);
+
+    const npcRig = createArticulatedNpc({ id: 'aldric', name: 'Aldric', robe: '#1d4ed8', trim: '#eab308' }, textures);
+    expect(() => animateNpc(npcRig, 1.5)).not.toThrow();
+
+    const ratDef = getEnemyDef('field_rat')!;
+    const ratRig = createArticulatedMonster('field_rat', ratDef, textures);
+    expect(() =>
+      animateMonster(ratRig, { time: 2.0, isMoving: true, movePhase: 3.1, attackPulse: 0.4, isDead: false })
+    ).not.toThrow();
+
+    expect(() => textures.dispose()).not.toThrow();
   });
 });
 
