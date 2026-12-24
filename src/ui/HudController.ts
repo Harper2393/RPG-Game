@@ -1,3 +1,4 @@
+import { soundEffects } from '../audio/SoundEffects';
 import { ENEMIES_DATA, getEnemyDef } from '../data/enemiesData';
 import { NPCS_DATA } from '../data/questsData';
 import { SHOPS_DATA, getShopDef } from '../data/shopsData';
@@ -225,6 +226,7 @@ export class HudController {
     this.root.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement | null)?.closest('button');
       if (!target) return;
+      soundEffects.playUiClick();
 
       const rightTab = target.getAttribute('data-tab') as RightPanelTab | null;
       if (rightTab) {
@@ -964,6 +966,18 @@ export class HudController {
         </div>
       </div>
     `;
+  }
+
+  public openNpcDialogue(npcId: string): void {
+    this.activeDialogue = this.engine.openDialogue(npcId);
+    this.renderModal();
+  }
+
+  public openTownShop(shopId: string): void {
+    this.activeActivityTab = 'town';
+    this.activeTownSubTab = 'shops';
+    this.selectedShopId = shopId;
+    this.renderActivityPanel();
   }
 
   dispose(): void {

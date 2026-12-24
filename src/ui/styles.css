@@ -281,6 +281,7 @@ button.btn-primary {
   width: 100%;
   height: 100%;
   display: block;
+  touch-action: none;
 }
 
 .scene-fallback {
@@ -356,6 +357,11 @@ button.btn-primary {
   bottom: 6px;
   display: flex;
   gap: 4px;
+  pointer-events: none;
+}
+
+.stage-overlay-bottom > * {
+  pointer-events: auto;
 }
 
 /* Activity + Event Log Strip */

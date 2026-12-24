@@ -3,4 +3,6 @@ dist/
 coverage/
 .vite/
 *.log
+*.png
+verification_summary.json
 .DS_Store
