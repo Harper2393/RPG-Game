@@ -1,16 +1,38 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { SoundEffects, soundEffects } from '../src/audio/SoundEffects';
+import { ENEMIES_DATA } from '../src/data/enemiesData';
+import { NPCS_DATA } from '../src/data/questsData';
+import { SHOPS_DATA } from '../src/data/shopsData';
+import {
+  COOKING_RECIPES_DATA,
+  CRAFTING_RECIPES_DATA,
+  GATHERING_NODES_DATA,
+  SMITHING_RECIPES_DATA
+} from '../src/data/skillsData';
 import { GameEngine } from '../src/engine/game';
+import { createMemoryStorage } from '../src/engine/persistence';
 import { HitsplatManager } from '../src/renderer/HitsplatManager';
-import { SceneShell } from '../src/renderer/SceneShell';
+import { SceneShell, getTerrainHeight } from '../src/renderer/SceneShell';
 import { WaterMesh, createWaterMesh } from '../src/renderer/WaterShader';
+import { HudController } from '../src/ui/HudController';
+
+let getContextSpy: { mockRestore: () => void } | null = null;
+beforeAll(() => {
+  if (typeof HTMLCanvasElement !== 'undefined') {
+    getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  }
+});
+afterAll(() => {
+  getContextSpy?.mockRestore();
+});
 
 describe('Wave 2: Procedural Sound Synthesizer', () => {
   it('instantiates safely without throwing in headless/jsdom environment', () => {
     const sfx = new SoundEffects();
     expect(sfx.isMutedState()).toBe(false);
+    expect(sfx.isUnlocked()).toBe(false);
 
     sfx.setMuted(true);
     expect(sfx.isMutedState()).toBe(true);
@@ -46,18 +68,24 @@ describe('Wave 2: Procedural Sound Synthesizer', () => {
 });
 
 describe('Wave 2: Custom Animated Water Mesh & Shader', () => {
-  it('creates water mesh with expected uniforms, geometry, and update cycle', () => {
+  it('creates water mesh with expected uniforms including twilight & fog integration', () => {
     const water = createWaterMesh({
       width: 8,
       depth: 6,
       segments: 16,
       deepColor: '#103b57',
-      shallowColor: '#22d3ee'
+      shallowColor: '#22d3ee',
+      twilightColor: '#4c3b78',
+      fogColor: '#281e2d',
+      fogDensity: 0.024
     });
 
     expect(water).toBeInstanceOf(THREE.Mesh);
     expect(water).toBeInstanceOf(WaterMesh);
     expect(water.material.uniforms.uTime.value).toBe(0);
+    expect(water.material.uniforms.uTwilightColor).toBeDefined();
+    expect(water.material.uniforms.uFogColor).toBeDefined();
+    expect(water.material.uniforms.uFogDensity.value).toBeCloseTo(0.024, 4);
 
     water.update(0.16);
     expect(water.material.uniforms.uTime.value).toBeCloseTo(0.16, 2);
@@ -70,14 +98,21 @@ describe('Wave 2: Custom Animated Water Mesh & Shader', () => {
 });
 
 describe('Wave 2: Hitsplat Manager & Overhead Status Bars', () => {
-  it('manages 3D hitsplats, scale bounce, upward drift, and overhead bars', () => {
+  it('manages 3D hitsplats, status splats, scale bounce, upward drift, and overhead bars', () => {
     const scene = new THREE.Scene();
     const mgr = new HitsplatManager(scene);
 
-    // Spawning hitsplats
     const pos = new THREE.Vector3(2, 0, 1);
     mgr.spawnHitsplat(pos, 15, true);
     mgr.spawnHitsplat(pos, 'MISS', false);
+
+    // Status splats for all four tones
+    expect(() => {
+      mgr.spawnStatusSplat(pos, '+25 XP', 'xp');
+      mgr.spawnStatusSplat(pos, 'LEVEL UP!', 'level');
+      mgr.spawnStatusSplat(pos, '+3 HP', 'heal');
+      mgr.spawnStatusSplat(pos, '+12 Coins', 'loot');
+    }).not.toThrow();
 
     // Advance frame updates
     mgr.update(0.1);
@@ -88,15 +123,22 @@ describe('Wave 2: Hitsplat Manager & Overhead Status Bars', () => {
     mgr.updatePlayerProgress(pos, true, 'Woodcutting', 2, 4);
     mgr.updatePlayerProgress(pos, false, 'Idle', 0, 0);
 
-    mgr.updateEnemyHealth(pos, true, 'Goblin Fighter', 8, 12);
-    mgr.updateEnemyHealth(pos, false, 'Goblin Fighter', 0, 12);
+    mgr.updateEnemyHealth(pos, true, 'Field Rat', 5, 8);
+    mgr.updateEnemyHealth(pos, false, 'Field Rat', 0, 8);
 
     expect(() => mgr.dispose()).not.toThrow();
   });
 });
 
-describe('Wave 2: SceneShell World, Atmospheric Lighting & Interactions', () => {
-  it('initializes SceneShell, handles fallback gracefully, and syncs state', () => {
+describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
+  it('produces sunken pond basin, level central plaza, and elevated outer crags', () => {
+    expect(getTerrainHeight(-6.2, 4.4)).toBeLessThan(-0.15);
+    expect(Math.abs(getTerrainHeight(0, 0))).toBeLessThan(0.1);
+    expect(getTerrainHeight(20, 0)).toBeGreaterThan(1.0);
+    expect(getTerrainHeight(0, -16)).toBeGreaterThan(1.0);
+  });
+
+  it('initializes SceneShell, exposes valid catalog IDs, handles fallback, and syncs state', () => {
     const container = document.createElement('div');
     Object.defineProperty(container, 'clientWidth', { value: 844, configurable: true });
     Object.defineProperty(container, 'clientHeight', { value: 390, configurable: true });
@@ -110,6 +152,36 @@ describe('Wave 2: SceneShell World, Atmospheric Lighting & Interactions', () => 
     expect(shell.scene.fog).toBeInstanceOf(THREE.FogExp2);
     expect(shell.scene.background).toBeInstanceOf(THREE.Color);
 
+    // Validate 100% of registered interactive object IDs against src/data/*.ts
+    const gatheringIds = new Set(GATHERING_NODES_DATA.map((n) => n.id));
+    const cookingIds = new Set(COOKING_RECIPES_DATA.map((r) => r.id));
+    const smithingIds = new Set(SMITHING_RECIPES_DATA.map((r) => r.id));
+    const craftingIds = new Set(CRAFTING_RECIPES_DATA.map((r) => r.id));
+    const enemyIds = new Set(ENEMIES_DATA.map((e) => e.id));
+    const npcIds = new Set(NPCS_DATA.map((n) => n.id));
+    const shopIds = new Set(SHOPS_DATA.map((s) => s.id));
+
+    const catalog = shell.getInteractiveCatalog();
+    expect(catalog.length).toBeGreaterThan(10);
+
+    for (const item of catalog) {
+      if (item.type === 'gathering') {
+        expect(gatheringIds.has(item.id ?? ''), `Invalid gathering id: ${item.id}`).toBe(true);
+      } else if (item.type === 'cooking') {
+        expect(cookingIds.has(item.id ?? ''), `Invalid cooking id: ${item.id}`).toBe(true);
+      } else if (item.type === 'smithing') {
+        expect(smithingIds.has(item.id ?? ''), `Invalid smithing id: ${item.id}`).toBe(true);
+      } else if (item.type === 'crafting') {
+        expect(craftingIds.has(item.id ?? ''), `Invalid crafting id: ${item.id}`).toBe(true);
+      } else if (item.type === 'combat') {
+        expect(enemyIds.has(item.id ?? ''), `Invalid combat id: ${item.id}`).toBe(true);
+      } else if (item.type === 'npc') {
+        expect(npcIds.has(item.id ?? ''), `Invalid npc id: ${item.id}`).toBe(true);
+      } else if (item.type === 'shop') {
+        expect(shopIds.has(item.id ?? ''), `Invalid shop id: ${item.id}`).toBe(true);
+      }
+    }
+
     const engine = new GameEngine();
     shell.syncState(engine.state);
 
@@ -118,11 +190,48 @@ describe('Wave 2: SceneShell World, Atmospheric Lighting & Interactions', () => 
     expect(lastInteraction?.type).toBe('move');
     expect(lastInteraction?.targetPos.x).toBeCloseTo(3.5, 1);
 
-    // Render frame
+    // Test read-only helpers
+    const camState = shell.getCameraState();
+    expect(Number.isFinite(camState.yaw)).toBe(true);
+    const targets = shell.getInteractiveScreenTargets();
+    expect(targets.length).toBeGreaterThan(10);
+
+    // Render frame & resize
     shell.render(16.6);
     shell.resize();
 
     expect(() => shell.dispose()).not.toThrow();
     container.remove();
+  });
+});
+
+describe('Wave 2: HUD Audio Mute Toggle', () => {
+  it('toggles soundEffects mute state and updates button label and aria-pressed', () => {
+    soundEffects.setMuted(false);
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const hud = new HudController({
+      root,
+      engine: new GameEngine(),
+      storage: createMemoryStorage()
+    });
+
+    const btn = root.querySelector('button[data-action="toggle-audio"]') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    expect(btn.textContent?.trim()).toBe('SFX On');
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+
+    btn.click();
+    expect(soundEffects.isMutedState()).toBe(true);
+    expect(btn.textContent?.trim()).toBe('Muted');
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+
+    btn.click();
+    expect(soundEffects.isMutedState()).toBe(false);
+    expect(btn.textContent?.trim()).toBe('SFX On');
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+
+    hud.dispose();
+    root.remove();
   });
 });

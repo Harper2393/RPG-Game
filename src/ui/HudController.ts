@@ -91,6 +91,7 @@ export class HudController {
   private selectedInventorySlot: number | null = null;
   private activeDialogue: DialogueView | null = null;
   private statusMessage = '';
+  private stageHint: string | null = null;
   private lastAutoSaveTick = 0;
   private lastKillTotal = 0;
   private unsubscribe: (() => void) | null = null;
@@ -142,6 +143,7 @@ export class HudController {
           <div class="status-right">
             <span class="save-badge" data-role="save-badge"></span>
             <div class="status-actions">
+              <button type="button" class="btn-compact btn-audio" data-action="toggle-audio" aria-pressed="false">SFX On</button>
               <button type="button" class="btn-compact btn-primary" data-action="save">Save</button>
               <button type="button" class="btn-compact" data-action="load">Load</button>
               <button type="button" class="btn-compact btn-danger" data-action="reset">Reset</button>
@@ -245,6 +247,10 @@ export class HudController {
       if (!action) return;
 
       switch (action) {
+        case 'toggle-audio':
+          soundEffects.toggleMute();
+          this.syncAudioButton();
+          break;
         case 'save':
           this.handleSave();
           break;
@@ -516,6 +522,15 @@ export class HudController {
     }
   }
 
+  private syncAudioButton(): void {
+    const btn = this.root.querySelector('button[data-action="toggle-audio"]') as HTMLButtonElement | null;
+    if (!btn) return;
+    const muted = soundEffects.isMutedState();
+    btn.textContent = muted ? 'Muted' : 'SFX On';
+    btn.setAttribute('aria-pressed', String(muted));
+    btn.classList.toggle('is-muted', muted);
+  }
+
   private renderStatusBar(): void {
     const state = this.engine.state;
     const combatLevel = calculateCombatLevel(state.skills);
@@ -548,6 +563,7 @@ export class HudController {
         <span class="bar-text">${state.activeTask.kind === 'idle' ? 'Ready' : `${pct}%`}</span>
       </div>
     `;
+    this.syncAudioButton();
   }
 
   private renderStageOverlay(): void {
@@ -577,10 +593,15 @@ export class HudController {
       ${enemyCard}
     `;
 
-    this.stageBottomEl.innerHTML =
+    const hintText = this.stageHint ?? 'Tap to move • Drag to orbit';
+    const stopBtn =
       state.activeTask.kind !== 'idle'
         ? '<button type="button" class="btn-compact btn-danger" data-action="stop-task">Stop</button>'
         : '';
+    this.stageBottomEl.innerHTML = `
+      <span class="stage-hint-pill" data-role="stage-hint">${escapeHtml(hintText)}</span>
+      ${stopBtn}
+    `;
   }
 
   private renderActivityPanel(): void {
@@ -737,9 +758,13 @@ export class HudController {
       .join('');
 
     this.activityBodyEl.innerHTML = `
-      ${townSubBar}
-      <div class="activity-subrow">${shopTabs}</div>
-      <div class="shop-section-label">${escapeHtml(shop.name)} — Stock</div>
+      <div class="activity-subrow" data-role="town-subtabs">
+        <button type="button" class="btn-compact" data-action="town-sub" data-id="npcs">NPCs</button>
+        <button type="button" class="btn-compact is-active" data-action="town-sub" data-id="shops">Shops</button>
+        <span class="subrow-divider" aria-hidden="true"></span>
+        ${shopTabs}
+      </div>
+      <div class="shop-section-label">${escapeHtml(shop.name)}</div>
       <div class="action-grid" data-role="shop-buy-grid">${buyRows}</div>
       <div class="shop-section-label">Sell from Inventory</div>
       <div class="action-grid" data-role="shop-sell-grid">${sellRows || '<span class="inv-detail-desc">No sellable items in inventory.</span>'}</div>
@@ -978,6 +1003,20 @@ export class HudController {
     this.activeTownSubTab = 'shops';
     this.selectedShopId = shopId;
     this.renderActivityPanel();
+  }
+
+  public openArtisanTab(sub: ArtisanSubTab): void {
+    this.activeActivityTab = 'artisan';
+    this.activeArtisanSubTab = sub;
+    this.renderActivityPanel();
+  }
+
+  public setStageHint(text: string | null): void {
+    this.stageHint = text;
+    const pill = this.stageBottomEl.querySelector('[data-role="stage-hint"]');
+    if (pill) {
+      pill.textContent = text ?? 'Tap to move • Drag to orbit';
+    }
   }
 
   dispose(): void {

@@ -65,6 +65,7 @@ export class SoundEffects {
   public unlock(): void {
     const ctx = this.getContext();
     if (!ctx) return;
+    if (this.unlocked && ctx.state === 'running') return;
     if (ctx.state === 'suspended') {
       ctx.resume().then(() => {
         this.unlocked = true;
@@ -74,6 +75,10 @@ export class SoundEffects {
     } else {
       this.unlocked = true;
     }
+  }
+
+  public isUnlocked(): boolean {
+    return this.unlocked;
   }
 
   public setMuted(muted: boolean): void {

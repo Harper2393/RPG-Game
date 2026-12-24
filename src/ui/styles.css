@@ -107,26 +107,27 @@ button.btn-primary {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: max(4px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
-    max(4px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
-  gap: 5px;
+  padding: max(3px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-right))
+    max(3px, env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left));
+  gap: 4px;
   background-color: var(--stone-deep);
   overflow: hidden;
 }
 
 /* Top Status Bar */
 .status-bar {
-  height: 48px;
+  height: 38px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 8px;
+  gap: 6px;
+  padding: 2px 6px;
   background: var(--stone-panel);
   border: 1px solid var(--border-iron);
   border-bottom: 2px solid var(--border-brass);
   border-radius: 5px;
+  overflow: hidden;
 }
 
 .status-left,
@@ -134,7 +135,7 @@ button.btn-primary {
 .status-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -151,7 +152,7 @@ button.btn-primary {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 7px;
+  padding: 3px 6px;
   border-radius: 4px;
   background: var(--stone-surface);
   border: 1px solid var(--border-iron);
@@ -177,7 +178,7 @@ button.btn-primary {
 
 .bar-wrap {
   position: relative;
-  width: 96px;
+  width: 82px;
   height: 18px;
   background: #14100d;
   border: 1px solid var(--border-iron);
@@ -187,7 +188,7 @@ button.btn-primary {
 }
 
 .bar-wrap.task-bar {
-  width: 120px;
+  width: 96px;
 }
 
 .bar-fill {
@@ -235,18 +236,34 @@ button.btn-primary {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 140px;
+  max-width: 112px;
 }
 
 .status-actions {
   display: flex;
-  gap: 4px;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.status-actions button.btn-compact {
+  padding: 0 6px;
+  font-size: 10px;
+  min-height: 28px;
+}
+
+.btn-audio.is-muted {
+  background: #3d2828;
+  border-color: #7c3f3f;
+  color: #e8b3a8;
 }
 
 .save-badge {
   font-size: 10px;
   color: var(--parchment-dim);
   white-space: nowrap;
+  max-width: 68px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Main Landscape Layout */
@@ -254,8 +271,8 @@ button.btn-primary {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 292px;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) 258px;
+  gap: 5px;
 }
 
 .stage-column {
@@ -263,14 +280,14 @@ button.btn-primary {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 /* 3D Stage */
 .stage-viewport {
   position: relative;
   flex: 1;
-  min-height: 115px;
+  min-height: 120px;
   background: #231d17;
   border: 1px solid var(--border-iron);
   border-radius: 5px;
@@ -353,24 +370,44 @@ button.btn-primary {
 
 .stage-overlay-bottom {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  left: 5px;
+  right: 5px;
+  bottom: 5px;
   display: flex;
-  gap: 4px;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
   pointer-events: none;
 }
 
-.stage-overlay-bottom > * {
+.stage-overlay-bottom > button {
   pointer-events: auto;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 10px;
+}
+
+.stage-hint-pill {
+  pointer-events: none;
+  background: rgba(18, 14, 22, 0.72);
+  border: 1px solid rgba(158, 119, 56, 0.36);
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 9.5px;
+  color: rgba(239, 227, 204, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
 }
 
 /* Activity + Event Log Strip */
 .lower-strip {
-  height: 148px;
+  height: 132px;
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: 6px;
+  grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
+  gap: 5px;
   min-height: 0;
 }
 
@@ -388,7 +425,7 @@ button.btn-primary {
 .tab-row {
   display: flex;
   gap: 3px;
-  padding: 4px;
+  padding: 3px;
   background: var(--stone-surface);
   border-bottom: 1px solid var(--border-iron);
   flex-shrink: 0;
@@ -396,9 +433,9 @@ button.btn-primary {
 
 .tab-row button {
   flex: 1;
-  min-height: 36px;
+  min-height: 26px;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
 }
 
@@ -406,7 +443,7 @@ button.btn-primary {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: 4px;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -422,20 +459,44 @@ button.btn-primary {
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
+  min-height: 32px;
 }
 
 /* Activity Cards */
 .activity-subrow {
   display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  margin-bottom: 5px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.activity-subrow::-webkit-scrollbar {
+  display: none;
+}
+
+.activity-subrow button.btn-compact {
+  min-height: 22px;
+  padding: 0 5px;
+  font-size: 9.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.subrow-divider {
+  width: 1px;
+  height: 15px;
+  background: var(--border-iron);
+  margin: 0 2px;
+  flex-shrink: 0;
 }
 
 .action-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+  gap: 3px;
 }
 
 .action-card {
@@ -444,20 +505,27 @@ button.btn-primary {
   align-items: flex-start;
   justify-content: center;
   text-align: left;
-  padding: 4px 7px;
-  min-height: 38px;
-  gap: 1px;
+  padding: 3px 5px;
+  min-height: 30px;
+  gap: 0px;
 }
 
 .action-card-name {
   font-weight: 600;
   color: var(--parchment);
-  font-size: 11px;
+  font-size: 10px;
+  line-height: 1.1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .action-card-meta {
-  font-size: 9px;
+  font-size: 8.5px;
+  line-height: 1.1;
   color: var(--parchment-muted);
+  white-space: nowrap;
 }
 
 /* Event Log */
@@ -942,12 +1010,18 @@ button.btn-primary {
 
 .shop-section-label {
   font-family: var(--font-serif);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
   color: var(--brass-bright);
-  margin: 5px 0 3px;
+  margin: 2px 0 2px;
+  line-height: 1.1;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.action-card.shop-card {
+  min-height: 27px;
+  padding: 2px 5px;
 }
 
 .shop-card .shop-price {

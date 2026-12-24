@@ -1,11 +1,30 @@
 import './ui/styles.css';
 import { soundEffects } from './audio/SoundEffects';
+import {
+  COOKING_RECIPES_DATA,
+  CRAFTING_RECIPES_DATA,
+  SMITHING_RECIPES_DATA
+} from './data/skillsData';
+import { findBestTool } from './engine/equipment';
 import { GameEngine } from './engine/game';
+import { countItem, hasItems } from './engine/items';
 import { createMemoryStorage, loadGame } from './engine/persistence';
-import { StorageLike } from './engine/types';
+import { GameState, StorageLike } from './engine/types';
 import { lockLandscapeOrientation, watchOrientation } from './platform/orientation';
 import { SceneInteraction, SceneShell } from './renderer/SceneShell';
 import { HudController } from './ui/HudController';
+
+declare global {
+  interface Window {
+    __ELDORIA_DEBUG__?: {
+      getTargets: () => ReturnType<SceneShell['getInteractiveScreenTargets']>;
+      getCameraState: () => ReturnType<SceneShell['getCameraState']>;
+      getActiveTask: () => GameState['activeTask'];
+      getEventsCount: () => number;
+      getLocation: () => string;
+    };
+  }
+}
 
 function resolveBrowserStorage(): StorageLike {
   try {
@@ -21,9 +40,57 @@ function resolveBrowserStorage(): StorageLike {
   return createMemoryStorage();
 }
 
+function pickBestCookingRecipe(state: GameState, fallbackId: string): string {
+  const level = state.skills.cooking.level;
+  const available = COOKING_RECIPES_DATA.filter(
+    (r) => level >= r.levelReq && countItem(state.inventory, r.rawItemId) > 0
+  );
+  if (available.length > 0) {
+    return available[available.length - 1].id;
+  }
+  return fallbackId;
+}
+
+function pickBestSmithingRecipe(state: GameState, fallbackId: string): string {
+  const level = state.skills.smithing.level;
+  const available = SMITHING_RECIPES_DATA.filter(
+    (r) => level >= r.levelReq && hasItems(state.inventory, r.ingredients)
+  );
+  if (available.length > 0) {
+    return available[available.length - 1].id;
+  }
+  return fallbackId;
+}
+
+function pickBestCraftingRecipe(state: GameState, fallbackId: string): string {
+  const level = state.skills.crafting.level;
+  const available = CRAFTING_RECIPES_DATA.filter(
+    (r) =>
+      level >= r.levelReq &&
+      (!r.requiredTool || findBestTool(state, r.requiredTool) !== null) &&
+      hasItems(state.inventory, r.ingredients)
+  );
+  if (available.length > 0) {
+    return available[available.length - 1].id;
+  }
+  return fallbackId;
+}
+
 function bootstrap(): void {
   const root = document.getElementById('app');
   if (!root) return;
+
+  if (typeof document !== 'undefined' && !document.querySelector('link[rel="icon"]')) {
+    const icon = document.createElement('link');
+    icon.rel = 'icon';
+    icon.type = 'image/svg+xml';
+    icon.href =
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#251f1a"/><path d="M16 4l10 4v9c0 6-4.5 9.8-10 11-5.5-1.2-10-5-10-11V8l10-4z" fill="#c99a49" stroke="#fde047" stroke-width="1.5"/></svg>'
+      );
+    document.head.appendChild(icon);
+  }
 
   void lockLandscapeOrientation();
 
@@ -45,23 +112,31 @@ function bootstrap(): void {
         }
         break;
       case 'combat':
-        engine.startCombat(interaction.id ?? 'goblin_fighter');
+        engine.startCombat(interaction.id ?? 'field_rat');
         break;
-      case 'cooking':
-        engine.startCooking(interaction.id ?? 'cook_shrimp');
+      case 'cooking': {
+        hud.openArtisanTab('cooking');
+        const recipeId = pickBestCookingRecipe(engine.state, interaction.id ?? 'cook_shrimp');
+        engine.startCooking(recipeId);
         break;
-      case 'smithing':
-        engine.startSmithing(interaction.id ?? 'smith_bronze_bar');
+      }
+      case 'smithing': {
+        hud.openArtisanTab('smithing');
+        const recipeId = pickBestSmithingRecipe(engine.state, interaction.id ?? 'smelt_bronze_bar');
+        engine.startSmithing(recipeId);
         break;
-      case 'crafting':
-        if (interaction.id) {
-          engine.startCrafting(interaction.id);
-        }
+      }
+      case 'crafting': {
+        hud.openArtisanTab('crafting');
+        const recipeId = pickBestCraftingRecipe(engine.state, interaction.id ?? 'craft_arrow_shafts');
+        engine.startCrafting(recipeId);
+        break;
+      }
+      case 'shop':
+        hud.openTownShop(interaction.id ?? 'oakhaven_general');
         break;
       case 'npc':
-        if (interaction.id === 'greta') {
-          hud.openTownShop('shop_general');
-        } else if (interaction.id) {
+        if (interaction.id) {
           hud.openNpcDialogue(interaction.id);
         }
         break;
@@ -75,13 +150,24 @@ function bootstrap(): void {
     engine,
     storage,
     stageMount: (stageEl) => {
-      sceneShell = new SceneShell(stageEl, handleInteraction);
+      sceneShell = new SceneShell(stageEl, handleInteraction, {
+        onHoverChange: (label) => hud.setStageHint(label)
+      });
       sceneShell.syncState(engine.state);
     },
     onStateSync: (state) => {
       sceneShell?.syncState(state);
     }
   });
+
+  window.__ELDORIA_DEBUG__ = {
+    getTargets: () => sceneShell?.getInteractiveScreenTargets() ?? [],
+    getCameraState: () =>
+      sceneShell?.getCameraState() ?? { yaw: 0, pitch: 0, distance: 0, playerX: 0, playerZ: 0 },
+    getActiveTask: () => engine.state.activeTask,
+    getEventsCount: () => engine.state.events.length,
+    getLocation: () => engine.state.location
+  };
 
   if (loaded.recoveredFromError) {
     hud.handleSave(true);

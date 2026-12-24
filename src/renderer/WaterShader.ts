@@ -8,6 +8,9 @@ export interface WaterOptions {
   shallowColor?: string;
   foamColor?: string;
   sunColor?: string;
+  twilightColor?: string;
+  fogColor?: string;
+  fogDensity?: number;
   sunDirection?: THREE.Vector3;
 }
 
@@ -17,20 +20,30 @@ const WATER_VERTEX_SHADER = /* glsl */ `
   varying vec3 vNormal;
   varying float vElevation;
   varying vec3 vViewPosition;
+  varying vec2 vUv;
+  varying float vFogDepth;
 
   void main() {
     vec3 pos = position;
+    vUv = uv;
 
     // Multi-frequency sinusoidal wave displacement
-    float w1 = sin(pos.x * 1.5 + uTime * 2.2) * 0.06;
-    float w2 = cos(pos.z * 1.9 + uTime * 1.8) * 0.045;
-    float w3 = sin((pos.x + pos.z) * 2.4 + uTime * 2.6) * 0.025;
-    float elevation = w1 + w2 + w3;
+    float w1 = sin(pos.x * 1.45 + uTime * 2.0) * 0.05;
+    float w2 = cos(pos.z * 1.85 + uTime * 1.65) * 0.04;
+    float w3 = sin((pos.x + pos.z) * 2.4 + uTime * 2.4) * 0.022;
+    float w4 = cos((pos.x - pos.z * 1.2) * 3.1 - uTime * 1.4) * 0.012;
+    float elevation = w1 + w2 + w3 + w4;
     pos.y += elevation;
 
     // Analytical normal via partial derivatives
-    float ddx = 1.5 * cos(pos.x * 1.5 + uTime * 2.2) * 0.06 + 2.4 * cos((pos.x + pos.z) * 2.4 + uTime * 2.6) * 0.025;
-    float ddz = -1.9 * sin(pos.z * 1.9 + uTime * 1.8) * 0.045 + 2.4 * cos((pos.x + pos.z) * 2.4 + uTime * 2.6) * 0.025;
+    float ddx =
+      1.45 * cos(pos.x * 1.45 + uTime * 2.0) * 0.05 +
+      2.4 * cos((pos.x + pos.z) * 2.4 + uTime * 2.4) * 0.022 -
+      3.1 * sin((pos.x - pos.z * 1.2) * 3.1 - uTime * 1.4) * 0.012;
+    float ddz =
+      -1.85 * sin(pos.z * 1.85 + uTime * 1.65) * 0.04 +
+      2.4 * cos((pos.x + pos.z) * 2.4 + uTime * 2.4) * 0.022 +
+      3.72 * sin((pos.x - pos.z * 1.2) * 3.1 - uTime * 1.4) * 0.012;
     vec3 calcNormal = normalize(vec3(-ddx, 1.0, -ddz));
 
     vec4 worldPos = modelMatrix * vec4(pos, 1.0);
@@ -40,6 +53,7 @@ const WATER_VERTEX_SHADER = /* glsl */ `
 
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     vViewPosition = -mvPosition.xyz;
+    vFogDepth = -mvPosition.z;
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -50,47 +64,76 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFoamColor;
   uniform vec3 uSunDirection;
   uniform vec3 uSunColor;
+  uniform vec3 uTwilightColor;
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
   uniform float uTime;
 
   varying vec3 vWorldPosition;
   varying vec3 vNormal;
   varying float vElevation;
   varying vec3 vViewPosition;
+  varying vec2 vUv;
+  varying float vFogDepth;
 
   void main() {
     vec3 norm = normalize(vNormal);
     vec3 viewDir = normalize(vViewPosition);
     vec3 sunDir = normalize(uSunDirection);
 
-    // Depth-based color gradient
-    float depthMix = smoothstep(-0.07, 0.08, vElevation);
+    // Organic elliptical radial shoreline mask (prevents rectangular corner edges on grass bank)
+    float radial = length((vUv - 0.5) * 2.0);
+    float shoreFactor = smoothstep(0.42, 0.96, radial);
+
+    // Depth-based color gradient (shallower near borders and wave crests)
+    float depthMix = clamp(smoothstep(-0.08, 0.08, vElevation) * 0.62 + shoreFactor * 0.58, 0.0, 1.0);
     vec3 waterColor = mix(uDeepColor, uShallowColor, depthMix);
 
-    // Blinn-Phong specular glint
+    // Dual-lattice FFX Macalania bioluminescent caustic shimmer
+    float c1 = sin(vWorldPosition.x * 4.2 + uTime * 1.45) * cos(vWorldPosition.z * 4.6 - uTime * 1.25);
+    float c2 = cos((vWorldPosition.x + vWorldPosition.z * 0.8) * 5.8 - uTime * 1.8) *
+               sin((vWorldPosition.z - vWorldPosition.x * 0.7) * 5.2 + uTime * 1.55);
+    float caustic = pow(max(0.0, c1 * 0.5 + c2 * 0.5 + 0.16), 2.1);
+    waterColor += mix(uShallowColor, uFoamColor, 0.38) * caustic * (0.16 + shoreFactor * 0.14);
+
+    // Cool twilight Fresnel sky reflection mixed with shallow aqua
+    float fresnel = pow(1.0 - max(dot(norm, viewDir), 0.0), 2.8);
+    vec3 skyReflect = mix(uTwilightColor, uShallowColor, 0.36);
+    waterColor = mix(waterColor, skyReflect, clamp(fresnel * 0.5, 0.0, 0.58));
+
+    // Warm golden Blinn-Phong sun specular track
     vec3 halfVec = normalize(sunDir + viewDir);
     float specAngle = max(dot(norm, halfVec), 0.0);
-    float spec = pow(specAngle, 40.0);
-    vec3 specular = uSunColor * spec * 0.95;
+    float spec = pow(specAngle, 48.0);
+    float specBroad = pow(specAngle, 12.0);
+    vec3 specular = uSunColor * (spec * 1.18 + specBroad * 0.14);
 
-    // Foam on wave crests
-    float foamMix = smoothstep(0.05, 0.11, vElevation);
-    waterColor = mix(waterColor, uFoamColor, foamMix * 0.65);
+    // Wave-crest foam + gentle animated elliptical shoreline foam ring
+    float crestFoam = smoothstep(0.045, 0.105, vElevation) * 0.55;
+    float angle = atan(vUv.y - 0.5, vUv.x - 0.5);
+    float wavePulse = 0.045 * sin(uTime * 2.1 + angle * 5.0);
+    float shoreRing = smoothstep(0.76 + wavePulse, 0.90 + wavePulse, radial) *
+                      (1.0 - smoothstep(0.95, 1.0, radial));
+    float innerRipple = smoothstep(0.62 + wavePulse * 0.6, 0.67 + wavePulse * 0.6, radial) *
+                        (1.0 - smoothstep(0.67 + wavePulse * 0.6, 0.72 + wavePulse * 0.6, radial));
+    float foamMix = clamp(crestFoam + shoreRing * 0.78 + innerRipple * 0.24, 0.0, 1.0);
+    waterColor = mix(waterColor, uFoamColor, foamMix * 0.7);
 
-    // Fresnel rim sheen
-    float fresnel = pow(1.0 - max(dot(norm, viewDir), 0.0), 3.0);
-    waterColor += uShallowColor * fresnel * 0.28;
+    vec3 finalColor = waterColor + specular;
 
-    // Shimmer caustic sparkle
-    float shimmer = sin(vWorldPosition.x * 6.0 + uTime * 2.8) * cos(vWorldPosition.z * 6.0 + uTime * 2.2);
-    waterColor += uSunColor * max(0.0, shimmer) * 0.06;
+    // Exact THREE.FogExp2 exponential distance fog integration
+    float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
+    finalColor = mix(finalColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-    gl_FragColor = vec4(waterColor + specular, 0.92);
+    float edgeFade = 1.0 - smoothstep(0.88, 1.0, radial);
+    float alpha = mix(0.9, 0.0, 1.0 - edgeFade);
+    gl_FragColor = vec4(finalColor, alpha);
   }
 `;
 
 export class WaterMesh extends THREE.Mesh {
   public override material: THREE.ShaderMaterial;
-  private readonly defaultSunDir = new THREE.Vector3(12, 16, 10).normalize();
+  private readonly defaultSunDir = new THREE.Vector3(14, 15, 9).normalize();
 
   constructor(options: WaterOptions = {}) {
     const width = options.width ?? 6.0;
@@ -100,16 +143,22 @@ export class WaterMesh extends THREE.Mesh {
     const geometry = new THREE.PlaneGeometry(width, depth, segments, segments);
     geometry.rotateX(-Math.PI / 2);
 
+    const defaultSunDir = new THREE.Vector3(14, 15, 9).normalize();
+    const resolvedSunDir = (options.sunDirection ?? defaultSunDir).clone().normalize();
+
     const material = new THREE.ShaderMaterial({
       vertexShader: WATER_VERTEX_SHADER,
       fragmentShader: WATER_FRAGMENT_SHADER,
       uniforms: {
         uTime: { value: 0 },
-        uDeepColor: { value: new THREE.Color(options.deepColor ?? '#134e6f') },
+        uDeepColor: { value: new THREE.Color(options.deepColor ?? '#103b57') },
         uShallowColor: { value: new THREE.Color(options.shallowColor ?? '#22d3ee') },
-        uFoamColor: { value: new THREE.Color(options.foamColor ?? '#e0f7fa') },
-        uSunColor: { value: new THREE.Color(options.sunColor ?? '#ffd79a') },
-        uSunDirection: { value: (options.sunDirection ?? new THREE.Vector3(12, 16, 10)).clone().normalize() }
+        uFoamColor: { value: new THREE.Color(options.foamColor ?? '#d4f1f4') },
+        uSunColor: { value: new THREE.Color(options.sunColor ?? '#ffd28a') },
+        uTwilightColor: { value: new THREE.Color(options.twilightColor ?? '#4c3b78') },
+        uFogColor: { value: new THREE.Color(options.fogColor ?? '#281e2d') },
+        uFogDensity: { value: options.fogDensity ?? 0.024 },
+        uSunDirection: { value: resolvedSunDir }
       },
       transparent: true,
       side: THREE.DoubleSide,
@@ -118,6 +167,10 @@ export class WaterMesh extends THREE.Mesh {
 
     super(geometry, material);
     this.material = material;
+  }
+
+  public getDefaultSunDirection(): THREE.Vector3 {
+    return this.defaultSunDir.clone();
   }
 
   public update(deltaSeconds: number): void {
