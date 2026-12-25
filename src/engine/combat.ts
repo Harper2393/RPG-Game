@@ -20,6 +20,7 @@ export const EAT_COOLDOWN_TICKS = 3;
 export const POTION_COOLDOWN_TICKS = 3;
 export const BOOST_DECAY_INTERVAL_TICKS = 25;
 export const ENEMY_RESPAWN_TICKS = 3;
+export const ENEMY_REGEN_INTERVAL_TICKS = 6;
 export const GROUND_LOOT_DESPAWN_TICKS = 200;
 export const MAX_GROUND_LOOT = 32;
 
@@ -237,19 +238,45 @@ export function drinkPotion(state: GameState, slotIndex: number): DrinkResult {
   return { ok: true, healed, newHp: state.currentHp, boostsApplied };
 }
 
-export function startCombat(state: GameState, enemyId: string): { ok: boolean; reason?: string } {
+export function startCombat(
+  state: GameState,
+  enemyId: string,
+  spawnId?: string
+): { ok: boolean; reason?: string } {
   const enemy = getEnemyDef(enemyId);
   if (!enemy) {
     return { ok: false, reason: `Unknown enemy: ${enemyId}` };
   }
   state.location = enemy.location;
+
+  if (!state.worldEnemies) {
+    state.worldEnemies = {};
+  }
+  const key = spawnId ?? enemyId;
+  let worldEnemy = state.worldEnemies[key] ?? state.worldEnemies[enemyId];
+  if (!worldEnemy || worldEnemy.currentHp <= 0) {
+    worldEnemy = {
+      enemyId: enemy.id,
+      currentHp: enemy.maxHp,
+      maxHp: enemy.maxHp,
+      inCombat: true
+    };
+    state.worldEnemies[key] = worldEnemy;
+    if (spawnId) {
+      state.worldEnemies[enemyId] = worldEnemy;
+    }
+  } else {
+    worldEnemy.inCombat = true;
+  }
+
   state.combat = {
     enemyId: enemy.id,
-    enemyHp: enemy.maxHp,
+    enemyHp: worldEnemy.currentHp,
     enemyMaxHp: enemy.maxHp,
     playerCooldownTicks: 1,
     enemyCooldownTicks: 2,
-    respawnDelayTicks: 0
+    respawnDelayTicks: 0,
+    spawnId
   };
   state.activeTask = {
     kind: 'combat',
@@ -263,6 +290,14 @@ export function startCombat(state: GameState, enemyId: string): { ok: boolean; r
 
 export function stopActiveTask(state: GameState): void {
   if (state.activeTask.kind !== 'idle' || state.combat !== null) {
+    if (state.combat && state.worldEnemies) {
+      const key = state.combat.spawnId ?? state.combat.enemyId;
+      const we = state.worldEnemies[key] ?? state.worldEnemies[state.combat.enemyId];
+      if (we) {
+        we.currentHp = state.combat.enemyHp;
+        we.inCombat = false;
+      }
+    }
     state.activeTask = { kind: 'idle' };
     state.combat = null;
     logEvent(state, 'info', 'Stopped current activity.');
@@ -496,6 +531,18 @@ function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
 
   refreshQuestAutoSteps(state);
 
+  if (state.worldEnemies) {
+    const key = state.combat?.spawnId ?? enemy.id;
+    if (state.worldEnemies[key]) {
+      state.worldEnemies[key].currentHp = 0;
+      state.worldEnemies[key].inCombat = false;
+    }
+    if (state.worldEnemies[enemy.id]) {
+      state.worldEnemies[enemy.id].currentHp = 0;
+      state.worldEnemies[enemy.id].inCombat = false;
+    }
+  }
+
   if (state.combat) {
     state.combat.enemyHp = 0;
     state.combat.respawnDelayTicks = ENEMY_RESPAWN_TICKS;
@@ -637,6 +684,15 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
 
   if (hit && damage > 0) {
     state.combat!.enemyHp = Math.max(0, state.combat!.enemyHp - damage);
+    if (state.worldEnemies) {
+      const key = state.combat!.spawnId ?? state.combat!.enemyId;
+      if (state.worldEnemies[key]) {
+        state.worldEnemies[key].currentHp = state.combat!.enemyHp;
+      }
+      if (state.worldEnemies[state.combat!.enemyId]) {
+        state.worldEnemies[state.combat!.enemyId].currentHp = state.combat!.enemyHp;
+      }
+    }
     state.stats.totalDamageDealt += damage;
     logEvent(
       state,
@@ -743,6 +799,17 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
     state.activeTask.ticksRequired = ENEMY_RESPAWN_TICKS;
     if (state.combat.respawnDelayTicks <= 0) {
       state.combat.enemyHp = enemy.maxHp;
+      if (state.worldEnemies) {
+        const key = state.combat.spawnId ?? enemy.id;
+        if (state.worldEnemies[key]) {
+          state.worldEnemies[key].currentHp = enemy.maxHp;
+          state.worldEnemies[key].inCombat = true;
+        }
+        if (state.worldEnemies[enemy.id]) {
+          state.worldEnemies[enemy.id].currentHp = enemy.maxHp;
+          state.worldEnemies[enemy.id].inCombat = true;
+        }
+      }
       state.combat.playerCooldownTicks = 1;
       state.combat.enemyCooldownTicks = 2;
       logEvent(state, 'combat', `A fresh ${enemy.name} approaches.`);
@@ -765,5 +832,32 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
   if (state.combat && state.combat.enemyCooldownTicks <= 0 && state.combat.enemyHp > 0) {
     state.combat.enemyCooldownTicks = enemy.attackSpeedTicks;
     performEnemyAttack(state, enemy, rng);
+  }
+}
+
+/**
+ * Regenerates 1 HP every 6 game ticks (3.6s) for each out-of-combat world enemy
+ * until they reach their maximum HP.
+ */
+export function stepEnemyRegeneration(state: GameState): void {
+  if (!state.worldEnemies) return;
+  const activeEnemyId =
+    state.activeTask.kind === 'combat' && state.combat ? state.combat.enemyId : null;
+  const activeSpawnId =
+    state.activeTask.kind === 'combat' && state.combat ? state.combat.spawnId : null;
+
+  for (const [key, enemyState] of Object.entries(state.worldEnemies)) {
+    if (activeEnemyId && (key === activeEnemyId || enemyState.enemyId === activeEnemyId)) {
+      continue;
+    }
+    if (activeSpawnId && key === activeSpawnId) {
+      continue;
+    }
+    if (enemyState.inCombat) {
+      continue;
+    }
+    if (enemyState.currentHp > 0 && enemyState.currentHp < enemyState.maxHp) {
+      enemyState.currentHp = Math.min(enemyState.maxHp, enemyState.currentHp + 1);
+    }
   }
 }

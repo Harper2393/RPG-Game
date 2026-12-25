@@ -2,7 +2,12 @@ import { QUESTS_DATA } from '../data/questsData';
 import { SPELLS_DATA } from '../data/skillsData';
 import { createEmptyEquipment } from './equipment';
 import { INVENTORY_SIZE, createEmptyInventory, isValidItemId } from './items';
-import { DEFAULT_CHARACTER_APPEARANCE, createInitialGameState, createInitialQuests } from './state';
+import {
+  DEFAULT_CHARACTER_APPEARANCE,
+  createInitialGameState,
+  createInitialQuests,
+  createInitialWorldEnemies
+} from './state';
 import {
   ALL_SKILLS,
   BOOSTABLE_SKILLS,
@@ -18,7 +23,8 @@ import {
   SkillBoostsMap,
   SpellId,
   StarterClass,
-  StorageLike
+  StorageLike,
+  WorldEnemyState
 } from './types';
 import { MAX_XP, createEmptySkillBoosts, levelForXp } from './xp';
 
@@ -72,6 +78,7 @@ export interface SavePayloadV1 {
   autoRetaliate?: boolean;
   inventory: (InventorySlot | null)[];
   equipment: GameState['equipment'];
+  worldEnemies?: Record<string, WorldEnemyState>;
   quests: Record<string, QuestProgressState>;
   killCounts: Record<string, number>;
   stats: GameState['stats'];
@@ -132,6 +139,7 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
       slot ? { itemId: slot.itemId, quantity: slot.quantity } : null
     ),
     equipment: structuredClone(state.equipment),
+    worldEnemies: structuredClone(state.worldEnemies ?? {}),
     quests: structuredClone(state.quests),
     killCounts: { ...state.killCounts },
     stats: { ...state.stats }
@@ -371,6 +379,25 @@ export function validateSaveData(raw: unknown):
       ? raw.characterCreated
       : raw.playerName.trim().toLowerCase() !== 'alden';
 
+  const worldEnemies: Record<string, WorldEnemyState> = {};
+  if (raw.worldEnemies !== undefined && isPlainObject(raw.worldEnemies)) {
+    for (const [key, val] of Object.entries(raw.worldEnemies)) {
+      if (
+        isPlainObject(val) &&
+        typeof val.enemyId === 'string' &&
+        typeof val.currentHp === 'number' &&
+        typeof val.maxHp === 'number'
+      ) {
+        worldEnemies[key] = {
+          enemyId: val.enemyId,
+          currentHp: Math.max(0, Math.min(val.maxHp, Math.floor(val.currentHp))),
+          maxHp: Math.floor(val.maxHp),
+          inCombat: false
+        };
+      }
+    }
+  }
+
   return {
     ok: true,
     payload: {
@@ -390,6 +417,7 @@ export function validateSaveData(raw: unknown):
       autoRetaliate: base.autoRetaliate,
       inventory,
       equipment,
+      worldEnemies: Object.keys(worldEnemies).length > 0 ? worldEnemies : undefined,
       quests,
       killCounts,
       stats
@@ -470,6 +498,10 @@ export function loadGame(storage: StorageLike): LoadResult {
   fresh.autoRetaliate = p.autoRetaliate ?? true;
   fresh.inventory = p.inventory;
   fresh.equipment = p.equipment;
+  fresh.worldEnemies =
+    p.worldEnemies && Object.keys(p.worldEnemies).length > 0
+      ? p.worldEnemies
+      : createInitialWorldEnemies();
   fresh.quests = p.quests;
   fresh.killCounts = p.killCounts;
   fresh.stats = p.stats;

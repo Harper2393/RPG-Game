@@ -36,6 +36,10 @@ declare global {
       getAppearance: () => GameState['appearance'];
       getStarterClass: () => GameState['starterClass'];
       isCharacterCreated: () => boolean;
+      getState: () => GameState;
+      getMonsters: () => ReturnType<SceneShell['getMonsters']>;
+      getMonsterInstance: (spawnId: string) => ReturnType<SceneShell['getMonsterInstance']>;
+      isContextMenuOpen: () => boolean;
     };
   }
 }
@@ -126,7 +130,7 @@ function bootstrap(): void {
         }
         break;
       case 'combat':
-        engine.startCombat(interaction.id ?? 'field_rat');
+        engine.startCombat(interaction.id ?? 'field_rat', interaction.spawnId);
         break;
       case 'loot':
         if (interaction.lootId !== undefined) {
@@ -223,7 +227,11 @@ function bootstrap(): void {
     setFocusMode: (mode, npcId, immediate) => sceneShell?.setCameraFocusMode(mode, npcId, immediate),
     getAppearance: () => ({ ...engine.state.appearance }),
     getStarterClass: () => engine.state.starterClass,
-    isCharacterCreated: () => engine.state.characterCreated
+    isCharacterCreated: () => engine.state.characterCreated,
+    getState: () => engine.state,
+    getMonsters: () => sceneShell?.getMonsters() ?? [],
+    getMonsterInstance: (spawnId: string) => sceneShell?.getMonsterInstance(spawnId),
+    isContextMenuOpen: () => sceneShell?.isContextMenuOpen() ?? false
   };
 
   if (loaded.recoveredFromError) {

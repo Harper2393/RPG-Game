@@ -1,7 +1,8 @@
+import { ENEMIES_DATA } from '../data/enemiesData';
 import { QUESTS_DATA } from '../data/questsData';
 import { createEmptyEquipment } from './equipment';
 import { addItem, createEmptyInventory, logEvent } from './items';
-import { CharacterAppearance, GameState, QuestProgressState } from './types';
+import { CharacterAppearance, GameState, QuestProgressState, WorldEnemyState } from './types';
 import { createEmptySkillBoosts, createInitialSkills } from './xp';
 
 export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
@@ -12,6 +13,19 @@ export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   tunicColor: '#2d5a36',
   capeColor: '#7c1d26'
 };
+
+export function createInitialWorldEnemies(): Record<string, WorldEnemyState> {
+  const map: Record<string, WorldEnemyState> = {};
+  for (const enemy of ENEMIES_DATA) {
+    map[enemy.id] = {
+      enemyId: enemy.id,
+      currentHp: enemy.maxHp,
+      maxHp: enemy.maxHp,
+      inCombat: false
+    };
+  }
+  return map;
+}
 
 export function createInitialQuests(): Record<string, QuestProgressState> {
   const quests: Record<string, QuestProgressState> = {};
@@ -70,6 +84,7 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
     nextLootId: 1,
     activeTask: { kind: 'idle' },
     combat: null,
+    worldEnemies: createInitialWorldEnemies(),
     quests: createInitialQuests(),
     killCounts: {},
     stats: {

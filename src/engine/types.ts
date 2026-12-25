@@ -198,6 +198,7 @@ export interface ActiveCombatState {
   playerCooldownTicks: number;
   enemyCooldownTicks: number;
   respawnDelayTicks: number;
+  spawnId?: string;
 }
 
 export type GatheringSkillNodeKind = 'woodcutting' | 'mining' | 'fishing';
@@ -416,6 +417,13 @@ export interface CharacterAppearance {
   skinColor: string;
 }
 
+export interface WorldEnemyState {
+  enemyId: string;
+  currentHp: number;
+  maxHp: number;
+  inCombat?: boolean;
+}
+
 export interface GameState {
   playerName: string;
   appearance: CharacterAppearance;
@@ -437,6 +445,7 @@ export interface GameState {
   nextLootId: number;
   activeTask: ActiveTask;
   combat: ActiveCombatState | null;
+  worldEnemies: Record<string, WorldEnemyState>;
   quests: Record<string, QuestProgressState>;
   killCounts: Record<string, number>;
   stats: GameStats;

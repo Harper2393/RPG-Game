@@ -142,6 +142,15 @@ export class DOMElement {
     return null;
   }
 
+  contains(other: any): boolean {
+    let current: DOMElement | null = other;
+    while (current) {
+      if (current === this) return true;
+      current = current.parentNode;
+    }
+    return false;
+  }
+
   querySelector(selector: string): DOMElement | null {
     return querySelectorInternal(this, selector);
   }

@@ -11,6 +11,7 @@ import {
 } from './artisan';
 import {
   BOOST_DECAY_INTERVAL_TICKS,
+  ENEMY_REGEN_INTERVAL_TICKS,
   GROUND_LOOT_DESPAWN_TICKS,
   MAX_GROUND_LOOT,
   TICK_MS,
@@ -23,6 +24,7 @@ import {
   setSelectedSpell,
   startCombat,
   stepCombatTick,
+  stepEnemyRegeneration,
   stopActiveTask,
   triggerEnemyAggro
 } from './combat';
@@ -101,6 +103,9 @@ export class GameEngine {
       if (this.state.tickCount % BOOST_DECAY_INTERVAL_TICKS === 0) {
         decaySkillBoosts(this.state);
       }
+      if (this.state.tickCount % ENEMY_REGEN_INTERVAL_TICKS === 0) {
+        stepEnemyRegeneration(this.state);
+      }
 
       switch (this.state.activeTask.kind) {
         case 'combat':
@@ -156,8 +161,8 @@ export class GameEngine {
     return Math.max(0, Math.min(1, task.ticksElapsed / task.ticksRequired));
   }
 
-  startCombat(enemyId: string) {
-    const res = startCombat(this.state, enemyId);
+  startCombat(enemyId: string, spawnId?: string) {
+    const res = startCombat(this.state, enemyId, spawnId);
     this.emit();
     return res;
   }

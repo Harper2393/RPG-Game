@@ -821,7 +821,40 @@ button.btn-danger {
   background: var(--stone-surface);
   border: 1px solid var(--border-iron);
   border-radius: 4px;
-  padding: 4px 5px;
+  padding: 3px 5px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  transition: border-color 0.15s, background-color 0.15s;
+  user-select: none;
+}
+
+.skill-row:hover {
+  background: #2a2228;
+  border-color: var(--brass-bright);
+}
+
+.skill-row:active {
+  background: #20181e;
+}
+
+.skill-icon-cell {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.skill-content-cell {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -830,12 +863,39 @@ button.btn-danger {
 .skill-row-top {
   display: flex;
   justify-content: space-between;
-  font-size: 9.5px;
+  align-items: center;
+  font-size: 9px;
+  line-height: 1.1;
 }
 
 .skill-name {
   text-transform: capitalize;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skill-level-badge {
+  font-weight: 700;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.skill-lvl-cur {
+  color: var(--brass-bright);
+}
+
+.skill-lvl-slash {
+  color: var(--text-dim, #71717a);
+  font-size: 8px;
+}
+
+.skill-lvl-max {
+  color: var(--text-muted);
+  font-size: 8.5px;
 }
 
 .skill-level {
@@ -845,11 +905,11 @@ button.btn-danger {
 
 .skill-boost {
   color: #86efac;
-  font-size: 8.5px;
+  font-size: 8px;
 }
 
 .skill-bar-track {
-  height: 4px;
+  height: 3.5px;
   background: #141016;
   border-radius: 2px;
   overflow: hidden;
@@ -1283,3 +1343,260 @@ button.btn-danger {
     display: flex;
   }
 }
+
+/* =========================================================================
+   OSRS Clickable Skill Guide Modal
+   ========================================================================= */
+.skill-guide-panel {
+  max-width: 620px;
+  width: 94%;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(22, 17, 24, 0.98);
+  border: 2px solid var(--border-gold);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.85);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.skill-guide-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, #2b2229 0%, #1a141b 100%);
+  border-bottom: 2px solid var(--border-gold);
+  flex-shrink: 0;
+}
+
+.skill-guide-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.guide-header-icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.guide-header-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.guide-tagline {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.btn-guide-back {
+  font-size: 11px;
+  padding: 4px 10px;
+  background: #3b2c32;
+  border-color: var(--border-gold);
+  color: #fef08a;
+  cursor: pointer;
+}
+
+.btn-guide-back:hover {
+  background: #4e3a43;
+}
+
+.skill-guide-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border-bottom: 1px solid var(--border-iron);
+  flex-shrink: 0;
+}
+
+.guide-stat-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.stat-box-label {
+  font-size: 9px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.stat-box-value {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brass-bright);
+}
+
+.skill-guide-body {
+  overflow-y: auto;
+  max-height: 55vh;
+  padding: 0;
+}
+
+.skill-guide-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.skill-guide-table th {
+  position: sticky;
+  top: 0;
+  background: #19131a;
+  color: #d4d4d8;
+  padding: 6px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-iron);
+  font-weight: 600;
+  font-size: 10px;
+  z-index: 2;
+  letter-spacing: 0.3px;
+}
+
+.skill-guide-table td {
+  padding: 5px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  vertical-align: middle;
+}
+
+.guide-table-row:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.guide-table-row.is-locked {
+  opacity: 0.65;
+}
+
+.guide-table-row.is-unlocked {
+  opacity: 1;
+}
+
+.guide-col-lvl {
+  width: 44px;
+  text-align: center;
+}
+
+.guide-lvl-badge {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-weight: 700;
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.guide-lvl-badge.badge-unlocked {
+  background: #14532d;
+  color: #86efac;
+  border: 1px solid #16a34a;
+}
+
+.guide-lvl-badge.badge-locked {
+  background: #27272a;
+  color: #a1a1aa;
+  border: 1px solid #3f3f46;
+}
+
+.guide-entry-title {
+  font-weight: 600;
+  color: #f4f4f5;
+}
+
+.guide-entry-desc {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+.guide-cat-pill {
+  display: inline-block;
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(180, 83, 9, 0.2);
+  color: #fde047;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  white-space: nowrap;
+}
+
+.guide-xp-text {
+  font-weight: 600;
+  color: #38bdf8;
+  font-size: 10.5px;
+}
+
+.guide-req-text {
+  font-size: 9px;
+  color: #a1a1aa;
+  margin-top: 1px;
+}
+
+/* =========================================================================
+   OSRS Classic Right-Click / Long-Press Context Menu ("Choose Option")
+   ========================================================================= */
+.osrs-context-menu {
+  position: absolute;
+  z-index: 950;
+  min-width: 175px;
+  max-width: 280px;
+  background: rgba(26, 21, 16, 0.94);
+  border: 2px solid #5d5245;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.85), inset 0 0 0 1px #2a231b;
+  border-radius: 2px;
+  user-select: none;
+  font-family: system-ui, -apple-system, sans-serif;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.context-menu-header {
+  background: linear-gradient(180deg, #3d352b 0%, #28221b 100%);
+  color: #e2d6b5;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-bottom: 1px solid #5d5245;
+  letter-spacing: 0.4px;
+}
+
+.context-menu-row {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #ffffff;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.35;
+  transition: background-color 0.08s;
+  box-sizing: border-box;
+}
+
+.context-menu-row:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.context-menu-row:active {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.context-menu-row.is-cancel {
+  color: #fca5a5;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+

@@ -11,6 +11,7 @@ import {
   getGatheringNodeDef,
   getSmithingRecipeDef
 } from '../data/skillsData';
+import { getSkillGuide } from '../data/skillGuidesData';
 import { getEquipmentBonuses } from '../engine/equipment';
 import { GameEngine } from '../engine/game';
 import { countItem, getItemDef } from '../engine/items';
@@ -26,12 +27,14 @@ import {
   GameState,
   HairStyle,
   HeadgearStyle,
+  SkillId,
   SpellId,
   StarterClass,
   StorageLike
 } from '../engine/types';
 import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp';
 import { isPortraitViewport } from '../platform/orientation';
+import { getSkillIconSvg } from './skillIcons';
 
 export type RightPanelTab =
   | 'combat'
@@ -195,6 +198,7 @@ export class HudController {
   private selectedInventorySlot: number | null = null;
   private activeDialogue: DialogueView | null = null;
   private activeStationModal: ArtisanSubTab | null = null;
+  private activeSkillGuideModal: SkillId | null = null;
   private isShopModalOpen = false;
   private isCharacterCreationOpen = false;
   private draftHeroName = '';
@@ -378,7 +382,14 @@ export class HudController {
     this.root.addEventListener('change', handleSliderInput);
 
     this.root.addEventListener('click', (event) => {
-      const target = (event.target as HTMLElement | null)?.closest('button');
+      const clickEl = event.target as HTMLElement | null;
+      if (clickEl && clickEl.classList.contains('modal-backdrop')) {
+        if (this.activeSkillGuideModal) {
+          this.closeSkillGuide();
+          return;
+        }
+      }
+      const target = clickEl?.closest('button');
       if (!target) return;
       soundEffects.playUiClick();
 
@@ -627,10 +638,24 @@ export class HudController {
           }
           break;
         }
+        case 'open-skill-guide': {
+          const skillId = (target.getAttribute('data-id') ||
+            target.getAttribute('data-skill') ||
+            target.closest('.skill-row')?.getAttribute('data-skill')) as SkillId | null;
+          if (skillId && ALL_SKILLS.includes(skillId)) {
+            this.openSkillGuide(skillId);
+          }
+          break;
+        }
+        case 'close-skill-guide': {
+          this.closeSkillGuide();
+          break;
+        }
         case 'close-modal': {
           const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
           this.activeDialogue = null;
           this.activeStationModal = null;
+          this.activeSkillGuideModal = null;
           this.isShopModalOpen = false;
           this.isCharacterCreationOpen = false;
           this.charCreateNote = '';
@@ -1155,17 +1180,25 @@ export class HudController {
       const pct = Math.round(levelProgress(s.xp) * 100);
       const next = Math.ceil(xpToNextLevel(s.xp));
       const boost = BOOSTABLE_SET.has(skillId) ? state.skillBoosts[skillId as BoostableSkillId] : 0;
+      const effLevel = s.level + boost;
       const boostLabel = boost !== 0 ? ` <span class="skill-boost">(${boost > 0 ? `+${boost}` : boost})</span>` : '';
+      const svgIcon = getSkillIconSvg(skillId);
+      const skillNameCap = skillId.charAt(0).toUpperCase() + skillId.slice(1);
       return `
-        <div class="skill-row" data-skill="${skillId}" title="${Math.floor(s.xp).toLocaleString()} XP (${s.level >= 99 ? 'MAX' : `${next.toLocaleString()} to next`})">
-          <div class="skill-row-top">
-            <span class="skill-name">${escapeHtml(skillId)}</span>
-            <span class="skill-level">${s.level}${boostLabel}</span>
+        <button type="button" class="skill-row" data-skill="${skillId}" data-action="open-skill-guide" data-id="${skillId}" title="${escapeHtml(skillNameCap)}: Level ${s.level}${boostLabel} — ${Math.floor(s.xp).toLocaleString()} XP (${s.level >= 99 ? 'MAX' : `${next.toLocaleString()} to next`}) — Click to view Skill Guide">
+          <div class="skill-icon-cell">${svgIcon}</div>
+          <div class="skill-content-cell">
+            <div class="skill-row-top">
+              <span class="skill-name">${escapeHtml(skillId)}</span>
+              <div class="skill-level-badge">
+                <span class="skill-lvl-cur">${effLevel}</span><span class="skill-lvl-slash">/</span><span class="skill-lvl-max">99</span>${boostLabel}
+              </div>
+            </div>
+            <div class="skill-bar-track">
+              <div class="skill-bar-fill" style="width:${pct}%"></div>
+            </div>
           </div>
-          <div class="skill-bar-track">
-            <div class="skill-bar-fill" style="width:${pct}%"></div>
-          </div>
-        </div>
+        </button>
       `;
     }).join('');
     this.rightBodyEl.innerHTML = `<div class="skills-grid" data-panel="skills">${rows}</div>`;
@@ -1488,12 +1521,114 @@ export class HudController {
       return;
     }
 
+    if (this.activeSkillGuideModal) {
+      const guide = getSkillGuide(this.activeSkillGuideModal);
+      if (guide) {
+        const state = this.engine.state;
+        const s = state.skills[guide.skillId];
+        const boost = BOOSTABLE_SET.has(guide.skillId)
+          ? state.skillBoosts[guide.skillId as BoostableSkillId]
+          : 0;
+        const effLevel = s.level + boost;
+        const boostStr = boost !== 0 ? ` (${boost > 0 ? `+${boost}` : boost})` : '';
+        const nextXp = Math.ceil(xpToNextLevel(s.xp));
+
+        const rows = guide.entries
+          .map((entry) => {
+            const unlocked = s.level >= entry.level;
+            return `
+              <tr class="guide-table-row ${unlocked ? 'is-unlocked' : 'is-locked'}">
+                <td class="guide-col-lvl">
+                  <span class="guide-lvl-badge ${unlocked ? 'badge-unlocked' : 'badge-locked'}">${entry.level}</span>
+                </td>
+                <td class="guide-col-item">
+                  <div class="guide-entry-title">${escapeHtml(entry.title)}</div>
+                  <div class="guide-entry-desc">${escapeHtml(entry.description)}</div>
+                </td>
+                <td class="guide-col-cat">
+                  <span class="guide-cat-pill">${escapeHtml(entry.category)}</span>
+                </td>
+                <td class="guide-col-xp">
+                  <span class="guide-xp-text">${escapeHtml(String(entry.xp ?? '—'))}</span>
+                  ${entry.requirements ? `<div class="guide-req-text">${escapeHtml(entry.requirements)}</div>` : ''}
+                </td>
+              </tr>
+            `;
+          })
+          .join('');
+
+        this.modalHostEl.innerHTML = `
+          <div class="modal-backdrop" data-action="close-skill-guide">
+            <div class="dialogue-panel skill-guide-panel" data-role="skill-guide-modal">
+              <div class="dialogue-header skill-guide-header">
+                <div class="skill-guide-title-wrap">
+                  <div class="guide-header-icon">${getSkillIconSvg(guide.skillId)}</div>
+                  <div class="guide-header-text">
+                    <span class="dialogue-speaker">${escapeHtml(guide.skillName)} Skill Guide</span>
+                    <span class="guide-tagline">${escapeHtml(guide.tagline)}</span>
+                  </div>
+                </div>
+                <button type="button" class="btn-util btn-guide-back" data-action="close-skill-guide">Back to Skills</button>
+              </div>
+              <div class="skill-guide-stats-strip">
+                <div class="guide-stat-box">
+                  <span class="stat-box-label">Current Level</span>
+                  <span class="stat-box-value">${effLevel}/99${boostStr}</span>
+                </div>
+                <div class="guide-stat-box">
+                  <span class="stat-box-label">Current XP</span>
+                  <span class="stat-box-value">${Math.floor(s.xp).toLocaleString()}</span>
+                </div>
+                <div class="guide-stat-box">
+                  <span class="stat-box-label">To Next Level</span>
+                  <span class="stat-box-value">${s.level >= 99 ? 'MAX' : nextXp.toLocaleString()}</span>
+                </div>
+              </div>
+              <div class="dialogue-body skill-guide-body">
+                <table class="skill-guide-table">
+                  <thead>
+                    <tr>
+                      <th class="guide-col-lvl">Level</th>
+                      <th class="guide-col-item">Unlock / Action</th>
+                      <th class="guide-col-cat">Category</th>
+                      <th class="guide-col-xp">XP / Requirements</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${rows}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+    }
+
     this.modalHostEl.innerHTML = '';
+  }
+
+  public openSkillGuide(skillId: SkillId): void {
+    const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
+    this.activeDialogue = null;
+    this.activeStationModal = null;
+    this.isShopModalOpen = false;
+    this.isCharacterCreationOpen = false;
+    this.activeSkillGuideModal = skillId;
+    this.renderModal();
+    if (hadFocus) this.onCameraFocusChange?.('gameplay');
+  }
+
+  public closeSkillGuide(): void {
+    this.activeSkillGuideModal = null;
+    this.renderModal();
   }
 
   public openCharacterCreation(immediate = false): void {
     this.activeDialogue = null;
     this.activeStationModal = null;
+    this.activeSkillGuideModal = null;
     this.isShopModalOpen = false;
     this.isCharacterCreationOpen = true;
     if (!immediate || !this.draftHeroName) {
@@ -1510,6 +1645,7 @@ export class HudController {
 
   public openNpcDialogue(npcId: string): void {
     this.activeStationModal = null;
+    this.activeSkillGuideModal = null;
     this.isShopModalOpen = false;
     this.isCharacterCreationOpen = false;
     this.charCreateNote = '';
@@ -1521,6 +1657,7 @@ export class HudController {
   public openStationModal(sub: ArtisanSubTab): void {
     const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
     this.activeDialogue = null;
+    this.activeSkillGuideModal = null;
     this.isShopModalOpen = false;
     this.isCharacterCreationOpen = false;
     this.charCreateNote = '';
@@ -1537,6 +1674,7 @@ export class HudController {
     const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
     this.activeDialogue = null;
     this.activeStationModal = null;
+    this.activeSkillGuideModal = null;
     this.isCharacterCreationOpen = false;
     this.charCreateNote = '';
     this.isShopModalOpen = true;

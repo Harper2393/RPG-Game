@@ -114,6 +114,15 @@ export interface GroundLootTargetInfo {
   z: number;
 }
 
+export interface ContextMenuAction {
+  label: string;
+  priority: number;
+  interaction?: SceneInteraction;
+  point?: THREE.Vector3;
+  isCancel?: boolean;
+  action: () => void;
+}
+
 export function getWeaponRangeForStyle(style: CombatStyle): number {
   if (style === 'ranged_accurate') return 7.2;
   if (style === 'longrange' || style === 'magic_autocast') return 8.4;
@@ -379,6 +388,8 @@ interface WorldMonsterInstance {
   isDead: boolean;
   curX: number;
   curZ: number;
+  aiState: 'idle' | 'chasing' | 'returning';
+  leashRadius: number;
 }
 
 interface GroundLootVisual {
@@ -529,6 +540,12 @@ export class SceneShell {
   private lastPointerX = 0;
   private lastPointerY = 0;
 
+  // OSRS Choose Option Context Menu
+  private contextMenuEl: HTMLElement | null = null;
+  private longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  private longPressTriggered = false;
+  private onDocPointerDown: ((e: PointerEvent) => void) | null = null;
+
   // Player Navigation & Waypoint Routing
   private isPlayerWalking = false;
   private playerTargetPos = DEFAULT_IDLE_PLAYER_POS.clone();
@@ -671,10 +688,20 @@ export class SceneShell {
       this.mountFallback();
     }
 
+    if (!this.renderer) {
+      this.bindPointerEvents(this.fallbackEl ?? this.container);
+    }
+
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.container);
     }
+
+    this.initContextMenu();
+  }
+
+  public getDomElement(): HTMLElement {
+    return this.renderer ? this.renderer.domElement : (this.fallbackEl ?? this.container);
   }
 
   private initPostProcessing(width: number, height: number): void {
@@ -2973,7 +3000,9 @@ export class SceneShell {
         attackPulse: 0,
         isDead: false,
         curX: spawn.x,
-        curZ: spawn.z
+        curZ: spawn.z,
+        aiState: 'idle',
+        leashRadius: 10.0
       };
       this.monsters.push(inst);
       this.monsterMap.set(spawn.spawnId, inst);
@@ -3337,6 +3366,306 @@ export class SceneShell {
     return null;
   }
 
+  public isContextMenuOpen(): boolean {
+    return this.contextMenuEl !== null && this.contextMenuEl.style.display !== 'none';
+  }
+
+  public getContextMenuElement(): HTMLElement | null {
+    return this.contextMenuEl;
+  }
+
+  public closeContextMenu(): void {
+    if (this.contextMenuEl) {
+      this.contextMenuEl.style.display = 'none';
+      this.contextMenuEl.innerHTML = '';
+    }
+  }
+
+  private initContextMenu(): void {
+    if (this.contextMenuEl) return;
+    const el = document.createElement('div');
+    el.className = 'osrs-context-menu';
+    el.style.display = 'none';
+    el.setAttribute('role', 'menu');
+    this.container.appendChild(el);
+    this.contextMenuEl = el;
+
+    this.onDocPointerDown = (e: PointerEvent) => {
+      const targetNode = e.target as Node | null;
+      const isNode = targetNode && (typeof Node === 'undefined' || targetNode instanceof Node);
+      const inside = Boolean(
+        this.contextMenuEl &&
+          isNode &&
+          typeof this.contextMenuEl.contains === 'function' &&
+          this.contextMenuEl.contains(targetNode)
+      );
+      if (this.isContextMenuOpen() && !inside) {
+        this.closeContextMenu();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointerdown', this.onDocPointerDown, true);
+    }
+  }
+
+  private buildActionForInteraction(
+    interaction: SceneInteraction,
+    point: THREE.Vector3
+  ): ContextMenuAction | null {
+    switch (interaction.type) {
+      case 'combat': {
+        const inst = interaction.spawnId ? this.monsterMap.get(interaction.spawnId) : undefined;
+        const def = interaction.id ? getEnemyDef(interaction.id) : undefined;
+        const enemyName = inst?.name ?? def?.name ?? interaction.name ?? 'Enemy';
+        const enemyLvl = inst?.combatLevel ?? def?.combatLevel ?? 1;
+        return {
+          label: `Attack ${enemyName} (level-${enemyLvl})`,
+          priority: 1,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      case 'loot': {
+        const vis =
+          interaction.lootId !== undefined ? this.lootVisuals.get(interaction.lootId) : undefined;
+        const def = interaction.id ? getItemDef(interaction.id) : undefined;
+        const itemName = def?.name ?? interaction.name ?? 'Item';
+        const qty = vis?.quantity ?? 1;
+        const label =
+          interaction.name && interaction.name.startsWith('Take ')
+            ? interaction.name
+            : `Take ${itemName}${qty > 1 ? ` (${qty})` : ''}`;
+        return {
+          label,
+          priority: 2,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      case 'gathering': {
+        const node = interaction.id ? getGatheringNodeDef(interaction.id) : undefined;
+        const name = node?.name ?? interaction.name ?? 'Resource';
+        let verb = 'Chop';
+        if (node?.skill === 'woodcutting') verb = 'Chop';
+        else if (node?.skill === 'mining') verb = 'Mine';
+        else if (node?.skill === 'fishing') {
+          verb =
+            node.requiredTool === 'small_fishing_net' || interaction.id === 'shrimp_spot'
+              ? 'Net'
+              : 'Fish';
+        }
+        return {
+          label: `${verb} ${name}`,
+          priority: 3,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      case 'cooking':
+      case 'smithing':
+      case 'crafting': {
+        const name = interaction.name ?? 'Station';
+        return {
+          label: `Use ${name}`,
+          priority: 3,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      case 'shop': {
+        const name = interaction.name ?? 'Shop';
+        return {
+          label: `Trade ${name}`,
+          priority: 3,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      case 'npc': {
+        const name = interaction.name ?? 'NPC';
+        return {
+          label: `Talk-to ${name}`,
+          priority: 4,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      default:
+        return null;
+    }
+  }
+
+  public getActionsAtScreenPoint(clientX: number, clientY: number): ContextMenuAction[] {
+    const rect = this.getContainerRect();
+    const actions: ContextMenuAction[] = [];
+    const seenKeys = new Set<string>();
+
+    const width = rect.width > 0 ? rect.width : DEFAULT_STAGE_WIDTH;
+    const height = rect.height > 0 ? rect.height : DEFAULT_STAGE_HEIGHT;
+    const left = rect.left;
+    const top = rect.top;
+
+    const ndcX = ((clientX - left) / width) * 2 - 1;
+    const ndcY = -((clientY - top) / height) * 2 + 1;
+    this.pointerNdc.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    // 1. Raycast ground mesh for 'Walk here'
+    let groundPoint = new THREE.Vector3(0, 0, 0);
+    const groundHits = this.raycaster.intersectObject(this.groundMesh, false);
+    if (groundHits.length > 0) {
+      groundPoint = groundHits[0].point.clone();
+    } else {
+      const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      this.raycaster.ray.intersectPlane(groundPlane, groundPoint);
+    }
+
+    // 2. Raycast through all interactive objects
+    const visibleRoots = this.interactiveObjects
+      .filter((entry) => entry.object.visible)
+      .map((entry) => entry.object);
+    const intersects = this.raycaster.intersectObjects(visibleRoots, true);
+
+    for (const hit of intersects) {
+      const found = this.interactiveObjects.find((item) => {
+        let cur: THREE.Object3D | null = hit.object;
+        while (cur) {
+          if (cur === item.object) return true;
+          cur = cur.parent;
+        }
+        return false;
+      });
+
+      if (!found) continue;
+
+      const { interaction } = found;
+      const key =
+        interaction.type === 'combat'
+          ? `combat_${interaction.spawnId ?? interaction.id}`
+          : interaction.type === 'loot'
+            ? `loot_${interaction.lootId}`
+            : `${interaction.type}_${interaction.id ?? interaction.name}`;
+
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      const point = hit.point.clone();
+      const actionEntry = this.buildActionForInteraction(interaction, point);
+      if (actionEntry) {
+        actions.push(actionEntry);
+      }
+    }
+
+    // 3. Proximity fallback to screen targets (e.g. for non-mesh hits or mocked environments)
+    const screenTargets = this.getInteractiveScreenTargets();
+    for (const target of screenTargets) {
+      const dist = Math.hypot(target.x - clientX, target.y - clientY);
+      if (dist <= 36) {
+        const key =
+          target.type === 'combat'
+            ? `combat_${target.spawnId ?? target.id}`
+            : target.type === 'loot'
+              ? `loot_${target.lootId}`
+              : `${target.type}_${target.id ?? target.name}`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          const matchingInteractive = this.interactiveObjects.find(
+            (item) =>
+              item.interaction.type === target.type &&
+              ((target.spawnId && item.interaction.spawnId === target.spawnId) ||
+                (target.lootId !== undefined && item.interaction.lootId === target.lootId) ||
+                (target.id && item.interaction.id === target.id))
+          );
+          if (matchingInteractive) {
+            const center = new THREE.Vector3();
+            matchingInteractive.object.getWorldPosition(center);
+            const actionEntry = this.buildActionForInteraction(
+              matchingInteractive.interaction,
+              center
+            );
+            if (actionEntry) actions.push(actionEntry);
+          }
+        }
+      }
+    }
+
+    // Sort interactive actions by priority order:
+    // 1: Attack, 2: Take, 3: Chop/Mine/Net/Fish/Use/Trade, 4: Talk-to
+    actions.sort((a, b) => a.priority - b.priority);
+
+    // 5. Always include 'Walk here'
+    actions.push({
+      label: 'Walk here',
+      priority: 5,
+      point: groundPoint,
+      action: () => {
+        soundEffects.playUiClick();
+        this.moveToPosition(groundPoint.x, groundPoint.z);
+      }
+    });
+
+    // 6. Always include 'Cancel'
+    actions.push({
+      label: 'Cancel',
+      priority: 6,
+      isCancel: true,
+      action: () => {
+        this.closeContextMenu();
+      }
+    });
+
+    return actions;
+  }
+
+  public openContextMenu(clientX: number, clientY: number): void {
+    if (!this.contextMenuEl) return;
+    const actions = this.getActionsAtScreenPoint(clientX, clientY);
+    if (actions.length === 0) return;
+
+    this.contextMenuEl.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'context-menu-header';
+    header.textContent = 'Choose Option';
+    this.contextMenuEl.appendChild(header);
+
+    for (const act of actions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `context-menu-row${act.isCancel ? ' is-cancel' : ''}`;
+      btn.textContent = act.label;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.closeContextMenu();
+        act.action();
+      });
+      this.contextMenuEl.appendChild(btn);
+    }
+
+    this.contextMenuEl.style.display = 'block';
+
+    const rect = this.getContainerRect();
+    const stageW = rect.width > 0 ? Math.min(rect.width, DEFAULT_STAGE_WIDTH) : DEFAULT_STAGE_WIDTH;
+    const stageH = rect.height > 0 ? Math.min(rect.height, DEFAULT_STAGE_HEIGHT) : DEFAULT_STAGE_HEIGHT;
+    const posX = clientX - rect.left;
+    const posY = clientY - rect.top;
+
+    const menuW = this.contextMenuEl.offsetWidth || 185;
+    const menuH = this.contextMenuEl.offsetHeight || Math.min(stageH - 10, 24 + actions.length * 24);
+
+    const clampedX = Math.max(2, Math.min(stageW - menuW - 2, posX));
+    const clampedY = Math.max(2, Math.min(stageH - menuH - 2, posY));
+
+    this.contextMenuEl.style.left = `${clampedX}px`;
+    this.contextMenuEl.style.top = `${clampedY}px`;
+  }
+
   private emitHoverLabel(label: string | null): void {
     if (label === this.lastHoveredLabel) return;
     this.lastHoveredLabel = label;
@@ -3351,12 +3680,33 @@ export class SceneShell {
     };
 
     canvas.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (this.isContextMenuOpen()) {
+        const targetNode = e.target as Node | null;
+        const isNode = targetNode && (typeof Node === 'undefined' || targetNode instanceof Node);
+        const inside = Boolean(
+          this.contextMenuEl &&
+            isNode &&
+            typeof this.contextMenuEl.contains === 'function' &&
+            this.contextMenuEl.contains(targetNode)
+        );
+        if (!inside) {
+          this.closeContextMenu();
+          return;
+        }
+      }
+
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try {
         canvas.setPointerCapture(e.pointerId);
       } catch {
         // Safe no-op
       }
+
+      if (this.longPressTimer) {
+        clearTimeout(this.longPressTimer);
+        this.longPressTimer = null;
+      }
+      this.longPressTriggered = false;
 
       if (this.activePointers.size >= 2) {
         this.isPinching = true;
@@ -3372,6 +3722,14 @@ export class SceneShell {
       this.pointerStartY = e.clientY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
+
+      // Start long-press gesture (~350ms hold without dragging, cancelled if moved > 8px)
+      this.longPressTimer = setTimeout(() => {
+        this.longPressTriggered = true;
+        this.isDragging = false;
+        this.isPointerDown = false;
+        this.openContextMenu(e.clientX, e.clientY);
+      }, 350);
     });
 
     canvas.addEventListener('pointermove', (e: PointerEvent) => {
@@ -3393,7 +3751,11 @@ export class SceneShell {
       if (this.isPointerDown) {
         const dx = e.clientX - this.pointerStartX;
         const dy = e.clientY - this.pointerStartY;
-        if (Math.hypot(dx, dy) > 7) {
+        if (Math.hypot(dx, dy) > 8) {
+          if (this.longPressTimer) {
+            clearTimeout(this.longPressTimer);
+            this.longPressTimer = null;
+          }
           this.isDragging = true;
           canvas.style.cursor = 'grabbing';
           const deltaX = e.clientX - this.lastPointerX;
@@ -3422,6 +3784,12 @@ export class SceneShell {
 
     const finishPointer = (e: PointerEvent) => {
       this.activePointers.delete(e.pointerId);
+
+      if (this.longPressTimer) {
+        clearTimeout(this.longPressTimer);
+        this.longPressTimer = null;
+      }
+
       if (this.isPinching) {
         if (this.activePointers.size < 2) {
           this.lastPinchDist = 0;
@@ -3431,6 +3799,18 @@ export class SceneShell {
           this.isDragging = false;
           this.isPointerDown = false;
         }
+        try {
+          canvas.releasePointerCapture(e.pointerId);
+        } catch {
+          // Safe no-op
+        }
+        return;
+      }
+
+      if (this.longPressTriggered) {
+        this.longPressTriggered = false;
+        this.isPointerDown = false;
+        this.isDragging = false;
         try {
           canvas.releasePointerCapture(e.pointerId);
         } catch {
@@ -3455,16 +3835,33 @@ export class SceneShell {
     canvas.addEventListener('pointerup', finishPointer);
     canvas.addEventListener('pointercancel', finishPointer);
     canvas.addEventListener('pointerleave', () => {
+      if (this.longPressTimer) {
+        clearTimeout(this.longPressTimer);
+        this.longPressTimer = null;
+      }
       if (!this.isPointerDown && !this.isPinching) {
         this.hoveredSpawnId = null;
         this.emitHoverLabel(null);
       }
     });
 
+    canvas.addEventListener('contextmenu', (e: MouseEvent) => {
+      e.preventDefault();
+      if (this.longPressTimer) {
+        clearTimeout(this.longPressTimer);
+        this.longPressTimer = null;
+      }
+      this.openContextMenu(e.clientX, e.clientY);
+    });
+
     // Touch pinch fallback guarded so it never double-applies alongside PointerEvents
     canvas.addEventListener(
       'touchstart',
       (e: TouchEvent) => {
+        if (this.longPressTimer) {
+          clearTimeout(this.longPressTimer);
+          this.longPressTimer = null;
+        }
         if (e.touches.length >= 2 && !this.isPinching) {
           this.touchPinchActive = true;
           this.isDragging = true;
@@ -3600,6 +3997,7 @@ export class SceneShell {
       if (!inst || inst.isDead) return;
       this.targetedSpawnId = inst.spawnId;
       this.pendingTargetSpawnId = inst.spawnId;
+      inst.aiState = 'chasing';
       this.targetRing.position.set(inst.curX, getTerrainHeight(inst.curX, inst.curZ) + 0.05, inst.curZ);
       this.targetRing.visible = true;
 
@@ -3671,6 +4069,14 @@ export class SceneShell {
       weaponRange: getWeaponRangeForStyle(this.currentCombatStyle),
       targetRingVisible: this.targetRing.visible
     };
+  }
+
+  public getMonsterInstance(spawnId: string): WorldMonsterInstance | undefined {
+    return this.monsterMap.get(spawnId);
+  }
+
+  public getMonsters(): readonly WorldMonsterInstance[] {
+    return this.monsters;
   }
 
   public getGroundLootTargets(): GroundLootTargetInfo[] {
@@ -3765,6 +4171,7 @@ export class SceneShell {
       const enemyHp = state.combat?.enemyHp ?? 0;
       const isDeadNow = enemyHp <= 0;
       if (target) {
+        target.aiState = 'chasing';
         if (isDeadNow && this.lastWasCombatEnemyHp > 0) {
           this.lastDeadMonsterPos = { x: target.curX, z: target.curZ };
         }
@@ -3790,6 +4197,7 @@ export class SceneShell {
           );
         } else {
           this.targetRing.visible = false;
+          target.aiState = 'idle';
         }
       }
       this.lastWasCombatEnemyHp = enemyHp;
@@ -3800,6 +4208,7 @@ export class SceneShell {
         if (m.isDead) {
           m.isDead = false;
           m.rig.root.visible = true;
+          m.aiState = 'idle';
         }
       }
       if (!this.pendingTargetSpawnId) {
@@ -3880,15 +4289,46 @@ export class SceneShell {
     );
 
     const target = this.getTargetedMonster();
-    const showEnemyHp = !!state.combat && state.combat.enemyHp > 0 && target !== null;
-    const enemyDef = state.combat ? getEnemyDef(state.combat.enemyId) : undefined;
+    let displayEnemyPos = this.playerGroup.position;
+    let showEnemyHp = false;
+    let enemyName = 'Enemy';
+    let currentHp = 0;
+    let maxHp = 1;
+    let barOffsetY = 2.15;
+
+    if (state.combat && state.combat.enemyHp > 0 && target !== null) {
+      showEnemyHp = true;
+      enemyName = getEnemyDef(state.combat.enemyId)?.name ?? 'Enemy';
+      currentHp = state.combat.enemyHp;
+      maxHp = state.combat.enemyMaxHp;
+      displayEnemyPos = target.rig.root.position;
+      barOffsetY = target.rig.barOffsetY ?? 2.15;
+    } else {
+      // Out of combat: check if targeted or candidate monster has damaged persistent HP
+      const candidate = target ?? this.monsters.find((m) => {
+        const we = state.worldEnemies ? (state.worldEnemies[m.spawnId] ?? state.worldEnemies[m.enemyId]) : null;
+        return we && we.currentHp > 0 && we.currentHp < we.maxHp;
+      });
+      if (candidate) {
+        const we = state.worldEnemies ? (state.worldEnemies[candidate.spawnId] ?? state.worldEnemies[candidate.enemyId]) : null;
+        if (we && we.currentHp > 0 && we.currentHp < we.maxHp) {
+          showEnemyHp = true;
+          enemyName = candidate.name;
+          currentHp = we.currentHp;
+          maxHp = we.maxHp;
+          displayEnemyPos = candidate.rig.root.position;
+          barOffsetY = candidate.rig.barOffsetY ?? 2.15;
+        }
+      }
+    }
+
     this.hitsplatMgr.updateEnemyHealth(
-      target ? target.rig.root.position : this.playerGroup.position,
+      displayEnemyPos,
       showEnemyHp,
-      enemyDef?.name ?? 'Enemy',
-      state.combat?.enemyHp ?? 0,
-      enemyDef?.maxHp ?? 1,
-      target?.rig.barOffsetY ?? 2.15
+      enemyName,
+      currentHp,
+      maxHp,
+      barOffsetY
     );
 
     this.currentStationKey = stationKey;
@@ -4227,9 +4667,105 @@ export class SceneShell {
     for (const m of this.monsters) {
       m.attackPulse = Math.max(0, m.attackPulse - dt * 2.8);
       const isMyTarget = this.targetedSpawnId === m.spawnId;
-      const pauseForCombat = this.inActiveCombat && isMyTarget;
 
-      if (!m.isDead && !pauseForCombat) {
+      if (m.isDead) {
+        m.aiState = 'idle';
+        if (m.rig.root.visible) m.rig.root.visible = false;
+        animateMonster(m.rig, {
+          time: this.animTime,
+          isMoving: false,
+          movePhase: m.movePhase,
+          attackPulse: m.attackPulse,
+          isDead: true
+        });
+        continue;
+      }
+
+      const distFromHome = Math.hypot(m.curX - m.homeX, m.curZ - m.homeZ);
+
+      if (m.aiState === 'chasing') {
+        if (distFromHome > m.leashRadius) {
+          // Exceeded leash distance -> drop aggro and return calmly
+          m.aiState = 'returning';
+          if (this.targetedSpawnId === m.spawnId) {
+            this.targetedSpawnId = null;
+            this.targetRing.visible = false;
+            this.inActiveCombat = false;
+          }
+          if (this.onInteract && this.inActiveCombat) {
+            this.onInteract({ type: 'move' });
+          }
+        } else {
+          // Actively chase player across navigable terrain
+          const playerPos = this.playerGroup.position;
+          const dx = playerPos.x - m.curX;
+          const dz = playerPos.z - m.curZ;
+          const distToPlayer = Math.hypot(dx, dz);
+
+          if (distToPlayer > 1.45) {
+            const chaseSpeed = Math.max(2.2, m.speed * 3.2);
+            const step = Math.min(distToPlayer - 1.4, chaseSpeed * dt);
+            let nextX = m.curX + (dx / distToPlayer) * step;
+            let nextZ = m.curZ + (dz / distToPlayer) * step;
+
+            // Navigable terrain: avoid deep pond basin (getTerrainHeight < -0.18)
+            if (getTerrainHeight(nextX, nextZ) < -0.18) {
+              const pdx = nextX - POND_CENTER_X;
+              const pdz = nextZ - POND_CENTER_Z;
+              const plen = Math.hypot(pdx, pdz) || 1;
+              nextX = POND_CENTER_X + (pdx / plen) * 4.1;
+              nextZ = POND_CENTER_Z + (pdz / plen) * 3.0;
+            }
+
+            nextX = Math.max(-14.5, Math.min(14.5, nextX));
+            nextZ = Math.max(-12.6, Math.min(11.8, nextZ));
+
+            m.curX = nextX;
+            m.curZ = nextZ;
+            m.rig.root.position.set(nextX, getTerrainHeight(nextX, nextZ), nextZ);
+            m.rig.root.rotation.y = Math.atan2(dx, dz);
+            m.movePhase += dt * (chaseSpeed * 2.8);
+          } else {
+            // Reached attack range: face player, stationary attack stance
+            m.rig.root.rotation.y = Math.atan2(dx, dz);
+          }
+        }
+      } else if (m.aiState === 'returning') {
+        // Calmly walk back to spawn point without teleporting/snapping
+        const dx = m.homeX - m.curX;
+        const dz = m.homeZ - m.curZ;
+        const distToHome = Math.hypot(dx, dz);
+
+        if (distToHome <= 0.2) {
+          m.curX = m.homeX;
+          m.curZ = m.homeZ;
+          m.rig.root.position.set(m.homeX, getTerrainHeight(m.homeX, m.homeZ), m.homeZ);
+          m.aiState = 'idle';
+        } else {
+          const returnSpeed = 2.0;
+          const step = Math.min(distToHome, returnSpeed * dt);
+          let nextX = m.curX + (dx / distToHome) * step;
+          let nextZ = m.curZ + (dz / distToHome) * step;
+
+          if (getTerrainHeight(nextX, nextZ) < -0.18) {
+            const pdx = nextX - POND_CENTER_X;
+            const pdz = nextZ - POND_CENTER_Z;
+            const plen = Math.hypot(pdx, pdz) || 1;
+            nextX = POND_CENTER_X + (pdx / plen) * 4.1;
+            nextZ = POND_CENTER_Z + (pdz / plen) * 3.0;
+          }
+
+          nextX = Math.max(-14.5, Math.min(14.5, nextX));
+          nextZ = Math.max(-12.6, Math.min(11.8, nextZ));
+
+          m.curX = nextX;
+          m.curZ = nextZ;
+          m.rig.root.position.set(nextX, getTerrainHeight(nextX, nextZ), nextZ);
+          m.rig.root.rotation.y = Math.atan2(dx, dz);
+          m.movePhase += dt * (returnSpeed * 2.5);
+        }
+      } else {
+        // Ambient idle patrol wander
         const ang = this.animTime * m.speed + m.phase;
         const nx = m.homeX + Math.cos(ang) * m.radius;
         const nz = m.homeZ + Math.sin(ang * 0.9) * (m.radius * 0.72);
@@ -4242,18 +4778,19 @@ export class SceneShell {
         m.movePhase += dt * (m.speed * 7.5);
       }
 
+      const isMoving =
+        m.aiState === 'returning' ||
+        (m.aiState === 'chasing' &&
+          Math.hypot(this.playerGroup.position.x - m.curX, this.playerGroup.position.z - m.curZ) > 1.45) ||
+        m.aiState === 'idle';
+
       animateMonster(m.rig, {
         time: this.animTime,
-        isMoving: !m.isDead && !pauseForCombat,
+        isMoving,
         movePhase: m.movePhase,
         attackPulse: m.attackPulse,
         isDead: m.isDead
       });
-
-      if (m.isDead && m.rig.root.visible) {
-        // Briefly show collapse then fade out
-        m.rig.root.visible = false;
-      }
 
       if (isMyTarget && !m.isDead && this.targetRing.visible) {
         this.targetRing.position.set(m.curX, getTerrainHeight(m.curX, m.curZ) + 0.05, m.curZ);
@@ -4532,6 +5069,19 @@ export class SceneShell {
     }
     this.fallbackEl?.remove();
     this.fallbackEl = null;
+
+    if (this.longPressTimer) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+    if (this.onDocPointerDown && typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', this.onDocPointerDown, true);
+      this.onDocPointerDown = null;
+    }
+    if (this.contextMenuEl) {
+      this.contextMenuEl.remove();
+      this.contextMenuEl = null;
+    }
   }
 }
 
