@@ -40,6 +40,8 @@ declare global {
       getMonsters: () => ReturnType<SceneShell['getMonsters']>;
       getMonsterInstance: (spawnId: string) => ReturnType<SceneShell['getMonsterInstance']>;
       isContextMenuOpen: () => boolean;
+      moveToPosition: (x: number, z: number) => void;
+      setPlayerPosition: (x: number, z: number) => void;
     };
   }
 }
@@ -112,6 +114,25 @@ function bootstrap(): void {
 
   void lockLandscapeOrientation();
 
+  // Prevent native mobile text-selection/callout outside hero-name inputs
+  const isEditableTarget = (target: EventTarget | null): boolean => {
+    if (!target || typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) {
+      return false;
+    }
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+  };
+  root.addEventListener('selectstart', (e) => {
+    if (!isEditableTarget(e.target)) {
+      e.preventDefault();
+    }
+  });
+  root.addEventListener('contextmenu', (e) => {
+    if (!isEditableTarget(e.target)) {
+      e.preventDefault();
+    }
+  });
+
   // Unlock procedural audio on first interaction
   window.addEventListener('pointerdown', () => soundEffects.unlock(), { once: true, passive: true });
   window.addEventListener('touchstart', () => soundEffects.unlock(), { once: true, passive: true });
@@ -180,7 +201,13 @@ function bootstrap(): void {
     stageMount: (stageEl) => {
       sceneShell = new SceneShell(stageEl, handleInteraction, {
         onHoverChange: (label) => hud?.setStageHint(label),
-        onZoomChange: (dist) => hud?.syncZoomDistance(dist)
+        onZoomChange: (dist) => hud?.syncZoomDistance(dist),
+        onEnemyPursuitChange: (spawnId, enemyId, aggroed, inAttackRange) => {
+          engine.setEnemyPursuitState(spawnId, enemyId, aggroed, inAttackRange);
+        },
+        onEnemyLeash: (spawnId) => {
+          engine.dropEnemyAggro(spawnId);
+        }
       });
       sceneShell.syncState(engine.state);
     },
@@ -231,7 +258,9 @@ function bootstrap(): void {
     getState: () => engine.state,
     getMonsters: () => sceneShell?.getMonsters() ?? [],
     getMonsterInstance: (spawnId: string) => sceneShell?.getMonsterInstance(spawnId),
-    isContextMenuOpen: () => sceneShell?.isContextMenuOpen() ?? false
+    isContextMenuOpen: () => sceneShell?.isContextMenuOpen() ?? false,
+    moveToPosition: (x: number, z: number) => sceneShell?.moveToPosition(x, z),
+    setPlayerPosition: (x: number, z: number) => sceneShell?.setPlayerPosition(x, z)
   };
 
   if (loaded.recoveredFromError) {

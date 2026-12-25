@@ -422,6 +422,9 @@ export interface WorldEnemyState {
   currentHp: number;
   maxHp: number;
   inCombat?: boolean;
+  aggroed?: boolean;
+  inAttackRange?: boolean;
+  attackCooldownTicks?: number;
 }
 
 export interface GameState {

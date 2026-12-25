@@ -159,8 +159,8 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
   it('produces sunken pond basin, level central plaza, and elevated outer crags', () => {
     expect(getTerrainHeight(-6.2, 4.4)).toBeLessThan(-0.15);
     expect(Math.abs(getTerrainHeight(0, 0))).toBeLessThan(0.1);
-    expect(getTerrainHeight(20, 0)).toBeGreaterThan(1.0);
-    expect(getTerrainHeight(0, -16)).toBeGreaterThan(1.0);
+    expect(getTerrainHeight(68, 0)).toBeGreaterThan(1.0);
+    expect(getTerrainHeight(0, -68)).toBeGreaterThan(1.0);
   });
 
   it('initializes SceneShell, exposes valid catalog IDs, handles fallback, and syncs state', () => {

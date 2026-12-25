@@ -13,6 +13,7 @@ export interface WaterOptions {
   fogDensity?: number;
   sunDirection?: THREE.Vector3;
   normalMap?: THREE.Texture | null;
+  isOcean?: boolean;
 }
 
 let defaultFlatNormalTexture: THREE.DataTexture | null = null;
@@ -81,6 +82,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform sampler2D uNormalMap;
   uniform float uHasNormalMap;
+  uniform float uIsOcean;
 
   varying vec3 vWorldPosition;
   varying vec3 vNormal;
@@ -92,8 +94,8 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec3 norm = normalize(vNormal);
     if (uHasNormalMap > 0.5) {
-      vec2 uv1 = vUv * 3.0 + vec2(uTime * 0.032, uTime * 0.021);
-      vec2 uv2 = vUv * 4.4 - vec2(uTime * 0.027, -uTime * 0.038);
+      vec2 uv1 = vUv * (uIsOcean > 0.5 ? 12.0 : 3.0) + vec2(uTime * 0.032, uTime * 0.021);
+      vec2 uv2 = vUv * (uIsOcean > 0.5 ? 18.0 : 4.4) - vec2(uTime * 0.027, -uTime * 0.038);
       vec3 n1 = texture2D(uNormalMap, uv1).rgb * 2.0 - 1.0;
       vec3 n2 = texture2D(uNormalMap, uv2).rgb * 2.0 - 1.0;
       vec3 micro = normalize(n1 + n2);
@@ -102,9 +104,13 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     vec3 viewDir = normalize(vViewPosition);
     vec3 sunDir = normalize(uSunDirection);
 
-    // Organic elliptical radial shoreline mask (prevents rectangular corner edges on grass bank)
-    float radial = length((vUv - 0.5) * 2.0);
-    float shoreFactor = smoothstep(0.42, 0.96, radial);
+    // Organic elliptical radial shoreline mask for pond, or northern beach edge for ocean
+    float radial = uIsOcean > 0.5
+      ? clamp(1.0 - smoothstep(0.0, 0.24, 1.0 - vUv.y), 0.0, 1.0)
+      : length((vUv - 0.5) * 2.0);
+    float shoreFactor = uIsOcean > 0.5
+      ? clamp(1.0 - smoothstep(0.0, 0.28, 1.0 - vUv.y), 0.0, 1.0)
+      : smoothstep(0.42, 0.96, radial);
 
     // Depth-based color gradient (shallower near borders and wave crests)
     float depthMix = clamp(smoothstep(-0.08, 0.08, vElevation) * 0.62 + shoreFactor * 0.58, 0.0, 1.0);
@@ -157,7 +163,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
     finalColor = mix(finalColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-    float edgeFade = 1.0 - smoothstep(0.88, 1.0, radial);
+    float edgeFade = uIsOcean > 0.5 ? 1.0 : (1.0 - smoothstep(0.88, 1.0, radial));
     float alpha = mix(0.9, 0.0, 1.0 - edgeFade);
     gl_FragColor = vec4(finalColor, alpha);
   }
@@ -192,7 +198,8 @@ export class WaterMesh extends THREE.Mesh {
         uFogDensity: { value: options.fogDensity ?? 0.0175 },
         uSunDirection: { value: resolvedSunDir },
         uNormalMap: { value: options.normalMap ?? getDefaultFlatNormal() },
-        uHasNormalMap: { value: options.normalMap ? 1.0 : 0.0 }
+        uHasNormalMap: { value: options.normalMap ? 1.0 : 0.0 },
+        uIsOcean: { value: options.isOcean ? 1.0 : 0.0 }
       },
       transparent: true,
       side: THREE.DoubleSide,

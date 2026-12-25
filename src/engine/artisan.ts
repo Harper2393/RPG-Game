@@ -1,4 +1,5 @@
 import { getCookingRecipeDef, getCraftingRecipeDef, getSmithingRecipeDef } from '../data/skillsData';
+import { disengagePlayerCombat } from './combat';
 import { findBestTool } from './equipment';
 import {
   addItem,
@@ -107,7 +108,7 @@ export function startCooking(state: GameState, recipeId: string): { ok: boolean;
     logEvent(state, 'warning', reason);
     return { ok: false, reason };
   }
-  state.combat = null;
+  disengagePlayerCombat(state);
   state.location = 'Courtyard Hearth';
   state.activeTask = {
     kind: 'cooking',
@@ -220,7 +221,7 @@ export function startSmithing(state: GameState, recipeId: string): { ok: boolean
     return { ok: false, reason };
   }
 
-  state.combat = null;
+  disengagePlayerCombat(state);
   state.location = 'Oakhaven Forge';
   state.activeTask = {
     kind: 'smithing',
@@ -353,7 +354,7 @@ export function startCrafting(state: GameState, recipeId: string): { ok: boolean
     return { ok: false, reason };
   }
 
-  state.combat = null;
+  disengagePlayerCombat(state);
   state.location = 'Oakhaven Workbench';
   state.activeTask = {
     kind: 'crafting',

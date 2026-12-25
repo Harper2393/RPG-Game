@@ -42,12 +42,19 @@ export const DEFAULT_CAMERA_PITCH_DEG = 28;
 export const DEFAULT_CAMERA_PITCH = THREE.MathUtils.degToRad(DEFAULT_CAMERA_PITCH_DEG);
 export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
 
+export const WORLD_MIN_X = -64;
+export const WORLD_MAX_X = 64;
+export const WORLD_MIN_Z = -64;
+export const WORLD_MAX_Z = 64;
+
 const FOG_COLOR_HEX = '#382733';
-const FOG_DENSITY = 0.0175;
+const FOG_DENSITY = 0.0095;
 const POND_CENTER_X = -6.2;
 const POND_CENTER_Z = 4.4;
 const NORTH_WALL_Z = -8.6;
-const GATE_ARCH_HALF_W = 1.4;
+const GATE_ARCH_HALF_W = 2.8;
+const SOUTH_WALL_Z = 10.6;
+const SOUTH_ARCH_HALF_W = 3.6;
 const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
 const SUN_DIR = TWILIGHT_SUN_DIR;
@@ -74,6 +81,13 @@ export interface SceneInteraction {
 export interface SceneShellOptions {
   onHoverChange?: (label: string | null) => void;
   onZoomChange?: (distance: number) => void;
+  onEnemyPursuitChange?: (
+    spawnId: string,
+    enemyId: string,
+    aggroed: boolean,
+    inAttackRange: boolean
+  ) => void;
+  onEnemyLeash?: (spawnId: string) => void;
 }
 
 export interface ScreenTargetInfo {
@@ -148,26 +162,44 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
+ * Returns true if (x, z) lies on the walkable wooden boardwalk piers / docks
+ * extending over the Saltmere Cove ocean in the South Zone.
+ */
+export function isOnCoastalDock(x: number, z: number): boolean {
+  // Main north-south pier running from beach (z=31) to deep bay (z=52.5)
+  if (Math.abs(x) <= 2.35 && z >= 31 && z <= 52.5) return true;
+  // Western fishing wing pier at z ≈ 42..46
+  if (x >= -14.5 && x <= -2.0 && z >= 41.5 && z <= 45.8) return true;
+  // Eastern lobster pier at z ≈ 44..48.5
+  if (x >= 2.0 && x <= 14.5 && z >= 43.5 && z <= 47.8) return true;
+  return false;
+}
+
+/**
  * Deterministic sculpted terrain height shared across terrain vertices,
  * grounded props, NPCs, monsters, loot, and moving actors.
+ * Covers the full 128x128 explorable world (x, z ∈ [-64, +64]):
+ *  - Center (x ∈ [-16, 16], z ∈ [-10, 10]): Oakhaven Keep
+ *  - South (z ∈ [+14, +62]): Saltmere Cove sunlit beach & shallow ocean
+ *  - North (z ∈ [-62, -14]): Whisperwood & Ironcrag Ridge
  */
 export function getTerrainHeight(x: number, z: number): number {
   let y = 0;
 
-  // 1. Sunken pond basin centered at (-6.2, 4.4)
+  // 1. Central Oakhaven Keep sunken pond basin centered at (-6.2, 4.4)
   const pd = Math.hypot((x - POND_CENTER_X) / 3.9, (z - POND_CENTER_Z) / 2.85);
   if (pd < 1.28) {
     const basin = 1 - smoothstep(0.45, 1.22, pd);
     y -= basin * 0.46;
   }
 
-  // 2. Whisperwood Grove mossy knoll (west, behind pond)
+  // 2. Central courtyard Whisperwood knoll (west, behind pond)
   const groveDist = Math.hypot((x + 6.9) / 4.2, (z + 2.2) / 3.2);
   if (groveDist < 1.15) {
     y += (1 - smoothstep(0.2, 1.15, groveDist)) * 0.34;
   }
 
-  // 3. Oakhaven Quarry stepped rocky terrace (east)
+  // 3. Central courtyard Oakhaven Quarry stepped rocky terrace (east)
   const quarryDist = Math.hypot((x - 7.1) / 4.2, (z + 3.0) / 3.4);
   if (quarryDist < 1.2) {
     const raw = (1 - smoothstep(0.2, 1.2, quarryDist)) * 0.52;
@@ -178,7 +210,7 @@ export function getTerrainHeight(x: number, z: number): number {
   // 4. Keep central cobbled plaza and radial stone walkways level
   const plazaDist = Math.hypot(x, z);
   const onPlaza = 1 - smoothstep(2.4, 3.8, plazaDist);
-  const onNSPath = (1 - smoothstep(1.0, 1.9, Math.abs(x))) * (z < 9.2 && z > -12.6 ? 1 : 0);
+  const onNSPath = (1 - smoothstep(1.2, 2.5, Math.abs(x))) * (z < 33 && z > -60 ? 1 : 0);
   const onEWPath = (1 - smoothstep(0.95, 1.75, Math.abs(z - 0.5))) * (Math.abs(x) < 4.6 ? 1 : 0);
   const flatten = Math.max(onPlaza, onNSPath * 0.85, onEWPath * 0.75);
   y *= 1 - flatten * 0.92;
@@ -190,21 +222,59 @@ export function getTerrainHeight(x: number, z: number): number {
     y = y * (1 - gf) + 0.14 * gf;
   }
 
-  // 5. Encircling outer ridges rising cleanly outside walkable perimeter [-14.5..14.5] x [-12.6..11.8]
-  const edgeX = Math.max(0, Math.abs(x) - 14.0);
-  const edgeZ = Math.max(0, Math.abs(z) - 12.1);
+  // 5. South Zone: Saltmere Cove sandy beach sloping into ocean bay (z > 16)
+  if (z > 16) {
+    const beachSlope = smoothstep(16, 35, z);
+    const waveShape = Math.sin(x * 0.11) * 0.12 + Math.cos(x * 0.055) * 0.08;
+    const coveCurve = Math.abs(x) > 22 ? smoothstep(22, 48, Math.abs(x)) * 0.85 : 0;
+    y -= beachSlope * (0.28 + waveShape) - coveCurve;
+    if (z > 33.5) {
+      const seaDrop = smoothstep(33.5, 48, z);
+      y -= seaDrop * 1.15;
+    }
+    // Warm sunlit coastal headlands far east/west
+    if (Math.abs(x) > 36 && z > 20) {
+      const headland = smoothstep(36, 56, Math.abs(x)) * smoothstep(20, 40, z);
+      y += headland * (2.6 + 0.7 * Math.sin(z * 0.14));
+    }
+  }
+
+  // 6. North Zone: Whisperwood rolling hills & Ironcrag Ridge outcrops (z < -13)
+  if (z < -13) {
+    const northFactor = smoothstep(-13, -24, z);
+    const rolling =
+      (Math.sin(x * 0.14) * Math.cos(z * 0.12) * 0.45 +
+        Math.sin(x * 0.07 + z * 0.09) * 0.5 +
+        0.25) *
+      northFactor;
+    // Keep winding forest road smooth through the center
+    const roadCenter = Math.sin((z + 12) * 0.09) * 3.0;
+    const onNorthRoad = 1 - smoothstep(1.8, 4.2, Math.abs(x - roadCenter));
+    y += rolling * (1 - onNorthRoad * 0.82);
+
+    // Ironcrag Ridge elevated mining terraces far north & east/west flanks
+    const ridgeMask =
+      smoothstep(-32, -52, z) * smoothstep(8, 22, Math.abs(x)) * (1 - onNorthRoad * 0.6);
+    if (ridgeMask > 0.01) {
+      const rawRidge = ridgeMask * (1.8 + 0.55 * Math.sin(x * 0.21 + z * 0.17));
+      const stepped = Math.floor(rawRidge * 2.5) / 2.5;
+      y += rawRidge * 0.6 + stepped * 0.4;
+    }
+  }
+
+  // 7. Encircling outer horizon ridges rising outside the 128x128 explorable world (|x|, |z| > 61)
+  const edgeX = Math.max(0, Math.abs(x) - 61);
+  const edgeZ = Math.max(0, Math.abs(z) - 61);
   const edge = Math.hypot(edgeX, edgeZ);
   if (edge > 0) {
-    const ramp = smoothstep(0, 4.4, edge);
+    const ramp = smoothstep(0, 12, edge);
     const ridge =
       0.72 +
-      0.28 * Math.sin(x * 0.37 + z * 0.23) +
-      0.18 * Math.cos(x * 0.62 - z * 0.51) +
-      0.12 * Math.sin(Math.hypot(x, z) * 0.45);
-    const northBoost = z < -11.8 ? 0.36 : 1.0;
-    const southSoften = z > 9.6 ? 0.36 : 1.0;
-    const moonGap = z < -11.5 ? 1 - 0.32 * Math.exp(-Math.pow((x + 2.5) / 5.8, 2)) : 1.0;
-    y += ramp * (2.5 + ridge * 2.9) * northBoost * southSoften * moonGap;
+      0.28 * Math.sin(x * 0.18 + z * 0.13) +
+      0.18 * Math.cos(x * 0.31 - z * 0.25);
+    // Keep south ocean open toward horizon
+    const southOpen = z > 58 ? 0.08 : 1.0;
+    y += ramp * (4.5 + ridge * 5.2) * southOpen;
   }
 
   return y;
@@ -369,7 +439,15 @@ const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
   { spawnId: 'skeleton_1', enemyId: 'skeleton_archer', x: 4.8, z: -10.4, radius: 0.75, speed: 0.55, phase: 2.6 },
   { spawnId: 'bandit_1', enemyId: 'highway_bandit', x: 9.6, z: 2.2, radius: 0.7, speed: 0.68, phase: 4.0 },
   { spawnId: 'cultist_1', enemyId: 'dark_cultist', x: -8.8, z: 9.2, radius: 0.65, speed: 0.5, phase: 1.7 },
-  { spawnId: 'wraith_1', enemyId: 'frost_wraith', x: 13.4, z: 8.8, radius: 0.72, speed: 0.6, phase: 5.1 }
+  { spawnId: 'wraith_1', enemyId: 'frost_wraith', x: 13.4, z: 8.8, radius: 0.72, speed: 0.6, phase: 5.1 },
+  // North Zone: Whisperwood & Ironcrag Ridge
+  { spawnId: 'north_wolf_1', enemyId: 'dire_wolf', x: -9.5, z: -22.0, radius: 1.1, speed: 0.92, phase: 0.5 },
+  { spawnId: 'north_wolf_2', enemyId: 'dire_wolf', x: 8.5, z: -27.5, radius: 1.2, speed: 0.88, phase: 2.3 },
+  { spawnId: 'north_skeleton_1', enemyId: 'skeleton_archer', x: -5.5, z: -34.0, radius: 1.0, speed: 0.58, phase: 1.4 },
+  { spawnId: 'north_bandit_1', enemyId: 'highway_bandit', x: 6.2, z: -38.5, radius: 1.1, speed: 0.7, phase: 3.1 },
+  { spawnId: 'north_cultist_1', enemyId: 'dark_cultist', x: -12.0, z: -44.0, radius: 0.95, speed: 0.52, phase: 4.6 },
+  { spawnId: 'north_guard_1', enemyId: 'ironcrag_guard', x: 11.5, z: -48.0, radius: 0.9, speed: 0.62, phase: 0.9 },
+  { spawnId: 'north_guard_2', enemyId: 'ironcrag_guard', x: -14.0, z: -53.5, radius: 0.95, speed: 0.6, phase: 2.9 }
 ];
 
 interface WorldMonsterInstance {
@@ -436,6 +514,13 @@ export class SceneShell {
   public onInteract?: (interaction: SceneInteraction) => void;
   public onHoverChange?: (label: string | null) => void;
   public onZoomChange?: (distance: number) => void;
+  public onEnemyPursuitChange?: (
+    spawnId: string,
+    enemyId: string,
+    aggroed: boolean,
+    inAttackRange: boolean
+  ) => void;
+  public onEnemyLeash?: (spawnId: string) => void;
 
   private renderer: THREE.WebGLRenderer | null = null;
   private composer: EffectComposer | null = null;
@@ -444,6 +529,7 @@ export class SceneShell {
   private hitsplatMgr: HitsplatManager;
   private textures: ProceduralTextureLibrary;
   private waterMesh: WaterMesh | null = null;
+  private oceanWaterMesh: WaterMesh | null = null;
   private skyMat: THREE.ShaderMaterial | null = null;
   private sunbeamMeshes: THREE.Mesh[] = [];
   private sunbeamMats: THREE.ShaderMaterial[] = [];
@@ -455,6 +541,7 @@ export class SceneShell {
   private npcRigs: ArticulatedNpcRig[] = [];
   private monsters: WorldMonsterInstance[] = [];
   private monsterMap = new Map<string, WorldMonsterInstance>();
+  private lastPursuitSync = new Map<string, string>();
   private questMarkers: QuestMarkerEntry[] = [];
   private rippleRings: THREE.Mesh[] = [];
   private projectiles: ProjectileAnim[] = [];
@@ -470,7 +557,6 @@ export class SceneShell {
   private runEnabled = true;
   private playerAttackPulse = 0;
   private lastWasCombatEnemyHp = 0;
-  private inActiveCombat = false;
 
   // Overhead Monster Tag Sprite
   private tagSprite: THREE.Sprite | null = null;
@@ -533,6 +619,7 @@ export class SceneShell {
   private lastPinchDist = 0;
   private touchPinchActive = false;
   private lastTouchPinchDist = 0;
+  private touchLongPressStart: { x: number; y: number } | null = null;
   private isPointerDown = false;
   private isDragging = false;
   private pointerStartX = 0;
@@ -569,6 +656,8 @@ export class SceneShell {
     this.onInteract = onInteract;
     this.onHoverChange = options?.onHoverChange;
     this.onZoomChange = options?.onZoomChange;
+    this.onEnemyPursuitChange = options?.onEnemyPursuitChange;
+    this.onEnemyLeash = options?.onEnemyLeash;
     this.scene = new THREE.Scene();
     this.textures = createProceduralTextures();
 
@@ -580,7 +669,7 @@ export class SceneShell {
     const height = container.clientHeight || DEFAULT_STAGE_HEIGHT;
     const aspect = height > 0 ? width / height : DEFAULT_ASPECT;
 
-    this.camera = new THREE.PerspectiveCamera(52, aspect, 0.1, 165);
+    this.camera = new THREE.PerspectiveCamera(52, aspect, 0.1, 320);
     const initialLook = this.computeDesiredLookAt(this.orbitDistance);
     this.currentLookAt.copy(initialLook);
     this.targetLookAt.copy(initialLook);
@@ -1369,7 +1458,7 @@ export class SceneShell {
   }
 
   private buildSkyDome(): void {
-    const skyGeo = new THREE.SphereGeometry(76, 28, 18);
+    const skyGeo = new THREE.SphereGeometry(220, 28, 18);
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
@@ -1459,9 +1548,9 @@ export class SceneShell {
     };
 
     // 3 atmospheric mountain silhouette rings blending golden-rose base mist to twilight-indigo peaks
-    makeRing(36, 1.8, 4.5, '#7e4c62', '#2f2648', 0.6);
-    makeRing(48, 2.8, 7.6, '#b06760', '#3d2d57', 2.4);
-    makeRing(62, 3.8, 11.5, '#d88c66', '#56396b', 4.1);
+    makeRing(95, 3.2, 8.5, '#7e4c62', '#2f2648', 0.6);
+    makeRing(130, 4.8, 13.5, '#b06760', '#3d2d57', 2.4);
+    makeRing(175, 6.2, 19.5, '#d88c66', '#56396b', 4.1);
   }
 
   private buildVolumetricSunbeams(): void {
@@ -1516,7 +1605,7 @@ export class SceneShell {
   }
 
   private buildSculptedTerrain(): THREE.Mesh {
-    const geo = new THREE.PlaneGeometry(64, 58, 96, 88);
+    const geo = new THREE.PlaneGeometry(164, 164, 160, 160);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1525,10 +1614,13 @@ export class SceneShell {
 
     const cCobble = new THREE.Color('#b4a088');
     const cCobbleAlt = new THREE.Color('#8e7f6d');
-    const cSand = new THREE.Color('#b0956e');
+    const cSand = new THREE.Color('#d8b982');
+    const cBeachSand = new THREE.Color('#ebd09b');
+    const cSeaBed = new THREE.Color('#1f5e73');
     const cPondBed = new THREE.Color('#39505a');
     const cGrove = new THREE.Color('#5a8745');
     const cGroveLight = new THREE.Color('#7da852');
+    const cTwilightMoss = new THREE.Color('#365239');
     const cQuarry = new THREE.Color('#7e786e');
     const cSlate = new THREE.Color('#63647b');
     const cPeak = new THREE.Color('#8a88a8');
@@ -1542,16 +1634,24 @@ export class SceneShell {
 
       const pd = Math.hypot((x - POND_CENTER_X) / 3.9, (z - POND_CENTER_Z) / 2.85);
       const plazaDist = Math.hypot(x, z);
+      const northRoadCenter = z < -12 ? Math.sin((z + 12) * 0.09) * 3.0 : 0;
       const onPath =
         plazaDist < 3.2 ||
-        (Math.abs(x) < 1.6 && z > -12.6 && z < 9.2) ||
+        (Math.abs(x) < 1.8 && z > -14 && z < 32.5) ||
+        (z <= -12 && z > -60 && Math.abs(x - northRoadCenter) < 2.2) ||
         (Math.abs(z - 0.5) < 1.35 && Math.abs(x) < 4.6);
 
-      const noise = (Math.sin(x * 1.9 + z * 1.3) + Math.cos(x * 0.8 - z * 2.1)) * 0.25 + 0.5;
+      const noise = (Math.sin(x * 0.9 + z * 0.7) + Math.cos(x * 0.45 - z * 1.1)) * 0.25 + 0.5;
 
-      if (y > 1.2) {
-        const rockMix = smoothstep(1.2, 5.2, y);
+      if (y > 1.35) {
+        const rockMix = smoothstep(1.35, 5.2, y);
         tmpColor.copy(cSlate).lerp(cPeak, rockMix * 0.72 + noise * 0.28);
+      } else if (z > 32 && y < -0.1) {
+        const bedMix = smoothstep(-0.85, -0.1, y);
+        tmpColor.copy(cSeaBed).lerp(cSand, bedMix);
+      } else if (z > 16 && !onPath) {
+        const beachMix = smoothstep(16, 26, z);
+        tmpColor.copy(cMeadow).lerp(cBeachSand, beachMix * (0.85 + noise * 0.15));
       } else if (y < -0.14 || pd < 1.05) {
         const shoreMix = smoothstep(-0.46, 0.0, y);
         tmpColor.copy(cPondBed).lerp(cSand, shoreMix);
@@ -1559,6 +1659,9 @@ export class SceneShell {
         tmpColor.copy(cSand).lerp(cMeadow, smoothstep(1.05, 1.26, pd));
       } else if (onPath) {
         tmpColor.copy(cCobbleAlt).lerp(cCobble, noise);
+      } else if (z < -13) {
+        const ridgeMix = smoothstep(-32, -52, z) * smoothstep(8, 22, Math.abs(x));
+        tmpColor.copy(cTwilightMoss).lerp(cGrove, noise * 0.45).lerp(cSlate, ridgeMix * 0.78);
       } else if (x < -1.8 && z < 2.1) {
         tmpColor.copy(cGrove).lerp(cGroveLight, noise);
       } else if (x > 2.6 && z < 0.8) {
@@ -1575,7 +1678,7 @@ export class SceneShell {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const grassTex = this.textures.getRepeat('grass', 11, 10);
+    const grassTex = this.textures.getRepeat('grass', 28, 28);
     const terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.9,
@@ -1594,7 +1697,7 @@ export class SceneShell {
   }
 
   private buildInstancedGrass(): void {
-    const tuftCount = 720;
+    const tuftCount = 1100;
     // 5-blade curved tapered grass tuft with base-to-tip vertex color gradient
     const positions: number[] = [];
     const colors: number[] = [];
@@ -1663,9 +1766,13 @@ export class SceneShell {
     const placeTuft = (gx: number, gz: number, scaleBias = 1.0): boolean => {
       if (placed >= tuftCount) return false;
       const y = getTerrainHeight(gx, gz);
-      const onWall = Math.abs(gz - NORTH_WALL_Z) < 1.05 || Math.abs(Math.abs(gx) - 12.4) < 0.95;
+      const onWall =
+        (Math.abs(gz - NORTH_WALL_Z) < 1.05 && Math.abs(gx) > GATE_ARCH_HALF_W) ||
+        (Math.abs(gz - SOUTH_WALL_Z) < 1.05 && Math.abs(gx) > SOUTH_ARCH_HALF_W && Math.abs(gx) < 13.0) ||
+        (Math.abs(Math.abs(gx) - 12.4) < 0.95 && gz > NORTH_WALL_Z && gz < SOUTH_WALL_Z);
       const onGuild = Math.hypot(gx + 8.4, gz + 5.4) < 2.6;
-      if (y < -0.04 || y > 1.2 || onWall || onGuild) return false;
+      const onBeachOrSea = gz > 19.5 || isOnCoastalDock(gx, gz);
+      if (y < -0.04 || y > 1.35 || onWall || onGuild || onBeachOrSea) return false;
       dummy.position.set(gx, y - 0.025, gz);
       dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.18);
       const sc = (0.62 + rand() * 0.72) * scaleBias;
@@ -1710,17 +1817,26 @@ export class SceneShell {
       }
     }
 
-    // ~320 tufts across Whisperwood & meadows
-    for (let attempt = 0; attempt < 950 && placed < tuftCount; attempt++) {
+    // ~320 tufts across courtyard Whisperwood & meadows
+    for (let attempt = 0; attempt < 950 && placed < 720; attempt++) {
       const gx = (rand() - 0.5) * 26;
       const gz = (rand() - 0.5) * 22;
       const pd = Math.hypot((gx - POND_CENTER_X) / 4.0, (gz - POND_CENTER_Z) / 2.9);
       const onPath =
         Math.hypot(gx, gz) < 3.35 ||
-        (Math.abs(gx) < 1.8 && gz > -12.6 && gz < 9.2) ||
+        (Math.abs(gx) < 1.8 && gz > -12.6 && gz < 12.0) ||
         (Math.abs(gz - 0.5) < 1.4 && Math.abs(gx) < 4.6);
       if (pd < 1.06 || onPath) continue;
       placeTuft(gx, gz, 1.0);
+    }
+
+    // ~380 tufts across northern Whisperwood forest floor (z ∈ [-54, -14])
+    for (let attempt = 0; attempt < 1100 && placed < tuftCount; attempt++) {
+      const gx = (rand() - 0.5) * 76;
+      const gz = -14 - rand() * 42;
+      const roadCenter = Math.sin((gz + 12) * 0.09) * 3.0;
+      if (Math.abs(gx - roadCenter) < 2.6) continue;
+      placeTuft(gx, gz, 1.08);
     }
 
     inst.count = placed;
@@ -2972,7 +3088,245 @@ export class SceneShell {
     this.playerGroup.rotation.y = Math.PI;
     this.scene.add(this.playerGroup);
 
-    // 14. Persistent Direct-World Roaming Monsters
+    // 14. South Keep Exit Archway & Saltmere Cove (South Zone, z ∈ [+14, +62])
+    const southRoad = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.06, 22.5), roadMat);
+    southRoad.position.set(0, -0.02, 20.5);
+    southRoad.receiveShadow = true;
+    this.scene.add(southRoad);
+
+    // Flanking stone pillars & low archway framing passable South Keep exit (|x| <= 3.6)
+    for (const side of [-1, 1] as const) {
+      const sWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(8.2, 3.0, 1.3), sideWallStoneMat));
+      sWall.position.set(side * 8.2, 1.4, SOUTH_WALL_Z);
+      const sPillar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.08, 4.1, 14), stoneMat));
+      sPillar.position.set(side * (SOUTH_ARCH_HALF_W + 0.55), 1.95, SOUTH_WALL_Z);
+      const sCap = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.08, 1.45, 14), roofSlateMat));
+      sCap.position.set(side * (SOUTH_ARCH_HALF_W + 0.55), 4.0, SOUTH_WALL_Z);
+      this.scene.add(sWall, sPillar, sCap);
+      this.addStoneBrazier(side * (SOUTH_ARCH_HALF_W - 0.15), SOUTH_WALL_Z + 1.45, stoneMat, ironMat, flameMat);
+    }
+
+    // Saltmere Cove sunlit turquoise-to-sapphire ocean plane
+    this.oceanWaterMesh = createWaterMesh({
+      width: 148,
+      depth: 42,
+      segments: 56,
+      deepColor: '#0b4a7a',
+      shallowColor: '#1ecbe1',
+      foamColor: '#ecfeff',
+      sunColor: '#ffe0a3',
+      twilightColor: '#3a7ca5',
+      fogColor: FOG_COLOR_HEX,
+      fogDensity: FOG_DENSITY,
+      sunDirection: SUN_DIR,
+      normalMap: this.textures.getWaterNormal(1, 1),
+      isOcean: true
+    });
+    this.oceanWaterMesh.position.set(0, -0.18, 52.5);
+    this.scene.add(this.oceanWaterMesh);
+
+    // Warm golden sunlit cove lighting accents
+    const coveSunA = new THREE.PointLight('#ffdca0', 3.4, 34);
+    coveSunA.position.set(-10, 8.5, 30);
+    const coveSunB = new THREE.PointLight('#ffe5b4', 3.6, 36);
+    coveSunB.position.set(12, 9.0, 36);
+    this.scene.add(coveSunA, coveSunB);
+
+    // Extended walkable wooden boardwalk piers over Saltmere Cove
+    const coastalPierGroup = new THREE.Group();
+    const pierDeckY = 0.24;
+    const mainPierDeck = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.2, 22.0), woodMat));
+    mainPierDeck.position.set(0, pierDeckY, 41.8);
+    coastalPierGroup.add(mainPierDeck);
+
+    const westPierWing = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.2, 3.8), woodMat));
+    westPierWing.position.set(-8.2, pierDeckY, 43.65);
+    const eastPierWing = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.2, 3.8), woodMat));
+    eastPierWing.position.set(8.2, pierDeckY, 45.65);
+    coastalPierGroup.add(westPierWing, eastPierWing);
+
+    // Pier timber pilings & rope bollards
+    const pilingCoords: Array<[number, number]> = [
+      [-1.9, 34], [1.9, 34], [-1.9, 40], [1.9, 40], [-1.9, 46], [1.9, 46], [-1.9, 51.5], [1.9, 51.5],
+      [-6.5, 42.1], [-6.5, 45.2], [-13.4, 42.1], [-13.4, 45.2],
+      [6.5, 44.1], [6.5, 47.2], [13.4, 44.1], [13.4, 47.2]
+    ];
+    for (const [px, pz] of pilingCoords) {
+      const pile = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 2.2, 8), darkWoodMat));
+      pile.position.set(px, -0.25, pz);
+      coastalPierGroup.add(pile);
+    }
+    this.scene.add(coastalPierGroup);
+
+    // Coastal pier lanterns with warm golden glow
+    for (const [lx, lz] of [
+      [-1.85, 34.5],
+      [1.85, 34.5],
+      [-1.85, 49.5],
+      [1.85, 49.5],
+      [-12.8, 43.6],
+      [12.8, 45.6]
+    ] as Array<[number, number]>) {
+      this.addLanternPost(lx, lz, darkWoodMat, ironMat, windowGlowMat, '#ffd080');
+    }
+
+    // Coastal fishing spots along Saltmere Cove piers
+    makeFishingSpot(-3.4, 40.5, 'shrimp_spot', 'Cove Shrimp Shoals', '#a5f3fc');
+    makeFishingSpot(-11.8, 41.2, 'trout_spot', 'Saltmere Trout Run', '#7dd3fc');
+    makeFishingSpot(11.6, 43.0, 'salmon_spot', 'Harbor Salmon Weir', '#fdba74');
+    makeFishingSpot(0.0, 54.0, 'lobster_spot', 'Deep Bay Lobster Pots', '#f87171');
+
+    // Sunlit coastal palm trees & beach rocks
+    const makePalmTree = (x: number, z: number, scale = 1.0) => {
+      const palm = new THREE.Group();
+      palm.position.set(x, getTerrainHeight(x, z), z);
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.05, 0),
+        new THREE.Vector3(0.35 * scale, 1.8 * scale, 0.15 * scale),
+        new THREE.Vector3(0.65 * scale, 3.6 * scale, 0.25 * scale),
+        new THREE.Vector3(0.45 * scale, 4.9 * scale, 0.1 * scale)
+      ]);
+      const trunk = castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(curve, 12, 0.26 * scale, 0.12 * scale, 8), barkMat));
+      palm.add(trunk);
+      const top = curve.getPoint(1);
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + x * 0.1;
+        const frond = castShadowMesh(new THREE.Mesh(bowedCardGeo, oakLeafMat));
+        frond.scale.set(1.25 * scale, 2.8 * scale, 1);
+        frond.position.set(top.x + Math.cos(ang) * 0.95 * scale, top.y - 0.15 * scale, top.z + Math.sin(ang) * 0.95 * scale);
+        frond.rotation.order = 'YXZ';
+        frond.rotation.y = -ang + Math.PI * 0.5;
+        frond.rotation.x = 1.25;
+        palm.add(frond);
+      }
+      this.scene.add(palm);
+    };
+    for (const [px, pz, ps] of [
+      [-10.5, 25.0, 1.05], [-17.5, 28.5, 1.2], [-24.0, 26.0, 0.95],
+      [9.5, 24.5, 1.1], [16.8, 29.0, 1.15], [25.5, 27.5, 1.0],
+      [-7.5, 31.2, 0.9], [7.8, 30.8, 0.95]
+    ] as Array<[number, number, number]>) {
+      makePalmTree(px, pz, ps);
+    }
+    for (const [rx, rz, rs] of [
+      [-19.5, 33.5, 1.35], [20.5, 34.0, 1.45], [-29.0, 31.0, 2.1], [30.5, 30.0, 2.2]
+    ] as Array<[number, number, number]>) {
+      const rock = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(rs, 2, rx + rz), stoneMat));
+      rock.scale.set(1.4, 0.72, 1.15);
+      rock.position.set(rx, getTerrainHeight(rx, rz) + rs * 0.25, rz);
+      this.scene.add(rock);
+    }
+
+    // 15. Whisperwood & Ironcrag Ridge (North Zone, z ∈ [-62, -14])
+    // Winding mossy flagstone path north from the Gatehouse
+    for (let z = -12.5; z >= -58; z -= 3.0) {
+      const rx = Math.sin((z + 12) * 0.09) * 3.0;
+      const nextRx = Math.sin((z - 3.0 + 12) * 0.09) * 3.0;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.08, 3.35), roadMat);
+      slab.position.set(rx, getTerrainHeight(rx, z) + 0.02, z);
+      slab.rotation.y = Math.atan2(nextRx - rx, -3.0);
+      slab.receiveShadow = true;
+      this.scene.add(slab);
+    }
+
+    // Gnarled twilight trees (interactive willow_tree & yew_tree + ambient conifers)
+    const northTreeSpecs: Array<[number, number, number, 'willow' | 'yew' | 'pine', string | null, string]> = [
+      [-7.2, -18.5, 1.25, 'willow', 'willow_tree', 'Twilight Willow'],
+      [7.4, -20.5, 1.3, 'willow', 'willow_tree', 'Whispering Willow'],
+      [-14.5, -26.0, 1.35, 'yew', 'yew_tree', 'Ancient Yew'],
+      [13.8, -29.0, 1.32, 'yew', 'yew_tree', 'Ironcrag Yew'],
+      [-18.0, -36.5, 1.4, 'yew', 'yew_tree', 'Shadowed Yew'],
+      [17.5, -39.5, 1.38, 'willow', 'willow_tree', 'Mossy Willow'],
+      [-11.5, -15.5, 1.2, 'pine', null, 'Pine'],
+      [11.0, -15.8, 1.18, 'pine', null, 'Pine'],
+      [-22.0, -21.0, 1.5, 'pine', null, 'Pine'],
+      [21.5, -22.5, 1.45, 'pine', null, 'Pine'],
+      [-25.0, -33.0, 1.55, 'pine', null, 'Pine'],
+      [24.5, -34.0, 1.6, 'pine', null, 'Pine'],
+      [-24.0, -47.0, 1.55, 'pine', null, 'Pine'],
+      [23.5, -48.0, 1.5, 'pine', null, 'Pine']
+    ];
+    for (const [tx, tz, sc, kind, nodeId, name] of northTreeSpecs) {
+      const mat = kind === 'willow' ? willowMat : kind === 'yew' ? yewMat : pineMat;
+      makeAlphaConifer(tx, tz, sc, mat, nodeId, name, kind === 'yew' ? 6 : 5);
+    }
+
+    // Weathered ancient stone ruins (broken arches, columns, rune plinths)
+    const addRuinArch = (x: number, z: number, rotY = 0) => {
+      const ruin = new THREE.Group();
+      ruin.position.set(x, getTerrainHeight(x, z), z);
+      ruin.rotation.y = rotY;
+      const pL = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.95, 3.8, 0.95), darkStoneMat));
+      pL.position.set(-2.2, 1.85, 0);
+      const pR = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.95, 3.1, 0.95), darkStoneMat));
+      pR.position.set(2.2, 1.5, 0);
+      const lintel = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.72, 1.05), stoneMat));
+      lintel.position.set(-0.2, 3.7, 0);
+      lintel.rotation.z = -0.07;
+      ruin.add(pL, pR, lintel);
+      this.scene.add(ruin);
+    };
+    addRuinArch(-7.5, -30.5, 0.25);
+    addRuinArch(7.0, -43.5, -0.3);
+
+    // Glowing cyan/amber twilight crystals with point lights
+    const amberCrystalMat = new THREE.MeshStandardMaterial({
+      color: '#fcd34d',
+      emissive: '#d97706',
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+      metalness: 0.25,
+      flatShading: true
+    });
+    const crystalSpecs: Array<[number, number, string, THREE.Material]> = [
+      [-9.0, -30.0, '#38bdf8', crystalMat],
+      [9.2, -32.5, '#fbbf24', amberCrystalMat],
+      [-10.2, -45.0, '#38bdf8', crystalMat],
+      [8.5, -49.0, '#fbbf24', amberCrystalMat]
+    ];
+    for (const [cx, cz, hex, mat] of crystalSpecs) {
+      const cy = getTerrainHeight(cx, cz);
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), mat);
+      shard.scale.set(0.65, 2.2, 0.65);
+      shard.position.set(cx, cy + 1.15, cz);
+      this.scene.add(shard);
+      const cLight = new THREE.PointLight(hex, 2.8, 16);
+      cLight.position.set(cx, cy + 2.0, cz);
+      this.scene.add(cLight);
+      this.addGlowHalo(new THREE.Vector3(cx, cy + 1.4, cz), hex, 2.4, cx + cz);
+    }
+
+    // Ironcrag Ridge mining rock outcrops (`iron_rock`, `coal_rock`, `mithril_rock`, `adamantite_rock`)
+    const makeNorthOreNode = (x: number, z: number, nodeId: string, name: string, veinHex: string) => {
+      const node = new THREE.Group();
+      node.position.set(x, getTerrainHeight(x, z), z);
+      const body = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(0.95, 2, x * 1.3 + z), darkStoneMat));
+      body.scale.set(1.2, 0.85, 1.05);
+      body.position.y = 0.48;
+      const veinMat = new THREE.MeshStandardMaterial({
+        color: veinHex,
+        roughness: 0.32,
+        metalness: 0.65
+      });
+      for (const [vx, vy, vz] of [
+        [-0.35, 0.68, 0.42],
+        [0.42, 0.56, 0.25],
+        [0.05, 0.86, -0.2]
+      ] as Array<[number, number, number]>) {
+        const vein = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), veinMat);
+        vein.position.set(vx, vy, vz);
+        node.add(vein);
+      }
+      node.add(body, makeHitBox(2.2, 1.6, 2.2, 0.75));
+      this.scene.add(node);
+      this.registerInteractive(node, { type: 'gathering', id: nodeId, name });
+    };
+    makeNorthOreNode(14.5, -36.0, 'iron_rock', 'Ironcrag Iron Vein', '#a8a29e');
+    makeNorthOreNode(18.0, -43.5, 'coal_rock', 'Ironcrag Coal Seam', '#27272a');
+    makeNorthOreNode(-15.5, -49.0, 'mithril_rock', 'Mithril Outcrop', '#3b82f6');
+    makeNorthOreNode(15.5, -53.0, 'adamantite_rock', 'Adamantite Ridge', '#22c55e');
+
+    // 16. Persistent Direct-World Roaming Monsters
     this.buildRoamingMonsters();
   }
 
@@ -3871,6 +4225,10 @@ export class SceneShell {
       }
     });
 
+    canvas.addEventListener('selectstart', (e: Event) => {
+      e.preventDefault();
+    });
+
     canvas.addEventListener('contextmenu', (e: MouseEvent) => {
       e.preventDefault();
       if (this.longPressTimer) {
@@ -3880,20 +4238,41 @@ export class SceneShell {
       this.openContextMenu(e.clientX, e.clientY);
     });
 
-    // Touch pinch fallback guarded so it never double-applies alongside PointerEvents
+    // Touch handling: always preventDefault so mobile long-press never highlights/selects screen.
+    // Includes deduplicated ~350ms long-press fallback if mobile suppresses pointer events.
     canvas.addEventListener(
       'touchstart',
       (e: TouchEvent) => {
-        if (this.longPressTimer) {
-          clearTimeout(this.longPressTimer);
-          this.longPressTimer = null;
+        if (!this.isContextMenuOpen()) {
+          e.preventDefault();
         }
         if (e.touches.length >= 2 && !this.isPinching) {
+          if (this.longPressTimer) {
+            clearTimeout(this.longPressTimer);
+            this.longPressTimer = null;
+          }
+          this.touchLongPressStart = null;
           this.touchPinchActive = true;
           this.isDragging = true;
           const t0 = e.touches[0];
           const t1 = e.touches[1];
           this.lastTouchPinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+          return;
+        }
+        if (e.touches.length === 1) {
+          const t0 = e.touches[0];
+          this.touchLongPressStart = { x: t0.clientX, y: t0.clientY };
+          if (!this.longPressTimer && !this.longPressTriggered) {
+            const clickX = t0.clientX;
+            const clickY = t0.clientY;
+            this.longPressTimer = setTimeout(() => {
+              this.longPressTimer = null;
+              this.longPressTriggered = true;
+              this.isDragging = false;
+              this.isPointerDown = false;
+              this.openContextMenu(clickX, clickY);
+            }, 350);
+          }
         }
       },
       { passive: false }
@@ -3901,8 +4280,20 @@ export class SceneShell {
     canvas.addEventListener(
       'touchmove',
       (e: TouchEvent) => {
+        e.preventDefault();
+        if (e.touches.length === 1 && this.touchLongPressStart) {
+          const t0 = e.touches[0];
+          if (
+            Math.hypot(t0.clientX - this.touchLongPressStart.x, t0.clientY - this.touchLongPressStart.y) > 8
+          ) {
+            if (this.longPressTimer) {
+              clearTimeout(this.longPressTimer);
+              this.longPressTimer = null;
+            }
+            this.touchLongPressStart = null;
+          }
+        }
         if (this.touchPinchActive && e.touches.length >= 2 && !this.isPinching) {
-          e.preventDefault();
           const t0 = e.touches[0];
           const t1 = e.touches[1];
           const curDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
@@ -3914,16 +4305,24 @@ export class SceneShell {
       },
       { passive: false }
     );
-    canvas.addEventListener(
-      'touchend',
-      (e: TouchEvent) => {
-        if (e.touches.length < 2) {
-          this.touchPinchActive = false;
-          this.lastTouchPinchDist = 0;
+    const finishTouch = (e: TouchEvent) => {
+      if (!this.isContextMenuOpen()) {
+        e.preventDefault();
+      }
+      if (e.touches.length < 2) {
+        this.touchPinchActive = false;
+        this.lastTouchPinchDist = 0;
+      }
+      if (e.touches.length === 0) {
+        this.touchLongPressStart = null;
+        if (this.longPressTimer) {
+          clearTimeout(this.longPressTimer);
+          this.longPressTimer = null;
         }
-      },
-      { passive: false }
-    );
+      }
+    };
+    canvas.addEventListener('touchend', finishTouch, { passive: false });
+    canvas.addEventListener('touchcancel', finishTouch, { passive: false });
 
     canvas.addEventListener(
       'wheel',
@@ -3960,38 +4359,66 @@ export class SceneShell {
   }
 
   private buildRouteWaypoints(destX: number, destZ: number): THREE.Vector3[] {
-    let clampedX = Math.max(-14.5, Math.min(14.5, destX));
-    let clampedZ = Math.max(-12.6, Math.min(11.8, destZ));
+    let clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
+    let clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
 
-    // Gently keep player out of the deep center of the fishing pond
-    if (getTerrainHeight(clampedX, clampedZ) < -0.18) {
-      const dx = clampedX - POND_CENTER_X;
-      const dz = clampedZ - POND_CENTER_Z;
-      const len = Math.hypot(dx, dz) || 1;
-      clampedX = Math.max(-14.5, Math.min(14.5, POND_CENTER_X + (dx / len) * 4.05));
-      clampedZ = Math.max(-12.6, Math.min(11.8, POND_CENTER_Z + (dz / len) * 2.95));
+    // Gently keep player out of the deep center of the courtyard pond or deep ocean (except docks!)
+    const onDock = isOnCoastalDock(clampedX, clampedZ);
+    if (!onDock && getTerrainHeight(clampedX, clampedZ) < -0.22) {
+      if (clampedZ > 30) {
+        // Clamp back onto shoreline edge or nearest main pier
+        if (Math.abs(clampedX) <= 3.0) {
+          clampedZ = Math.min(clampedZ, 52.0);
+        } else {
+          clampedZ = 33.2;
+        }
+      } else {
+        const dx = clampedX - POND_CENTER_X;
+        const dz = clampedZ - POND_CENTER_Z;
+        const len = Math.hypot(dx, dz) || 1;
+        clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, POND_CENTER_X + (dx / len) * 4.05));
+        clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, POND_CENTER_Z + (dz / len) * 2.95));
+      }
     }
 
     const waypoints: THREE.Vector3[] = [];
     const startX = this.playerGroup.position.x;
     const startZ = this.playerGroup.position.z;
 
-    // Route through North Gatehouse arch (0, -8.6) if crossing wall line outside arch gap
+    // Route through North Gatehouse arch (0, -8.6) if crossing north keep wall outside arch gap
     const crossesNorthWall =
       (startZ > NORTH_WALL_Z + 0.6 && clampedZ < NORTH_WALL_Z - 0.6) ||
       (startZ < NORTH_WALL_Z - 0.6 && clampedZ > NORTH_WALL_Z + 0.6);
     if (crossesNorthWall) {
       const t = (NORTH_WALL_Z - startZ) / (clampedZ - startZ);
       const crossX = startX + (clampedX - startX) * t;
-      if (Math.abs(crossX) > GATE_ARCH_HALF_W) {
-        const approachZ = startZ > NORTH_WALL_Z ? NORTH_WALL_Z + 1.4 : NORTH_WALL_Z - 1.4;
-        const exitZ = startZ > NORTH_WALL_Z ? NORTH_WALL_Z - 1.4 : NORTH_WALL_Z + 1.4;
+      if (Math.abs(crossX) > GATE_ARCH_HALF_W && Math.abs(crossX) < 13.5) {
+        const approachZ = startZ > NORTH_WALL_Z ? NORTH_WALL_Z + 1.6 : NORTH_WALL_Z - 1.6;
+        const exitZ = startZ > NORTH_WALL_Z ? NORTH_WALL_Z - 1.6 : NORTH_WALL_Z + 1.6;
         waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, approachZ), approachZ));
         waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, exitZ), exitZ));
       }
     }
 
-    waypoints.push(new THREE.Vector3(clampedX, getTerrainHeight(clampedX, clampedZ), clampedZ));
+    // Route through South Keep exit archway (0, 10.6) if crossing south wall outside arch gap
+    const crossesSouthWall =
+      (startZ < SOUTH_WALL_Z - 0.6 && clampedZ > SOUTH_WALL_Z + 0.6) ||
+      (startZ > SOUTH_WALL_Z + 0.6 && clampedZ < SOUTH_WALL_Z - 0.6);
+    if (crossesSouthWall) {
+      const t = (SOUTH_WALL_Z - startZ) / (clampedZ - startZ);
+      const crossX = startX + (clampedX - startX) * t;
+      if (Math.abs(crossX) > SOUTH_ARCH_HALF_W && Math.abs(crossX) < 13.0) {
+        const approachZ = startZ < SOUTH_WALL_Z ? SOUTH_WALL_Z - 1.6 : SOUTH_WALL_Z + 1.6;
+        const exitZ = startZ < SOUTH_WALL_Z ? SOUTH_WALL_Z + 1.6 : SOUTH_WALL_Z - 1.6;
+        waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, approachZ), approachZ));
+        waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, exitZ), exitZ));
+      }
+    }
+
+    const finalY = isOnCoastalDock(clampedX, clampedZ)
+      ? Math.max(0.24, getTerrainHeight(clampedX, clampedZ))
+      : getTerrainHeight(clampedX, clampedZ);
+    waypoints.push(new THREE.Vector3(clampedX, finalY, clampedZ));
     return waypoints;
   }
 
@@ -4015,6 +4442,20 @@ export class SceneShell {
       type: 'move',
       targetPos: finalDest.clone()
     });
+  }
+
+  public setPlayerPosition(x: number, z: number): void {
+    const cx = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, x));
+    const cz = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, z));
+    const y = isOnCoastalDock(cx, cz)
+      ? Math.max(0.24, getTerrainHeight(cx, cz))
+      : getTerrainHeight(cx, cz);
+    this.isPlayerWalking = false;
+    this.moveWaypoints = [];
+    this.pendingInteraction = null;
+    this.pendingTargetSpawnId = null;
+    this.playerGroup.position.set(cx, y, cz);
+    this.snapCameraImmediate();
   }
 
   private triggerInteraction(interaction: SceneInteraction, hitPoint: THREE.Vector3): void {
@@ -4183,7 +4624,6 @@ export class SceneShell {
 
     if (task.kind === 'combat') {
       stationKey = 'combat';
-      this.inActiveCombat = true;
       const enemy = getEnemyDef(task.enemyId);
       label = enemy ? `Combat: ${enemy.name}` : 'Combat';
 
@@ -4228,7 +4668,6 @@ export class SceneShell {
       }
       this.lastWasCombatEnemyHp = enemyHp;
     } else {
-      this.inActiveCombat = false;
       this.lastWasCombatEnemyHp = 0;
       for (const m of this.monsters) {
         if (m.isDead) {
@@ -4409,14 +4848,19 @@ export class SceneShell {
 
       const enemyHitMatch = evt.message.match(/(.+?) hits you for (\d+)/);
       if (enemyHitMatch) {
+        const attackerName = enemyHitMatch[1];
         const dmg = Number(enemyHitMatch[2]);
-        if (target) {
-          target.attackPulse = 1.0;
-          const def = getEnemyDef(target.enemyId);
+        const attacker =
+          target ??
+          this.monsters.find((m) => m.aiState === 'chasing' && m.name === attackerName) ??
+          null;
+        if (attacker) {
+          attacker.attackPulse = 1.0;
+          const def = getEnemyDef(attacker.enemyId);
           if (def?.attackCategory === 'ranged') {
-            this.spawnProjectile('arrow', targetPos, this.playerGroup.position);
+            this.spawnProjectile('arrow', attacker.rig.root.position, this.playerGroup.position);
           } else if (def?.attackCategory === 'magic') {
-            this.spawnProjectile('spell', targetPos, this.playerGroup.position);
+            this.spawnProjectile('spell', attacker.rig.root.position, this.playerGroup.position);
           }
         }
         this.hitsplatMgr.spawnHitsplat(this.playerGroup.position, dmg, true);
@@ -4424,8 +4868,16 @@ export class SceneShell {
         return;
       }
 
-      if (evt.message.includes('misses you')) {
-        if (target) target.attackPulse = 1.0;
+      const enemyMissMatch = evt.message.match(/(.+?)'s attack misses you/);
+      if (enemyMissMatch || evt.message.includes('misses you')) {
+        const attackerName = enemyMissMatch ? enemyMissMatch[1] : null;
+        const attacker =
+          target ??
+          (attackerName
+            ? this.monsters.find((m) => m.aiState === 'chasing' && m.name === attackerName)
+            : this.monsters.find((m) => m.aiState === 'chasing')) ??
+          null;
+        if (attacker) attacker.attackPulse = 1.0;
         this.hitsplatMgr.spawnHitsplat(this.playerGroup.position, 'MISS', false);
         soundEffects.playCombatMiss();
         return;
@@ -4592,6 +5044,7 @@ export class SceneShell {
     }
 
     this.waterMesh?.update(dt);
+    this.oceanWaterMesh?.update(dt);
     this.hitsplatMgr.update(dt);
 
     // Decay attack pulses
@@ -4640,19 +5093,21 @@ export class SceneShell {
         this.playerGroup.position.x += (dx / dist) * step;
         this.playerGroup.position.z += (dz / dist) * step;
         this.walkTime += dt * (this.runEnabled ? 11.5 : 7.0);
-        this.playerGroup.position.y = getTerrainHeight(
-          this.playerGroup.position.x,
-          this.playerGroup.position.z
-        );
+        const px = this.playerGroup.position.x;
+        const pz = this.playerGroup.position.z;
+        this.playerGroup.position.y = isOnCoastalDock(px, pz)
+          ? Math.max(0.24, getTerrainHeight(px, pz))
+          : getTerrainHeight(px, pz);
       } else if (this.moveWaypoints.length > 0) {
         const nextWp = this.moveWaypoints.shift()!;
         this.playerTargetPos.copy(nextWp);
       } else {
         this.isPlayerWalking = false;
-        this.playerGroup.position.y = getTerrainHeight(
-          this.playerGroup.position.x,
-          this.playerGroup.position.z
-        );
+        const px = this.playerGroup.position.x;
+        const pz = this.playerGroup.position.z;
+        this.playerGroup.position.y = isOnCoastalDock(px, pz)
+          ? Math.max(0.24, getTerrainHeight(px, pz))
+          : getTerrainHeight(px, pz);
         if (this.pendingInteraction) {
           const act = this.pendingInteraction;
           this.pendingInteraction = null;
@@ -4661,10 +5116,11 @@ export class SceneShell {
         }
       }
     } else {
-      this.playerGroup.position.y = getTerrainHeight(
-        this.playerGroup.position.x,
-        this.playerGroup.position.z
-      );
+      const px = this.playerGroup.position.x;
+      const pz = this.playerGroup.position.z;
+      this.playerGroup.position.y = isOnCoastalDock(px, pz)
+        ? Math.max(0.24, getTerrainHeight(px, pz))
+        : getTerrainHeight(px, pz);
     }
 
     const gatherPulse =
@@ -4711,14 +5167,16 @@ export class SceneShell {
 
       if (m.aiState === 'chasing') {
         if (distFromHome > m.leashRadius) {
-          // Exceeded leash distance -> drop aggro and return calmly
+          // Exceeded leash distance -> drop aggro and return calmly without resetting HP
           m.aiState = 'returning';
-          if (this.targetedSpawnId === m.spawnId) {
+          this.lastPursuitSync.set(m.spawnId, 'false:false');
+          this.onEnemyLeash?.(m.spawnId);
+          const wasTargeted = this.targetedSpawnId === m.spawnId;
+          if (wasTargeted) {
             this.targetedSpawnId = null;
             this.targetRing.visible = false;
-            this.inActiveCombat = false;
           }
-          if (this.onInteract && this.inActiveCombat) {
+          if (this.onInteract && wasTargeted) {
             this.onInteract({ type: 'move' });
           }
         } else {
@@ -4727,28 +5185,46 @@ export class SceneShell {
           const dx = playerPos.x - m.curX;
           const dz = playerPos.z - m.curZ;
           const distToPlayer = Math.hypot(dx, dz);
+          const enemyDef = getEnemyDef(m.enemyId);
+          const isRangedOrMagic =
+            enemyDef?.attackCategory === 'ranged' || enemyDef?.attackCategory === 'magic';
+          const attackRange = isRangedOrMagic ? 6.5 : 1.9;
+          const inAttackRange = distToPlayer <= attackRange;
+
+          const pursuitKey = `true:${inAttackRange}`;
+          if (this.lastPursuitSync.get(m.spawnId) !== pursuitKey) {
+            this.lastPursuitSync.set(m.spawnId, pursuitKey);
+            this.onEnemyPursuitChange?.(m.spawnId, m.enemyId, true, inAttackRange);
+          }
 
           if (distToPlayer > 1.45) {
-            const chaseSpeed = Math.max(2.2, m.speed * 3.2);
+            const chaseSpeed = Math.max(3.4, Math.min(3.9, 3.4 + m.speed * 0.45));
             const step = Math.min(distToPlayer - 1.4, chaseSpeed * dt);
             let nextX = m.curX + (dx / distToPlayer) * step;
             let nextZ = m.curZ + (dz / distToPlayer) * step;
 
-            // Navigable terrain: avoid deep pond basin (getTerrainHeight < -0.18)
-            if (getTerrainHeight(nextX, nextZ) < -0.18) {
-              const pdx = nextX - POND_CENTER_X;
-              const pdz = nextZ - POND_CENTER_Z;
-              const plen = Math.hypot(pdx, pdz) || 1;
-              nextX = POND_CENTER_X + (pdx / plen) * 4.1;
-              nextZ = POND_CENTER_Z + (pdz / plen) * 3.0;
+            // Navigable terrain: avoid deep pond basin and deep ocean (unless on dock)
+            if (!isOnCoastalDock(nextX, nextZ) && getTerrainHeight(nextX, nextZ) < -0.22) {
+              if (nextZ > 30) {
+                nextZ = Math.min(nextZ, 33.2);
+              } else {
+                const pdx = nextX - POND_CENTER_X;
+                const pdz = nextZ - POND_CENTER_Z;
+                const plen = Math.hypot(pdx, pdz) || 1;
+                nextX = POND_CENTER_X + (pdx / plen) * 4.1;
+                nextZ = POND_CENTER_Z + (pdz / plen) * 3.0;
+              }
             }
 
-            nextX = Math.max(-14.5, Math.min(14.5, nextX));
-            nextZ = Math.max(-12.6, Math.min(11.8, nextZ));
+            nextX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, nextX));
+            nextZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, nextZ));
 
             m.curX = nextX;
             m.curZ = nextZ;
-            m.rig.root.position.set(nextX, getTerrainHeight(nextX, nextZ), nextZ);
+            const my = isOnCoastalDock(nextX, nextZ)
+              ? Math.max(0.24, getTerrainHeight(nextX, nextZ))
+              : getTerrainHeight(nextX, nextZ);
+            m.rig.root.position.set(nextX, my, nextZ);
             m.rig.root.rotation.y = Math.atan2(dx, dz);
             m.movePhase += dt * (chaseSpeed * 2.8);
           } else {
@@ -4773,16 +5249,20 @@ export class SceneShell {
           let nextX = m.curX + (dx / distToHome) * step;
           let nextZ = m.curZ + (dz / distToHome) * step;
 
-          if (getTerrainHeight(nextX, nextZ) < -0.18) {
-            const pdx = nextX - POND_CENTER_X;
-            const pdz = nextZ - POND_CENTER_Z;
-            const plen = Math.hypot(pdx, pdz) || 1;
-            nextX = POND_CENTER_X + (pdx / plen) * 4.1;
-            nextZ = POND_CENTER_Z + (pdz / plen) * 3.0;
+          if (!isOnCoastalDock(nextX, nextZ) && getTerrainHeight(nextX, nextZ) < -0.22) {
+            if (nextZ > 30) {
+              nextZ = Math.min(nextZ, 33.2);
+            } else {
+              const pdx = nextX - POND_CENTER_X;
+              const pdz = nextZ - POND_CENTER_Z;
+              const plen = Math.hypot(pdx, pdz) || 1;
+              nextX = POND_CENTER_X + (pdx / plen) * 4.1;
+              nextZ = POND_CENTER_Z + (pdz / plen) * 3.0;
+            }
           }
 
-          nextX = Math.max(-14.5, Math.min(14.5, nextX));
-          nextZ = Math.max(-12.6, Math.min(11.8, nextZ));
+          nextX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, nextX));
+          nextZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, nextZ));
 
           m.curX = nextX;
           m.curZ = nextZ;

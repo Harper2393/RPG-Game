@@ -1,4 +1,5 @@
 import { getGatheringNodeDef } from '../data/skillsData';
+import { disengagePlayerCombat } from './combat';
 import { findBestTool } from './equipment';
 import { addItem, getFreeSlots, getItemDef, logEvent } from './items';
 import { GatheringNodeDef, GameState, RngFn } from './types';
@@ -49,7 +50,7 @@ export function startGathering(state: GameState, nodeId: string): ActionResult {
     return { ok: false, reason };
   }
 
-  state.combat = null;
+  disengagePlayerCombat(state);
   state.location = node.location;
   const ticksRequired = computeGatheringTicks(node, tool.tier);
   state.activeTask = {

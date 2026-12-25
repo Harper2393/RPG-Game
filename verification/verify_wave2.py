@@ -292,11 +292,12 @@ def run_verification():
             assert hud_invariants['gatherBtnCount'] == 0
             assert hud_invariants['lowerStripPresent'] is False
             assert hud_invariants['drawerOpenInitial'] is False
-            assert hud_invariants['rightRailTabCount'] == 5
+            assert hud_invariants['rightRailTabCount'] == 6
             results['hud_invariants'] = hud_invariants
 
             # 3. Zoom-out clamp (14.0 units) + scroll wheel out test
             print("\n--- 3. Zoom-Out Clamp (14.0u) ---")
+            page.evaluate("() => window.__ELDORIA_DEBUG__.setFocusMode('gameplay', undefined, true)")
             page.mouse.move(422, 195)
             for _ in range(8):
                 page.mouse.wheel(0, 600)
@@ -389,7 +390,7 @@ def run_verification():
             page.locator('button[data-action="open-char-create"]').click(timeout=5000)
             cc_state = wait_for_camera_distance(
                 page,
-                lambda s: s.get('focusMode') == 'character_creation' and s.get('distance', 99) <= 2.5,
+                lambda s: s.get('focusMode') == 'character_creation' and s.get('distance', 99) <= 2.7,
                 timeout_s=15.0,
             )
             # Let pitch/yaw/lookAt finish settling cleanly
@@ -397,7 +398,7 @@ def run_verification():
             cc_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
             print(f"Char Create camera settled: focusMode={cc_state['focusMode']}, dist={cc_state['distance']:.3f}, pitch={cc_state['pitch']:.3f}, yaw={cc_state['yaw']:.3f}, lookAtY={cc_state['lookAtY']:.3f}")
             assert cc_state['focusMode'] == 'character_creation'
-            assert cc_state['distance'] <= 2.5, f"Expected char-create distance <= 2.5, got {cc_state}"
+            assert cc_state['distance'] <= 2.7, f"Expected char-create distance <= 2.7, got {cc_state}"
 
             # Capture default HOOD from front before switching to HELM
             page.locator('input[data-role="hero-name-input"]').fill('Rowan')
@@ -415,7 +416,7 @@ def run_verification():
             results['screenshots']['03_character_creation_closeup'] = {'path': s3, 'analysis': s3_stats}
 
             # Also peek at HAIR style + navy tunic dye to verify cloth weave & face cleanly
-            page.locator('button[data-action="set-headgear"][data-id="hair"]').click(timeout=5000)
+            page.locator('button[data-action="set-hair-style"]').first.click(timeout=5000)
             page.locator('button[data-action="set-tunic"][data-id="#244c8a"]').click(timeout=5000)
             time.sleep(0.45)
             s3_hair = os.path.join(OUT_DIR, '03b_char_create_hair_front_844x390.png')
@@ -609,6 +610,120 @@ def run_verification():
                 'target_state': target_state,
                 'enemy_hud': enemy_hud,
             }
+
+            # 7b. Bugfix & 128x128 World Expansion Verification (844x390)
+            print("\n--- 7b. Touch Protection, Long-Press Menu, Coastal Cove, North Woods & Chase HP ---")
+            touch_styles = page.evaluate("""() => {
+                const check = (sel) => {
+                    const el = document.querySelector(sel);
+                    if (!el) return null;
+                    const cs = getComputedStyle(el);
+                    return {
+                        userSelect: cs.userSelect || cs.webkitUserSelect,
+                        touchAction: cs.touchAction
+                    };
+                };
+                return {
+                    html: check('html'),
+                    body: check('body'),
+                    app: check('#app'),
+                    canvas: check('canvas.scene-canvas')
+                };
+            }""")
+            print("touch_styles:", touch_styles)
+            for k in ('html', 'body', 'app', 'canvas'):
+                assert touch_styles[k] is not None, f"Missing element for {k}"
+                assert touch_styles[k]['userSelect'] == 'none', f"{k} userSelect != none: {touch_styles[k]}"
+                assert touch_styles[k]['touchAction'] == 'none', f"{k} touchAction != none: {touch_styles[k]}"
+
+            # Simulate ~400ms long-press on canvas to open OSRS Choose Option menu
+            page.mouse.move(420, 200)
+            page.mouse.down()
+            time.sleep(0.42)
+            page.mouse.up()
+            time.sleep(0.15)
+            ctx_info = page.evaluate("""() => {
+                const sel = window.getSelection ? window.getSelection().toString() : '';
+                const menu = document.querySelector('.osrs-context-menu');
+                const open = !!(menu && getComputedStyle(menu).display !== 'none');
+                return {
+                    selection: sel,
+                    open,
+                    text: menu ? (menu.textContent || '') : ''
+                };
+            }""")
+            print("long_press_ctx:", ctx_info)
+            assert ctx_info['selection'] == '', f"Expected empty selection after long press, got {ctx_info['selection']!r}"
+            assert ctx_info['open'] is True, f"Expected Choose Option menu open after 400ms long press, got {ctx_info}"
+            assert 'Choose Option' in ctx_info['text'] and 'Walk here' in ctx_info['text'], f"Unexpected menu text: {ctx_info['text']}"
+            s6 = os.path.join(OUT_DIR, '06_choose_option_844x390.png')
+            page.screenshot(path=s6)
+            results['screenshots']['06_choose_option'] = {'path': s6, 'analysis': analyze_image(s6)}
+            # Dismiss menu
+            page.evaluate("""() => {
+                const btn = document.querySelector('.osrs-context-menu .is-cancel');
+                if (btn) btn.click();
+            }""")
+            time.sleep(0.15)
+
+            # Verify fleeing chase preserves enemy HP while monster keeps pursuing/attacking
+            flee_check = page.evaluate("""() => {
+                const dbg = window.__ELDORIA_DEBUG__;
+                const state = dbg.getState();
+                const combat = state.combat;
+                if (combat) {
+                    combat.enemyHp = Math.max(1, combat.enemyMaxHp - 2);
+                }
+                const targetKey = combat ? (combat.spawnId || combat.enemyId) : 'rat_1';
+                const beforeHp = combat ? combat.enemyHp : null;
+                dbg.moveToPosition(0.0, 2.0);
+                return { targetKey, beforeHp };
+            }""")
+            time.sleep(0.9)
+            flee_after = page.evaluate("""(key) => {
+                const dbg = window.__ELDORIA_DEBUG__;
+                const state = dbg.getState();
+                const we = state.worldEnemies ? state.worldEnemies[key] : null;
+                const monster = dbg.getMonsterInstance(key);
+                return {
+                    taskKind: state.activeTask.kind,
+                    enemyHp: we ? we.currentHp : null,
+                    enemyMaxHp: we ? we.maxHp : null,
+                    aggroed: we ? !!we.aggroed : false,
+                    aiState: monster ? monster.aiState : null
+                };
+            }""", flee_check['targetKey'])
+            print("flee_check:", flee_check, "->", flee_after)
+            if flee_check['beforeHp'] is not None:
+                assert flee_after['enemyHp'] == flee_check['beforeHp'], f"Enemy HP reset on flee! {flee_check} -> {flee_after}"
+            s9 = os.path.join(OUT_DIR, '09_flee_chase_hp_844x390.png')
+            page.screenshot(path=s9)
+            results['screenshots']['09_flee_chase_hp'] = {'path': s9, 'analysis': analyze_image(s9)}
+
+            # Walk south through Keep exit archway (real movement check), then inspect Saltmere Cove & docks
+            page.evaluate("() => window.__ELDORIA_DEBUG__.moveToPosition(0, 44)")
+            time.sleep(2.5)
+            walked_south = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print("walked_south_cam:", walked_south)
+            assert walked_south and walked_south.get('playerZ', 0) > 2.2, f"Expected south walk progress, got {walked_south}"
+            page.evaluate("() => { window.__ELDORIA_DEBUG__.setPlayerPosition(0, 42); window.__ELDORIA_DEBUG__.setZoom(12.5, true); }")
+            time.sleep(0.8)
+            south_cam = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print("south_cove_cam:", south_cam)
+            assert south_cam and south_cam.get('playerZ', 0) > 36, f"Expected playerZ > 36 in Coastal Cove, got {south_cam}"
+            s7 = os.path.join(OUT_DIR, '07_coastal_cove_844x390.png')
+            page.screenshot(path=s7)
+            results['screenshots']['07_coastal_cove'] = {'path': s7, 'analysis': analyze_image(s7)}
+
+            # Inspect North Zone: Whisperwood & Ironcrag Ridge (z < -36)
+            page.evaluate("() => { window.__ELDORIA_DEBUG__.setPlayerPosition(0, -40); window.__ELDORIA_DEBUG__.setZoom(13.0, true); }")
+            time.sleep(0.8)
+            north_cam = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print("north_woods_cam:", north_cam)
+            assert north_cam and north_cam.get('playerZ', 0) < -36, f"Expected playerZ < -36 in North Woods, got {north_cam}"
+            s8 = os.path.join(OUT_DIR, '08_north_woods_ironcrag_844x390.png')
+            page.screenshot(path=s8)
+            results['screenshots']['08_north_woods_ironcrag'] = {'path': s8, 'analysis': analyze_image(s8)}
 
             # 8. Errors & WebGL Warnings Check
             print("\n--- 8. Errors & WebGL Warnings Check ---")

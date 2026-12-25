@@ -17,12 +17,15 @@ import {
   TICK_MS,
   decaySkillBoosts,
   drinkPotion,
+  dropEnemyAggro,
   eatFood,
   pickupGroundLoot,
   setAutoRetaliate,
   setCombatStyle,
+  setEnemyPursuitState,
   setSelectedSpell,
   startCombat,
+  stepChasingEnemiesTick,
   stepCombatTick,
   stepEnemyRegeneration,
   stopActiveTask,
@@ -126,6 +129,8 @@ export class GameEngine {
         case 'idle':
           break;
       }
+      // Aggroed/chasing enemies keep attacking on their own tick timer even while player flees
+      stepChasingEnemiesTick(this.state, this.rng);
       if (this.state.groundLoot.length > 0) {
         this.state.groundLoot = this.state.groundLoot.filter(
           (item) => this.state.tickCount - item.spawnedAtTick < GROUND_LOOT_DESPAWN_TICKS
@@ -401,6 +406,21 @@ export class GameEngine {
     const res = triggerEnemyAggro(this.state, enemyId, this.rng);
     this.emit();
     return res;
+  }
+
+  setEnemyPursuitState(
+    key: string,
+    enemyId: string,
+    aggroed: boolean,
+    inAttackRange: boolean
+  ): void {
+    setEnemyPursuitState(this.state, key, enemyId, aggroed, inAttackRange);
+    this.emit();
+  }
+
+  dropEnemyAggro(key: string): void {
+    dropEnemyAggro(this.state, key);
+    this.emit();
   }
 
   drop(slotIndex: number, quantity?: number) {

@@ -238,6 +238,125 @@ export function drinkPotion(state: GameState, slotIndex: number): DrinkResult {
   return { ok: true, healed, newHp: state.currentHp, boostsApplied };
 }
 
+export interface DisengageOptions {
+  keepAggro?: boolean;
+  dropAllAggro?: boolean;
+}
+
+/**
+ * Persists the active combat enemy's remaining HP back to `state.worldEnemies`
+ * BEFORE clearing `state.combat = null`. Never resets damaged HP to maxHp.
+ */
+export function disengagePlayerCombat(state: GameState, options: DisengageOptions = {}): void {
+  if (state.combat) {
+    if (!state.worldEnemies) {
+      state.worldEnemies = {};
+    }
+    const { enemyId, spawnId, enemyHp, enemyMaxHp } = state.combat;
+    const key = spawnId ?? enemyId;
+    const enemyDef = getEnemyDef(enemyId);
+    const maxSpeed = Math.max(1, enemyDef?.attackSpeedTicks ?? 4);
+    let we = state.worldEnemies[key];
+    if (!we) {
+      we = {
+        enemyId,
+        currentHp: enemyHp > 0 ? enemyHp : 0,
+        maxHp: enemyMaxHp,
+        inCombat: false,
+        aggroed: false
+      };
+      state.worldEnemies[key] = we;
+    } else if (enemyHp > 0) {
+      we.currentHp = enemyHp;
+    }
+
+    if (spawnId && enemyHp > 0 && state.worldEnemies[enemyId]) {
+      state.worldEnemies[enemyId].currentHp = enemyHp;
+    }
+
+    if (options.keepAggro && we.currentHp > 0) {
+      we.aggroed = true;
+      we.inCombat = true;
+      we.inAttackRange = we.inAttackRange ?? true;
+      const existingCd = state.combat.enemyCooldownTicks;
+      we.attackCooldownTicks = Math.max(
+        1,
+        Math.min(maxSpeed, Number.isFinite(existingCd) && existingCd > 0 ? existingCd : 1)
+      );
+    } else if (options.dropAllAggro) {
+      we.aggroed = false;
+      we.inCombat = false;
+      we.inAttackRange = false;
+      we.attackCooldownTicks = undefined;
+    } else {
+      we.inCombat = Boolean(we.aggroed);
+    }
+    state.combat = null;
+  }
+
+  if (options.dropAllAggro && state.worldEnemies) {
+    for (const we of Object.values(state.worldEnemies)) {
+      we.aggroed = false;
+      we.inCombat = false;
+      we.inAttackRange = false;
+      we.attackCooldownTicks = undefined;
+    }
+  }
+}
+
+export function setEnemyPursuitState(
+  state: GameState,
+  key: string,
+  enemyId: string,
+  aggroed: boolean,
+  inAttackRange: boolean
+): void {
+  const enemy = getEnemyDef(enemyId);
+  if (!state.worldEnemies) {
+    state.worldEnemies = {};
+  }
+  let we = state.worldEnemies[key];
+  if (!we) {
+    const baseHp = state.worldEnemies[enemyId]?.currentHp;
+    const maxHp = enemy?.maxHp ?? 10;
+    const initialHp =
+      baseHp !== undefined && baseHp > 0 && baseHp < maxHp ? baseHp : maxHp;
+    we = {
+      enemyId,
+      currentHp: initialHp,
+      maxHp,
+      inCombat: aggroed,
+      aggroed,
+      inAttackRange
+    };
+    state.worldEnemies[key] = we;
+  } else {
+    we.aggroed = aggroed;
+    we.inCombat = aggroed;
+    we.inAttackRange = inAttackRange;
+  }
+
+  if (aggroed && we.currentHp > 0) {
+    const maxSpeed = Math.max(1, enemy?.attackSpeedTicks ?? 4);
+    if (we.attackCooldownTicks === undefined || we.attackCooldownTicks > maxSpeed) {
+      we.attackCooldownTicks = 1;
+    }
+  } else if (!aggroed) {
+    we.attackCooldownTicks = undefined;
+  }
+}
+
+export function dropEnemyAggro(state: GameState, key: string): void {
+  if (!state.worldEnemies) return;
+  const we = state.worldEnemies[key];
+  if (!we) return;
+  we.aggroed = false;
+  we.inCombat = false;
+  we.inAttackRange = false;
+  we.attackCooldownTicks = undefined;
+  // Never reset we.currentHp here!
+}
+
 export function startCombat(
   state: GameState,
   enemyId: string,
@@ -253,20 +372,34 @@ export function startCombat(
     state.worldEnemies = {};
   }
   const key = spawnId ?? enemyId;
-  let worldEnemy = state.worldEnemies[key] ?? state.worldEnemies[enemyId];
-  if (!worldEnemy || worldEnemy.currentHp <= 0) {
+  let worldEnemy = state.worldEnemies[key];
+  if (!worldEnemy) {
+    const fallback = state.worldEnemies[enemyId];
+    const startHp =
+      fallback && fallback.currentHp > 0 && fallback.currentHp < enemy.maxHp
+        ? fallback.currentHp
+        : enemy.maxHp;
     worldEnemy = {
       enemyId: enemy.id,
-      currentHp: enemy.maxHp,
+      currentHp: startHp,
       maxHp: enemy.maxHp,
-      inCombat: true
+      inCombat: true,
+      aggroed: true,
+      inAttackRange: true,
+      attackCooldownTicks: Math.min(2, Math.max(1, enemy.attackSpeedTicks))
     };
     state.worldEnemies[key] = worldEnemy;
-    if (spawnId) {
-      state.worldEnemies[enemyId] = worldEnemy;
-    }
   } else {
+    if (worldEnemy.currentHp <= 0) {
+      worldEnemy.currentHp = enemy.maxHp;
+    }
     worldEnemy.inCombat = true;
+    worldEnemy.aggroed = true;
+    worldEnemy.inAttackRange = true;
+    worldEnemy.attackCooldownTicks = Math.max(
+      1,
+      Math.min(enemy.attackSpeedTicks, worldEnemy.attackCooldownTicks ?? 2)
+    );
   }
 
   state.combat = {
@@ -274,7 +407,7 @@ export function startCombat(
     enemyHp: worldEnemy.currentHp,
     enemyMaxHp: enemy.maxHp,
     playerCooldownTicks: 1,
-    enemyCooldownTicks: 2,
+    enemyCooldownTicks: worldEnemy.attackCooldownTicks ?? 2,
     respawnDelayTicks: 0,
     spawnId
   };
@@ -290,16 +423,8 @@ export function startCombat(
 
 export function stopActiveTask(state: GameState): void {
   if (state.activeTask.kind !== 'idle' || state.combat !== null) {
-    if (state.combat && state.worldEnemies) {
-      const key = state.combat.spawnId ?? state.combat.enemyId;
-      const we = state.worldEnemies[key] ?? state.worldEnemies[state.combat.enemyId];
-      if (we) {
-        we.currentHp = state.combat.enemyHp;
-        we.inCombat = false;
-      }
-    }
+    disengagePlayerCombat(state, { keepAggro: true });
     state.activeTask = { kind: 'idle' };
-    state.combat = null;
     logEvent(state, 'info', 'Stopped current activity.');
   }
 }
@@ -487,6 +612,19 @@ export function triggerEnemyAggro(
 ): { retaliated: boolean } {
   const enemy = getEnemyDef(enemyId);
   if (!enemy) return { retaliated: false };
+  if (!state.worldEnemies) {
+    state.worldEnemies = {};
+  }
+  const we = state.worldEnemies[enemyId];
+  if (we && we.currentHp > 0) {
+    we.aggroed = true;
+    we.inCombat = true;
+    we.inAttackRange = true;
+    we.attackCooldownTicks = Math.max(
+      1,
+      Math.min(enemy.attackSpeedTicks, we.attackCooldownTicks ?? 1)
+    );
+  }
   if (state.activeTask.kind === 'idle') {
     if (state.autoRetaliate) {
       startCombat(state, enemyId);
@@ -533,13 +671,17 @@ function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
 
   if (state.worldEnemies) {
     const key = state.combat?.spawnId ?? enemy.id;
-    if (state.worldEnemies[key]) {
-      state.worldEnemies[key].currentHp = 0;
-      state.worldEnemies[key].inCombat = false;
-    }
-    if (state.worldEnemies[enemy.id]) {
-      state.worldEnemies[enemy.id].currentHp = 0;
-      state.worldEnemies[enemy.id].inCombat = false;
+    const clearDead = (we: GameState['worldEnemies'][string] | undefined) => {
+      if (!we) return;
+      we.currentHp = 0;
+      we.inCombat = false;
+      we.aggroed = false;
+      we.inAttackRange = false;
+      we.attackCooldownTicks = undefined;
+    };
+    clearDead(state.worldEnemies[key]);
+    if (!state.combat?.spawnId) {
+      clearDead(state.worldEnemies[enemy.id]);
     }
   }
 
@@ -553,7 +695,7 @@ function handlePlayerDeath(state: GameState): void {
   state.stats.totalDeaths += 1;
   state.currentHp = state.skills.hitpoints.level;
   state.location = 'Oakhaven Keep';
-  state.combat = null;
+  disengagePlayerCombat(state, { dropAllAggro: true });
   state.activeTask = { kind: 'idle' };
   state.eatCooldownTicks = 0;
   logEvent(
@@ -831,13 +973,61 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
 
   if (state.combat && state.combat.enemyCooldownTicks <= 0 && state.combat.enemyHp > 0) {
     state.combat.enemyCooldownTicks = enemy.attackSpeedTicks;
+    if (state.worldEnemies) {
+      const key = state.combat.spawnId ?? state.combat.enemyId;
+      if (state.worldEnemies[key]) {
+        state.worldEnemies[key].attackCooldownTicks = enemy.attackSpeedTicks;
+      }
+    }
     performEnemyAttack(state, enemy, rng);
+  } else if (state.combat && state.worldEnemies) {
+    const key = state.combat.spawnId ?? state.combat.enemyId;
+    if (state.worldEnemies[key]) {
+      state.worldEnemies[key].attackCooldownTicks = state.combat.enemyCooldownTicks;
+    }
   }
 }
 
 /**
- * Regenerates 1 HP every 6 game ticks (3.6s) for each out-of-combat world enemy
- * until they reach their maximum HP.
+ * Independent 0.6s tick loop for aggroed/chasing world enemies so they keep
+ * swinging on schedule whenever in attack range — even while the player is
+ * walking/fleeing (`state.activeTask.kind === 'idle'`).
+ * Skips the enemy already processed by `stepCombatTick` on this same tick.
+ */
+export function stepChasingEnemiesTick(state: GameState, rng: RngFn = Math.random): void {
+  if (!state.worldEnemies) return;
+  const activeKey =
+    state.activeTask.kind === 'combat' && state.combat
+      ? (state.combat.spawnId ?? state.combat.enemyId)
+      : null;
+
+  for (const [key, we] of Object.entries(state.worldEnemies)) {
+    if (activeKey && key === activeKey) {
+      continue;
+    }
+    if (!we.aggroed || we.currentHp <= 0) {
+      continue;
+    }
+    const enemy = getEnemyDef(we.enemyId);
+    if (!enemy) continue;
+
+    const currentCd = we.attackCooldownTicks ?? 1;
+    const nextCd = currentCd - 1;
+    we.attackCooldownTicks = nextCd;
+
+    if (we.inAttackRange !== false && nextCd <= 0) {
+      we.attackCooldownTicks = Math.max(1, enemy.attackSpeedTicks);
+      performEnemyAttack(state, enemy, rng);
+      if (state.currentHp <= 0 || !we.aggroed) {
+        return;
+      }
+    }
+  }
+}
+
+/**
+ * Regenerates 1 HP every 6 game ticks (3.6s) for each genuinely out-of-combat
+ * world enemy (`!inCombat && !aggroed`) until they reach their maximum HP.
  */
 export function stepEnemyRegeneration(state: GameState): void {
   if (!state.worldEnemies) return;
@@ -847,13 +1037,13 @@ export function stepEnemyRegeneration(state: GameState): void {
     state.activeTask.kind === 'combat' && state.combat ? state.combat.spawnId : null;
 
   for (const [key, enemyState] of Object.entries(state.worldEnemies)) {
-    if (activeEnemyId && (key === activeEnemyId || enemyState.enemyId === activeEnemyId)) {
-      continue;
-    }
     if (activeSpawnId && key === activeSpawnId) {
       continue;
     }
-    if (enemyState.inCombat) {
+    if (!activeSpawnId && activeEnemyId && (key === activeEnemyId || enemyState.enemyId === activeEnemyId)) {
+      continue;
+    }
+    if (enemyState.inCombat || enemyState.aggroed) {
       continue;
     }
     if (enemyState.currentHp > 0 && enemyState.currentHp < enemyState.maxHp) {
