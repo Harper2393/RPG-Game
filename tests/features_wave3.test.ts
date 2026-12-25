@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { soundEffects } from '../src/audio/SoundEffects';
 import { ENEMIES_DATA, getEnemyDef } from '../src/data/enemiesData';
@@ -239,6 +239,11 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
 
     it('touch long-press (~350ms without movement) opens context menu, while >8px movement cancels it', async () => {
       const targetEl = shell.getDomElement();
+      const hasFakeTimers = typeof (vi as any)?.useFakeTimers === 'function';
+
+      if (hasFakeTimers) {
+        (vi as any).useFakeTimers();
+      }
 
       // 1. Long-press hold for 350ms
       const pDown1 = createDomEvent('pointerdown', {
@@ -249,18 +254,20 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       });
       targetEl.dispatchEvent(pDown1);
 
-      // Poll until long-press timer triggers without depending on exact event-loop jitter
-      const waitForMenu = async (timeoutMs = 1500): Promise<boolean> => {
-        const start = Date.now();
-        while (Date.now() - start < timeoutMs) {
-          if (shell.isContextMenuOpen()) return true;
-          await new Promise((r) => setTimeout(r, 20));
-        }
-        return shell.isContextMenuOpen();
-      };
+      if (hasFakeTimers) {
+        (vi as any).advanceTimersByTime(400);
+      } else {
+        const waitForMenu = async (timeoutMs = 1500): Promise<boolean> => {
+          const start = Date.now();
+          while (Date.now() - start < timeoutMs) {
+            if (shell.isContextMenuOpen()) return true;
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          return shell.isContextMenuOpen();
+        };
+        await waitForMenu(1500);
+      }
 
-      const opened = await waitForMenu(1500);
-      expect(opened).toBe(true);
       expect(shell.isContextMenuOpen()).toBe(true);
       shell.closeContextMenu();
       expect(shell.isContextMenuOpen()).toBe(false);
@@ -282,7 +289,11 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       });
       targetEl.dispatchEvent(pMove);
 
-      await new Promise((r) => setTimeout(r, 450));
+      if (hasFakeTimers) {
+        (vi as any).advanceTimersByTime(400);
+      } else {
+        await new Promise((r) => setTimeout(r, 450));
+      }
       expect(shell.isContextMenuOpen()).toBe(false);
 
       const pUp = createDomEvent('pointerup', {
@@ -293,6 +304,10 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       });
       targetEl.dispatchEvent(pUp);
       expect(shell.isContextMenuOpen()).toBe(false);
+
+      if (hasFakeTimers) {
+        (vi as any).useRealTimers();
+      }
     });
   });
 

@@ -3724,11 +3724,13 @@ export class SceneShell {
       this.lastPointerY = e.clientY;
 
       // Start long-press gesture (~350ms hold without dragging, cancelled if moved > 8px)
+      const clickX = e.clientX ?? 0;
+      const clickY = e.clientY ?? 0;
       this.longPressTimer = setTimeout(() => {
         this.longPressTriggered = true;
         this.isDragging = false;
         this.isPointerDown = false;
-        this.openContextMenu(e.clientX, e.clientY);
+        this.openContextMenu(clickX, clickY);
       }, 350);
     });
 
