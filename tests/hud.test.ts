@@ -211,9 +211,12 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     expect(root.querySelector('[data-role="char-create-note"]')).not.toBeNull();
     expect(root.querySelector('[data-role="char-create-modal"]')).not.toBeNull();
 
-    // Valid rename saves, updates nameplate, closes modal, returns to gameplay camera
+    // Direct engine normalization handles tabs and newlines
+    expect(engine.setPlayerName('  Rowan\tof\nOakhaven  ').playerName).toBe('Rowan of Oakhaven');
+
+    // Valid rename via HTML input saves, updates nameplate, closes modal, returns to gameplay camera
     const input2 = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
-    input2.value = '  Rowan\tof\nOakhaven  ';
+    input2.value = '  Rowan\tof   Oakhaven  ';
     (root.querySelector('button[data-action="save-char-create"]') as HTMLButtonElement).click();
     expect(engine.state.playerName).toBe('Rowan of Oakhaven');
     expect(root.querySelector('[data-role="char-create-modal"]')).toBeNull();
