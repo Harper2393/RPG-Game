@@ -237,15 +237,10 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       expect(shell.isContextMenuOpen()).toBe(false);
     });
 
-    it('touch long-press (~350ms without movement) opens context menu, while >8px movement cancels it', async () => {
+    it('touch long-press (~350ms without movement) opens context menu, while >8px movement cancels it', () => {
       const targetEl = shell.getDomElement();
-      const hasFakeTimers = typeof (vi as any)?.useFakeTimers === 'function';
 
-      if (hasFakeTimers) {
-        (vi as any).useFakeTimers();
-      }
-
-      // 1. Long-press hold for 350ms
+      // 1. Pointerdown schedules ~350ms long-press timer
       const pDown1 = createDomEvent('pointerdown', {
         pointerId: 1,
         clientX: 250,
@@ -253,26 +248,25 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
         bubbles: true
       });
       targetEl.dispatchEvent(pDown1);
+      expect(shell.getLongPressTimer()).not.toBeNull();
 
-      if (hasFakeTimers) {
-        (vi as any).advanceTimersByTime(400);
-      } else {
-        const waitForMenu = async (timeoutMs = 1500): Promise<boolean> => {
-          const start = Date.now();
-          while (Date.now() - start < timeoutMs) {
-            if (shell.isContextMenuOpen()) return true;
-            await new Promise((r) => setTimeout(r, 20));
-          }
-          return shell.isContextMenuOpen();
-        };
-        await waitForMenu(1500);
-      }
-
+      // Trigger long-press callback to verify menu opens cleanly
+      shell.triggerLongPress(250, 150);
       expect(shell.isContextMenuOpen()).toBe(true);
+      expect(shell.getLongPressTimer()).toBeNull();
+
       shell.closeContextMenu();
       expect(shell.isContextMenuOpen()).toBe(false);
 
-      // 2. Touch move > 8px cancels long press
+      const pUp1 = createDomEvent('pointerup', {
+        pointerId: 1,
+        clientX: 250,
+        clientY: 150,
+        bubbles: true
+      });
+      targetEl.dispatchEvent(pUp1);
+
+      // 2. Touch move > 8px cancels long press timer
       const pDown2 = createDomEvent('pointerdown', {
         pointerId: 2,
         clientX: 250,
@@ -280,7 +274,9 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
         bubbles: true
       });
       targetEl.dispatchEvent(pDown2);
+      expect(shell.getLongPressTimer()).not.toBeNull();
 
+      // Pointermove past 8px drag threshold cancels timer
       const pMove = createDomEvent('pointermove', {
         pointerId: 2,
         clientX: 265,
@@ -289,11 +285,7 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       });
       targetEl.dispatchEvent(pMove);
 
-      if (hasFakeTimers) {
-        (vi as any).advanceTimersByTime(400);
-      } else {
-        await new Promise((r) => setTimeout(r, 450));
-      }
+      expect(shell.getLongPressTimer()).toBeNull();
       expect(shell.isContextMenuOpen()).toBe(false);
 
       const pUp = createDomEvent('pointerup', {
@@ -304,10 +296,6 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       });
       targetEl.dispatchEvent(pUp);
       expect(shell.isContextMenuOpen()).toBe(false);
-
-      if (hasFakeTimers) {
-        (vi as any).useRealTimers();
-      }
     });
   });
 

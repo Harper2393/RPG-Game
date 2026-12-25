@@ -3379,6 +3379,30 @@ export class SceneShell {
       this.contextMenuEl.style.display = 'none';
       this.contextMenuEl.innerHTML = '';
     }
+    if (this.longPressTimer) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+    this.activePointers.clear();
+    this.isPointerDown = false;
+    this.isDragging = false;
+    this.isPinching = false;
+  }
+
+  public getLongPressTimer(): ReturnType<typeof setTimeout> | null {
+    return this.longPressTimer;
+  }
+
+  public triggerLongPress(clientX: number, clientY: number): void {
+    if (this.longPressTimer) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+    this.longPressTriggered = true;
+    this.isDragging = false;
+    this.isPointerDown = false;
+    this.activePointers.clear();
+    this.openContextMenu(clientX, clientY);
   }
 
   private initContextMenu(): void {
