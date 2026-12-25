@@ -110,7 +110,7 @@ export class DOMElement {
   }
 
   dispatchEvent(event: { type: string; target?: any; bubbles?: boolean; stopPropagation?: () => void }): boolean {
-    event.target = this;
+    try { event.target = this; } catch { Object.defineProperty(event, 'target', { value: this, configurable: true }); }
     let current: DOMElement | null = this;
     while (current) {
       const listeners = current.eventListeners[event.type];

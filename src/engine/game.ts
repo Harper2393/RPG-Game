@@ -28,7 +28,7 @@ import {
 } from './combat';
 import { equipItem, unequipItem } from './equipment';
 import { startGathering, stepGatheringTick } from './gathering';
-import { dropItemFromSlot, getItemDef, logEvent } from './items';
+import { dropItemFromSlot, findItemSlot, getItemDef, logEvent } from './items';
 import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests';
 import { buyFromShop, sellToShop } from './shop';
 import { createInitialGameState } from './state';
@@ -37,12 +37,25 @@ import {
   CombatStyle,
   EquipmentSlot,
   GameState,
+  HairStyle,
   HeadgearStyle,
   RngFn,
-  SpellId
+  SpellId,
+  StarterClass
 } from './types';
 
 const VALID_HEADGEAR_STYLES: ReadonlySet<string> = new Set<HeadgearStyle>(['hood', 'helm', 'hair']);
+const VALID_HAIR_STYLES: ReadonlySet<string> = new Set<HairStyle>([
+  'swept',
+  'short',
+  'long',
+  'ponytail'
+]);
+const VALID_STARTER_CLASSES: ReadonlySet<string> = new Set<StarterClass>([
+  'swordsman',
+  'archer',
+  'battlemage'
+]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export type EngineListener = (state: GameState) => void;
@@ -259,11 +272,13 @@ export class GameEngine {
       .replace(/\s+/g, ' ')
       .replace(/[\x00-\x1f\x7f]/g, '')
       .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 20)
       .trim();
-    if (!cleaned) {
-      return { ok: false, playerName: this.state.playerName, reason: 'Enter a valid name.' };
+    if (cleaned.length < 2 || cleaned.length > 16) {
+      return {
+        ok: false,
+        playerName: this.state.playerName,
+        reason: 'Name must be 2–16 characters.'
+      };
     }
     this.state.playerName = cleaned;
     logEvent(this.state, 'info', `Hero known across Eldoria as ${cleaned}.`);
@@ -273,8 +288,17 @@ export class GameEngine {
 
   setAppearance(patch: Partial<CharacterAppearance>): void {
     const next: CharacterAppearance = { ...this.state.appearance };
+    if (patch.hairStyle !== undefined && VALID_HAIR_STYLES.has(patch.hairStyle)) {
+      next.hairStyle = patch.hairStyle;
+      if (patch.headgear === undefined) {
+        next.headgear = 'hair';
+      }
+    }
     if (patch.headgear !== undefined && VALID_HEADGEAR_STYLES.has(patch.headgear)) {
       next.headgear = patch.headgear;
+    }
+    if (patch.hairColor !== undefined && HEX_COLOR_RE.test(patch.hairColor)) {
+      next.hairColor = patch.hairColor;
     }
     if (patch.tunicColor !== undefined && HEX_COLOR_RE.test(patch.tunicColor)) {
       next.tunicColor = patch.tunicColor;
@@ -286,6 +310,85 @@ export class GameEngine {
       next.skinColor = patch.skinColor;
     }
     this.state.appearance = next;
+    this.emit();
+  }
+
+  setStarterClass(starterClass: StarterClass): void {
+    if (!VALID_STARTER_CLASSES.has(starterClass)) return;
+    this.state.starterClass = starterClass;
+
+    const findSlotForCategory = (
+      preferredId: string,
+      category: 'melee' | 'ranged' | 'magic'
+    ): number => {
+      const pref = findItemSlot(this.state.inventory, preferredId);
+      if (pref >= 0) return pref;
+      return this.state.inventory.findIndex((slot) => {
+        if (!slot) return false;
+        const def = getItemDef(slot.itemId);
+        return def?.slot === 'weapon' && def.attackCategory === category;
+      });
+    };
+
+    const ensureWeaponCategory = (
+      preferredId: string,
+      category: 'melee' | 'ranged' | 'magic'
+    ): void => {
+      const curWeapon = this.state.equipment.weapon
+        ? getItemDef(this.state.equipment.weapon.itemId)
+        : undefined;
+      if (curWeapon?.attackCategory === category) return;
+      const slotIdx = findSlotForCategory(preferredId, category);
+      if (slotIdx >= 0) {
+        equipItem(this.state, slotIdx);
+      }
+    };
+
+    const ensureShield = (): void => {
+      if (this.state.equipment.shield) return;
+      let slotIdx = findItemSlot(this.state.inventory, 'wooden_shield');
+      if (slotIdx < 0) {
+        slotIdx = this.state.inventory.findIndex((slot) => {
+          if (!slot) return false;
+          return getItemDef(slot.itemId)?.slot === 'shield';
+        });
+      }
+      if (slotIdx >= 0) {
+        equipItem(this.state, slotIdx);
+      }
+    };
+
+    if (starterClass === 'swordsman') {
+      ensureWeaponCategory('bronze_sword', 'melee');
+      ensureShield();
+      setCombatStyle(this.state, 'accurate');
+    } else if (starterClass === 'archer') {
+      ensureWeaponCategory('oak_shortbow', 'ranged');
+      if (!this.state.equipment.ammo) {
+        let ammoIdx = findItemSlot(this.state.inventory, 'bronze_arrow');
+        if (ammoIdx < 0) {
+          ammoIdx = this.state.inventory.findIndex((slot) => {
+            if (!slot) return false;
+            return getItemDef(slot.itemId)?.slot === 'ammo';
+          });
+        }
+        if (ammoIdx >= 0) {
+          equipItem(this.state, ammoIdx);
+        }
+      }
+      setCombatStyle(this.state, 'ranged_accurate');
+    } else {
+      ensureWeaponCategory('apprentice_staff', 'magic');
+      ensureShield();
+      setSelectedSpell(this.state, 'wind_strike');
+      setCombatStyle(this.state, 'magic_autocast');
+    }
+
+    this.emit();
+  }
+
+  markCharacterCreated(created = true): void {
+    this.state.characterCreated = created;
     this.emit();
   }
 

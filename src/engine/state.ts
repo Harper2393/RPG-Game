@@ -5,10 +5,12 @@ import { CharacterAppearance, GameState, QuestProgressState } from './types';
 import { createEmptySkillBoosts, createInitialSkills } from './xp';
 
 export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
-  headgear: 'hood',
+  headgear: 'hair',
+  hairStyle: 'swept',
+  hairColor: '#6b4423',
+  skinColor: '#e2c2a3',
   tunicColor: '#2d5a36',
-  capeColor: '#7c1d26',
-  skinColor: '#e2c2a3'
+  capeColor: '#7c1d26'
 };
 
 export function createInitialQuests(): Record<string, QuestProgressState> {
@@ -50,6 +52,8 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
   const state: GameState = {
     playerName,
     appearance: { ...DEFAULT_CHARACTER_APPEARANCE },
+    starterClass: 'swordsman',
+    characterCreated: false,
     location: 'Oakhaven Keep',
     tickCount: 0,
     skills,

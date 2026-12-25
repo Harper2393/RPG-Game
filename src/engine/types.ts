@@ -404,9 +404,13 @@ export interface GameStats {
 }
 
 export type HeadgearStyle = 'hood' | 'helm' | 'hair';
+export type HairStyle = 'swept' | 'short' | 'long' | 'ponytail';
+export type StarterClass = 'swordsman' | 'archer' | 'battlemage';
 
 export interface CharacterAppearance {
   headgear: HeadgearStyle;
+  hairStyle: HairStyle;
+  hairColor: string;
   tunicColor: string;
   capeColor: string;
   skinColor: string;
@@ -415,6 +419,8 @@ export interface CharacterAppearance {
 export interface GameState {
   playerName: string;
   appearance: CharacterAppearance;
+  starterClass: StarterClass;
+  characterCreated: boolean;
   location: string;
   tickCount: number;
   skills: SkillsMap;

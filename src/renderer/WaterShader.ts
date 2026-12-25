@@ -110,17 +110,28 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     float depthMix = clamp(smoothstep(-0.08, 0.08, vElevation) * 0.62 + shoreFactor * 0.58, 0.0, 1.0);
     vec3 waterColor = mix(uDeepColor, uShallowColor, depthMix);
 
-    // Dual-lattice FFX Macalania bioluminescent caustic shimmer
-    float c1 = sin(vWorldPosition.x * 4.2 + uTime * 1.45) * cos(vWorldPosition.z * 4.6 - uTime * 1.25);
-    float c2 = cos((vWorldPosition.x + vWorldPosition.z * 0.8) * 5.8 - uTime * 1.8) *
-               sin((vWorldPosition.z - vWorldPosition.x * 0.7) * 5.2 + uTime * 1.55);
-    float caustic = pow(max(0.0, c1 * 0.5 + c2 * 0.5 + 0.16), 2.1);
-    waterColor += mix(uShallowColor, uFoamColor, 0.38) * caustic * (0.16 + shoreFactor * 0.14);
+    // 3-layer rotated shimmering caustic web modulated by animated surface normals
+    vec2 wp = vWorldPosition.xz + norm.xz * 0.45;
+    float wA = 1.0 - abs(sin(wp.x * 3.4 + wp.y * 1.1 + uTime * 1.35) * cos(wp.y * 3.8 - wp.x * 0.9 - uTime * 1.1));
+    vec2 wp2 = vec2(wp.x * 0.71 - wp.y * 0.71, wp.x * 0.71 + wp.y * 0.71);
+    float wB = 1.0 - abs(sin(wp2.x * 4.9 - uTime * 1.6) * cos(wp2.y * 4.5 + uTime * 1.3));
+    vec2 wp3 = vec2(wp.x * 0.86 + wp.y * 0.5, -wp.x * 0.5 + wp.y * 0.86);
+    float wC = 1.0 - abs(sin(wp3.x * 6.4 + uTime * 1.95) * sin(wp3.y * 5.8 - uTime * 1.45));
+    float causticWeb = (pow(clamp(wA, 0.0, 1.0), 3.5) * 0.44 +
+                        pow(clamp(wB, 0.0, 1.0), 3.5) * 0.36 +
+                        pow(clamp(wC, 0.0, 1.0), 3.5) * 0.28);
+    waterColor += mix(uShallowColor, uFoamColor, 0.48) * causticWeb * (0.28 + shoreFactor * 0.18);
 
-    // Cool twilight Fresnel sky reflection mixed with shallow aqua
-    float fresnel = pow(1.0 - max(dot(norm, viewDir), 0.0), 2.8);
-    vec3 skyReflect = mix(uTwilightColor, uShallowColor, 0.36);
-    waterColor = mix(waterColor, skyReflect, clamp(fresnel * 0.5, 0.0, 0.58));
+    // Directional sky & molten sunset horizon reflection weighted by Fresnel
+    float fresnel = pow(1.0 - max(dot(norm, viewDir), 0.0), 2.7);
+    vec3 reflDir = reflect(-viewDir, norm);
+    float reflElev = clamp(reflDir.y, 0.0, 1.0);
+    vec3 skyIndigo = uTwilightColor * 0.72;
+    vec3 skyAmethyst = mix(uTwilightColor, uShallowColor, 0.34);
+    vec3 reflSky = mix(skyAmethyst, skyIndigo, smoothstep(0.08, 0.72, reflElev));
+    float sunStreak = pow(max(0.0, dot(normalize(vec3(reflDir.x, max(0.04, reflDir.y), reflDir.z)), sunDir)), 7.0);
+    vec3 horizonGlow = uSunColor * (pow(1.0 - reflElev, 2.2) * 0.36 + sunStreak * 0.92);
+    waterColor = mix(waterColor, reflSky + horizonGlow, clamp(fresnel * 0.62, 0.0, 0.7));
 
     // Warm golden Blinn-Phong sun specular track
     vec3 halfVec = normalize(sunDir + viewDir);

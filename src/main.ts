@@ -11,7 +11,12 @@ import { countItem, hasItems } from './engine/items';
 import { createMemoryStorage, loadGame } from './engine/persistence';
 import { GameState, StorageLike } from './engine/types';
 import { lockLandscapeOrientation, watchOrientation } from './platform/orientation';
-import { CameraFocusMode, SceneInteraction, SceneShell } from './renderer/SceneShell';
+import {
+  CameraFocusMode,
+  DEFAULT_CAMERA_DISTANCE,
+  SceneInteraction,
+  SceneShell
+} from './renderer/SceneShell';
 import { HudController } from './ui/HudController';
 
 declare global {
@@ -27,7 +32,10 @@ declare global {
       getTargetState: () => ReturnType<SceneShell['getTargetState']> | undefined;
       setZoom: (d: number, immediate?: boolean) => void;
       pinchZoom: (scale: number) => void;
-      setFocusMode: (mode: CameraFocusMode, npcId?: string) => void;
+      setFocusMode: (mode: CameraFocusMode, npcId?: string, immediate?: boolean) => void;
+      getAppearance: () => GameState['appearance'];
+      getStarterClass: () => GameState['starterClass'];
+      isCharacterCreated: () => boolean;
     };
   }
 }
@@ -126,29 +134,29 @@ function bootstrap(): void {
         }
         break;
       case 'cooking': {
-        hud.openStationModal('cooking');
+        hud?.openStationModal('cooking');
         const recipeId = pickBestCookingRecipe(engine.state, interaction.id ?? 'cook_shrimp');
         engine.startCooking(recipeId);
         break;
       }
       case 'smithing': {
-        hud.openStationModal('smithing');
+        hud?.openStationModal('smithing');
         const recipeId = pickBestSmithingRecipe(engine.state, interaction.id ?? 'smelt_bronze_bar');
         engine.startSmithing(recipeId);
         break;
       }
       case 'crafting': {
-        hud.openStationModal('crafting');
+        hud?.openStationModal('crafting');
         const recipeId = pickBestCraftingRecipe(engine.state, interaction.id ?? 'craft_arrow_shafts');
         engine.startCrafting(recipeId);
         break;
       }
       case 'shop':
-        hud.openTownShop(interaction.id ?? 'oakhaven_general');
+        hud?.openTownShop(interaction.id ?? 'oakhaven_general');
         break;
       case 'npc':
         if (interaction.id) {
-          hud.openNpcDialogue(interaction.id);
+          hud?.openNpcDialogue(interaction.id);
         }
         break;
       case 'move':
@@ -159,13 +167,16 @@ function bootstrap(): void {
     }
   };
 
-  const hud = new HudController({
+  let hud: HudController | undefined;
+  hud = new HudController({
     root,
     engine,
     storage,
+    initialZoomDistance: DEFAULT_CAMERA_DISTANCE,
     stageMount: (stageEl) => {
       sceneShell = new SceneShell(stageEl, handleInteraction, {
-        onHoverChange: (label) => hud.setStageHint(label)
+        onHoverChange: (label) => hud?.setStageHint(label),
+        onZoomChange: (dist) => hud?.syncZoomDistance(dist)
       });
       sceneShell.syncState(engine.state);
     },
@@ -175,10 +186,17 @@ function bootstrap(): void {
     onRunToggle: (enabled) => {
       sceneShell?.setRunEnabled(enabled);
     },
-    onCameraFocusChange: (mode, npcId) => {
-      sceneShell?.setCameraFocusMode(mode, npcId);
+    onZoomChange: (dist) => {
+      sceneShell?.setZoomDistance(dist, false);
+    },
+    onCameraFocusChange: (mode, npcId, immediate) => {
+      sceneShell?.setCameraFocusMode(mode, npcId, immediate);
     }
   });
+
+  if (!engine.state.characterCreated) {
+    sceneShell?.setCameraFocusMode('character_creation', undefined, true);
+  }
 
   window.__ELDORIA_DEBUG__ = {
     getTargets: () => sceneShell?.getInteractiveScreenTargets() ?? [],
@@ -186,6 +204,7 @@ function bootstrap(): void {
       sceneShell?.getCameraState() ?? {
         yaw: 0,
         pitch: 0,
+        pitchDeg: 0,
         distance: 0,
         targetDistance: 0,
         focusMode: 'gameplay',
@@ -197,19 +216,22 @@ function bootstrap(): void {
     getEventsCount: () => engine.state.events.length,
     getLocation: () => engine.state.location,
     getGroundLoot: () => engine.state.groundLoot,
-    isDrawerOpen: () => hud.isDrawerOpenState(),
+    isDrawerOpen: () => hud?.isDrawerOpenState() ?? false,
     getTargetState: () => sceneShell?.getTargetState(),
     setZoom: (d, immediate) => sceneShell?.setZoomDistance(d, immediate),
     pinchZoom: (scale) => sceneShell?.applyPinchScale(scale),
-    setFocusMode: (mode, npcId) => sceneShell?.setCameraFocusMode(mode, npcId)
+    setFocusMode: (mode, npcId, immediate) => sceneShell?.setCameraFocusMode(mode, npcId, immediate),
+    getAppearance: () => ({ ...engine.state.appearance }),
+    getStarterClass: () => engine.state.starterClass,
+    isCharacterCreated: () => engine.state.characterCreated
   };
 
   if (loaded.recoveredFromError) {
-    hud.handleSave(true);
+    hud?.handleSave(true);
   }
 
   const unwatchOrientation = watchOrientation((_isPortrait, width, height) => {
-    hud.updateViewportOrientation(width, height);
+    hud?.updateViewportOrientation(width, height);
     sceneShell?.resize();
   });
 
@@ -227,8 +249,8 @@ function bootstrap(): void {
   window.addEventListener('beforeunload', () => {
     cancelAnimationFrame(rafId);
     unwatchOrientation();
-    hud.handleSave(true);
-    hud.dispose();
+    hud?.handleSave(true);
+    hud?.dispose();
     sceneShell?.dispose();
   });
 }

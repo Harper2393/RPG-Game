@@ -153,36 +153,53 @@ describe('Versioned localStorage Persistence', () => {
     expect(loaded.state.autoRetaliate).toBe(false);
   });
 
-  it('round-trips character appearance and defaults legacy v1 saves missing appearance', () => {
+  it('round-trips character appearance, starterClass, characterCreated, and migrates legacy v1 saves', () => {
     const storage = createMemoryStorage();
     const state = createInitialGameState('Seren');
     state.appearance = {
-      headgear: 'helm',
+      headgear: 'hair',
+      hairStyle: 'ponytail',
+      hairColor: '#d4a24c',
       tunicColor: '#244c8a',
       capeColor: '#262338',
       skinColor: '#d2aa86'
     };
+    state.starterClass = 'battlemage';
+    state.characterCreated = true;
 
     saveGame(state, storage);
     const loaded = loadGame(storage);
     expect(loaded.ok).toBe(true);
-    expect(loaded.state.appearance).toEqual({
-      headgear: 'helm',
-      tunicColor: '#244c8a',
-      capeColor: '#262338',
-      skinColor: '#d2aa86'
-    });
+    expect(loaded.state.appearance).toEqual(state.appearance);
+    expect(loaded.state.starterClass).toBe('battlemage');
+    expect(loaded.state.characterCreated).toBe(true);
 
-    const legacy = JSON.parse(storage.getItem(SAVE_KEY)!);
-    delete legacy.appearance;
-    storage.setItem(SAVE_KEY, JSON.stringify(legacy));
-    const migrated = loadGame(storage);
-    expect(migrated.ok).toBe(true);
-    expect(migrated.state.appearance).toEqual(DEFAULT_CHARACTER_APPEARANCE);
+    // Legacy custom-named save missing new fields migrates characterCreated=true & defaults
+    const legacyCustom = JSON.parse(storage.getItem(SAVE_KEY)!);
+    delete legacyCustom.appearance;
+    delete legacyCustom.starterClass;
+    delete legacyCustom.characterCreated;
+    storage.setItem(SAVE_KEY, JSON.stringify(legacyCustom));
+    const migratedCustom = loadGame(storage);
+    expect(migratedCustom.ok).toBe(true);
+    expect(migratedCustom.state.appearance).toEqual(DEFAULT_CHARACTER_APPEARANCE);
+    expect(migratedCustom.state.starterClass).toBe('swordsman');
+    expect(migratedCustom.state.characterCreated).toBe(true);
 
-    const badHeadgear = { ...legacy, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, headgear: 'crown' } };
+    // Legacy default 'Alden' save missing characterCreated migrates to false
+    const legacyAlden = { ...legacyCustom, playerName: 'Alden' };
+    storage.setItem(SAVE_KEY, JSON.stringify(legacyAlden));
+    const migratedAlden = loadGame(storage);
+    expect(migratedAlden.ok).toBe(true);
+    expect(migratedAlden.state.characterCreated).toBe(false);
+
+    const badHeadgear = { ...legacyCustom, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, headgear: 'crown' } };
     expect(validateSaveData(badHeadgear).ok).toBe(false);
-    const badColor = { ...legacy, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, tunicColor: 'green' } };
+    const badHair = { ...legacyCustom, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, hairStyle: 'mohawk' } };
+    expect(validateSaveData(badHair).ok).toBe(false);
+    const badColor = { ...legacyCustom, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, hairColor: 'blonde' } };
     expect(validateSaveData(badColor).ok).toBe(false);
+    const badClass = { ...legacyCustom, starterClass: 'paladin' };
+    expect(validateSaveData(badClass).ok).toBe(false);
   });
 });

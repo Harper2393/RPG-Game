@@ -17,10 +17,13 @@ export type ProceduralTextureName =
   | 'runes'
   | 'fabric';
 
+export type FoliageTextureKind = 'oak' | 'pine' | 'willow' | 'yew';
+
 export interface ProceduralTextureLibrary {
   get(name: ProceduralTextureName): TextureSet;
   getRepeat(name: ProceduralTextureName, repeatX: number, repeatY: number): TextureSet;
   getWaterNormal(repeatX?: number, repeatY?: number): THREE.CanvasTexture | null;
+  getFoliage(kind: FoliageTextureKind): THREE.CanvasTexture | null;
   readonly available: boolean;
   dispose(): void;
 }
@@ -1104,10 +1107,198 @@ function tintHex(hex: string, delta: number): string {
   return `rgb(${r},${g},${b})`;
 }
 
+function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | null {
+  const size = 512;
+  const pair = makeCanvas(size);
+  if (!pair) return null;
+  const { canvas, ctx } = pair;
+  ctx.clearRect(0, 0, size, size);
+
+  const seedMap: Record<FoliageTextureKind, number> = {
+    oak: 9103,
+    pine: 9209,
+    willow: 9311,
+    yew: 9419
+  };
+  const rng = mulberry32(seedMap[kind]);
+
+  if (kind === 'oak') {
+    // Organic multi-sprig rosette of ~42 overlapping lobed oak leaves with veins and sunlit olive-gold tips
+    const palette = ['#284b24', '#396930', '#4f8538', '#6ca144', '#8fb856'];
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    for (let i = 0; i < 42; i++) {
+      const ringT = i < 12 ? 0.25 : i < 28 ? 0.62 : 0.92;
+      const ang = (i / (i < 12 ? 12 : i < 28 ? 16 : 14)) * Math.PI * 2 + (rng() - 0.5) * 0.48;
+      const dist = ringT * size * (0.24 + rng() * 0.14);
+      const lx = cx + Math.cos(ang) * dist;
+      const ly = cy + Math.sin(ang) * dist;
+      const len = 56 + rng() * 44;
+      const wid = len * (0.48 + rng() * 0.14);
+      const rot = ang + (rng() - 0.5) * 0.55;
+      const colIdx = Math.min(palette.length - 1, Math.floor(ringT * 2.8 + rng() * 2.2));
+      const baseCol = palette[colIdx];
+
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(rot);
+
+      // Soft inner shadow backing leaf
+      ctx.fillStyle = 'rgba(18, 34, 18, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(2, 4, len * 0.52, wid * 0.46, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lobed oak leaf silhouette
+      const grad = ctx.createLinearGradient(-len * 0.5, 0, len * 0.55, 0);
+      grad.addColorStop(0, palette[Math.max(0, colIdx - 1)]);
+      grad.addColorStop(0.58, baseCol);
+      grad.addColorStop(1, tintHex(baseCol, colIdx >= 3 ? 28 : 14));
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(-len * 0.48, 0);
+      ctx.quadraticCurveTo(-len * 0.28, -wid * 0.52, -len * 0.08, -wid * 0.34);
+      ctx.quadraticCurveTo(len * 0.08, -wid * 0.58, len * 0.28, -wid * 0.32);
+      ctx.quadraticCurveTo(len * 0.44, -wid * 0.26, len * 0.56, 0);
+      ctx.quadraticCurveTo(len * 0.44, wid * 0.26, len * 0.28, wid * 0.32);
+      ctx.quadraticCurveTo(len * 0.08, wid * 0.58, -len * 0.08, wid * 0.34);
+      ctx.quadraticCurveTo(-len * 0.28, wid * 0.52, -len * 0.48, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp midrib & side vein strokes
+      ctx.strokeStyle = 'rgba(218, 232, 148, 0.32)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-len * 0.42, 0);
+      ctx.lineTo(len * 0.46, 0);
+      ctx.stroke();
+      ctx.lineWidth = 1.2;
+      for (const vx of [-0.16, 0.06, 0.24]) {
+        ctx.beginPath();
+        ctx.moveTo(len * vx, 0);
+        ctx.lineTo(len * (vx + 0.12), -wid * 0.24);
+        ctx.moveTo(len * vx, 0);
+        ctx.lineTo(len * (vx + 0.12), wid * 0.24);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else if (kind === 'pine' || kind === 'yew') {
+    const isPine = kind === 'pine';
+    const dark = isPine ? '#1e4222' : '#142f26';
+    const mid = isPine ? '#28542b' : '#1c3c30';
+    const bright = isPine ? '#689947' : '#4e7c59';
+    const twig = isPine ? '#4f3723' : '#3d2c21';
+    const ox = size * 0.5;
+    const oy = size * 0.86;
+    const ribCount = 7;
+
+    for (let r = 0; r < ribCount; r++) {
+      const fanT = (r / (ribCount - 1)) * 2 - 1;
+      const angle = -Math.PI * 0.5 + fanT * 0.92;
+      const len = size * (0.68 - Math.abs(fanT) * 0.12 + rng() * 0.06);
+      const ex = ox + Math.cos(angle) * len;
+      const ey = oy + Math.sin(angle) * len;
+
+      // Woody twig rib
+      ctx.strokeStyle = twig;
+      ctx.lineWidth = 6.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      // Layered evergreen needle fans along each twig
+      const needlePairs = 34;
+      for (let n = 0; n < needlePairs; n++) {
+        const t = 0.08 + (n / needlePairs) * 0.9;
+        const bx = ox + Math.cos(angle) * (len * t);
+        const by = oy + Math.sin(angle) * (len * t);
+        const nLen = (36 + (1 - t * 0.45) * 44) * (0.8 + rng() * 0.36);
+        for (const side of [-1, 1]) {
+          const nAng = angle + side * (0.45 + rng() * 0.35);
+          ctx.strokeStyle = t > 0.68 ? bright : t > 0.34 ? mid : dark;
+          ctx.lineWidth = 4.2 + rng() * 2.2;
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + Math.cos(nAng) * nLen, by + Math.sin(nAng) * nLen);
+          ctx.stroke();
+        }
+      }
+    }
+    // Bright needle tip accents for Twilight rim readability
+    for (let k = 0; k < 65; k++) {
+      const fanT = (rng() - 0.5) * 1.9;
+      const angle = -Math.PI * 0.5 + fanT;
+      const d = size * (0.34 + rng() * 0.36);
+      const bx = ox + Math.cos(angle) * d;
+      const by = oy + Math.sin(angle) * d;
+      ctx.strokeStyle = isPine ? 'rgba(148, 194, 92, 0.72)' : 'rgba(104, 162, 124, 0.66)';
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + Math.cos(angle + (rng() - 0.5) * 0.5) * 24, by + Math.sin(angle) * 24);
+      ctx.stroke();
+    }
+  } else {
+    // 'willow': cascading curtain of ~16 slender drooping shoots lined with lancet leaves
+    const shoots = 16;
+    const leafCols = ['#3f6331', '#547e3c', '#6c984c', '#8ab05c'];
+    for (let sIdx = 0; sIdx < shoots; sIdx++) {
+      const u = (sIdx + 0.5) / shoots;
+      const startX = size * (0.06 + u * 0.88) + (rng() - 0.5) * 14;
+      const sway = (rng() - 0.5) * 26;
+      const endY = size * (0.78 + rng() * 0.19);
+      const steps = 14;
+
+      ctx.strokeStyle = '#5a6e38';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(startX, 12);
+      ctx.quadraticCurveTo(startX + sway * 0.6, endY * 0.52, startX + sway, endY);
+      ctx.stroke();
+
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const px =
+          (1 - t) * (1 - t) * startX +
+          2 * (1 - t) * t * (startX + sway * 0.6) +
+          t * t * (startX + sway);
+        const py = (1 - t) * (1 - t) * 12 + 2 * (1 - t) * t * (endY * 0.52) + t * t * endY;
+        const leafLen = 28 + (1 - Math.abs(t - 0.45)) * 18;
+        const leafWid = 7.5 + rng() * 3.5;
+        for (const side of [-1, 1]) {
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(Math.PI * 0.5 + side * (0.28 + rng() * 0.25));
+          ctx.fillStyle = leafCols[Math.min(leafCols.length - 1, Math.floor(t * 2 + rng() * 2.1))];
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(leafLen * 0.45, -leafWid, leafLen, 0);
+          ctx.quadraticCurveTo(leafLen * 0.45, leafWid, 0, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createProceduralTextures(): ProceduralTextureLibrary {
   const available = canUse2DCanvas();
   const cache = new Map<ProceduralTextureName, TextureSet>();
   const repeatCache = new Map<string, TextureSet>();
+  const foliageCache = new Map<FoliageTextureKind, THREE.CanvasTexture | null>();
   const extraDisposables: THREE.Texture[] = [];
   let waterNormal: THREE.CanvasTexture | null = null;
   let waterBuilt = false;
@@ -1183,6 +1374,14 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     return cloneWithRepeat(waterNormal, repeatX, repeatY);
   };
 
+  const getFoliage = (kind: FoliageTextureKind): THREE.CanvasTexture | null => {
+    if (!available) return null;
+    if (foliageCache.has(kind)) return foliageCache.get(kind) ?? null;
+    const tex = buildFoliageTexture(kind);
+    foliageCache.set(kind, tex);
+    return tex;
+  };
+
   const dispose = (): void => {
     for (const set of cache.values()) {
       set.map?.dispose();
@@ -1192,6 +1391,10 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     }
     cache.clear();
     repeatCache.clear();
+    for (const tex of foliageCache.values()) {
+      tex?.dispose();
+    }
+    foliageCache.clear();
     for (const tex of extraDisposables) {
       tex.dispose();
     }
@@ -1200,5 +1403,5 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     waterNormal = null;
   };
 
-  return { get, getRepeat, getWaterNormal, available, dispose };
+  return { get, getRepeat, getWaterNormal, getFoliage, available, dispose };
 }

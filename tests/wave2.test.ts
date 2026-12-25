@@ -29,6 +29,8 @@ import {
   createProceduralTextures
 } from '../src/renderer/ProceduralTextures';
 import {
+  DEFAULT_CAMERA_DISTANCE,
+  DEFAULT_CAMERA_PITCH_DEG,
   HERO_CLOSEUP_DISTANCE,
   MAX_CAMERA_DISTANCE,
   MIN_CAMERA_DISTANCE,
@@ -267,10 +269,14 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
     expect(textures.get('fabric').map).toBeNull();
     expect(textures.get('fabric').normalMap).toBeNull();
     expect(textures.getWaterNormal()).toBeNull();
+    expect(textures.getFoliage('oak')).toBeNull();
+    expect(textures.getFoliage('pine')).toBeNull();
+    expect(textures.getFoliage('willow')).toBeNull();
+    expect(textures.getFoliage('yew')).toBeNull();
 
     // Verify TwilightShader guards null/incomplete shaders cleanly
     const testMat = new THREE.MeshStandardMaterial({ color: '#ffffff' });
-    applyTwilightShader(testMat, { rimStrength: 0.5, shadowStrength: 0.4 });
+    applyTwilightShader(testMat, { rimStrength: 0.5, shadowStrength: 0.4, celSpecular: 0.24 });
     expect(() => testMat.onBeforeCompile(null as any, null as any)).not.toThrow();
     expect(() =>
       testMat.onBeforeCompile({ uniforms: {}, vertexShader: '', fragmentShader: '' } as any, null as any)
@@ -286,26 +292,39 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
     });
     expect(vertexTotal).toBeGreaterThan(1500);
 
-    // Appearance switching across hood, helm, and hair + color tinting
-    expect(playerRig.hoodGroup.visible).toBe(true);
+    // Default appearance uses hair/swept; verify switching all 4 hairstyles + color tinting
+    expect(playerRig.hairGroup.visible).toBe(true);
+    expect(playerRig.hairStyles.swept.visible).toBe(true);
+    for (const style of ['swept', 'short', 'long', 'ponytail'] as const) {
+      applyPlayerAppearance(playerRig, {
+        headgear: 'hair',
+        hairStyle: style,
+        hairColor: '#d4a24c',
+        tunicColor: '#244c8a',
+        capeColor: '#26452c',
+        skinColor: '#c99b72'
+      });
+      expect(playerRig.hairStyles[style].visible).toBe(true);
+      expect(playerRig.hairMat.color.getHexString()).toBe('d4a24c');
+      expect(playerRig.skinMat.color.getHexString()).toBe('c99b72');
+      expect(playerRig.tunicMat.color.getHexString()).toBe('244c8a');
+      expect(playerRig.capeMat.color.getHexString()).toBe('26452c');
+      for (const other of ['swept', 'short', 'long', 'ponytail'] as const) {
+        if (other !== style) expect(playerRig.hairStyles[other].visible).toBe(false);
+      }
+    }
+
     applyPlayerAppearance(playerRig, {
       headgear: 'helm',
-      tunicColor: '#244c8a',
-      capeColor: '#26452c',
-      skinColor: '#d2aa86'
-    });
-    expect(playerRig.hoodGroup.visible).toBe(false);
-    expect(playerRig.helmGroup.visible).toBe(true);
-    expect(playerRig.hairGroup.visible).toBe(false);
-    expect(playerRig.tunicMat.color.getHexString()).toBe('244c8a');
-    applyPlayerAppearance(playerRig, {
-      headgear: 'hair',
+      hairStyle: 'swept',
+      hairColor: '#6b4423',
       tunicColor: '#2d5a36',
       capeColor: '#7c1d26',
       skinColor: '#e2c2a3'
     });
-    expect(playerRig.hairGroup.visible).toBe(true);
-    expect(playerRig.helmGroup.visible).toBe(false);
+    expect(playerRig.hoodGroup.visible).toBe(false);
+    expect(playerRig.helmGroup.visible).toBe(true);
+    expect(playerRig.hairGroup.visible).toBe(false);
 
     expect(() =>
       animatePlayer(playerRig, {
@@ -340,17 +359,27 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
     document.body.appendChild(container);
     const shell = new SceneShell(container);
 
-    // Wide max clamp
+    expect(HERO_CLOSEUP_DISTANCE).toBe(2.6);
+    expect(DEFAULT_CAMERA_PITCH_DEG).toBe(28);
+
+    // Default cinematic 28° gameplay angle
+    const defCam = shell.getCameraState();
+    expect(defCam.distance).toBeCloseTo(DEFAULT_CAMERA_DISTANCE, 3);
+    expect(defCam.pitchDeg).toBeCloseTo(28, 1);
+
+    // Wide max clamp keeps ~28° pitch
     shell.setZoomDistance(99, true);
     const wide = shell.getCameraState();
     expect(wide.distance).toBeCloseTo(MAX_CAMERA_DISTANCE, 4);
     expect(wide.targetDistance).toBeCloseTo(MAX_CAMERA_DISTANCE, 4);
+    expect(wide.pitchDeg).toBeCloseTo(28, 1);
 
     // Close min clamp with pitch leveling & raised lookAtY on hero
     shell.setZoomDistance(0.5, true);
     const close = shell.getCameraState();
     expect(close.distance).toBeCloseTo(MIN_CAMERA_DISTANCE, 4);
     expect(close.pitch).toBeLessThan(wide.pitch);
+    expect(close.pitchDeg).toBeLessThan(20);
     expect(close.lookAtY).toBeGreaterThan(1.3);
 
     // Pinch zoom out & focus modes

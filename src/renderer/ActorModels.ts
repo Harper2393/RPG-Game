@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_CHARACTER_APPEARANCE } from '../engine/state';
-import { CharacterAppearance, CombatStyle, EnemyDef } from '../engine/types';
+import { CharacterAppearance, CombatStyle, EnemyDef, HairStyle } from '../engine/types';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 import { applyTwilightShader } from './TwilightShader';
 
@@ -22,9 +22,12 @@ export interface ArticulatedPlayerRig {
   tunicMat: THREE.MeshStandardMaterial;
   capeMat: THREE.MeshStandardMaterial;
   skinMat: THREE.MeshStandardMaterial;
+  hairMat: THREE.MeshStandardMaterial;
+  browMat: THREE.MeshStandardMaterial;
   hoodGroup: THREE.Group;
   helmGroup: THREE.Group;
   hairGroup: THREE.Group;
+  hairStyles: Record<HairStyle, THREE.Group>;
   capeMesh: THREE.Mesh;
   capeBasePositions: Float32Array;
   hoodLiningMat?: THREE.MeshStandardMaterial;
@@ -117,10 +120,11 @@ function makeHitCylinder(radius: number, height: number): THREE.Mesh {
 function actorMat(
   params: THREE.MeshStandardMaterialParameters,
   rimStrength = 0.56,
-  shadowStrength = 0.38
+  shadowStrength = 0.38,
+  celSpecular = 0.28
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ ...params, flatShading: false });
-  applyTwilightShader(mat, { rimStrength, shadowStrength });
+  applyTwilightShader(mat, { rimStrength, shadowStrength, celSpecular });
   return mat;
 }
 
@@ -174,71 +178,149 @@ function createSculptedHeadGeometry(radialSegs = 20): THREE.LatheGeometry {
   return geo;
 }
 
+function createTaperedHairLockGeo(
+  curve: THREE.CatmullRomCurve3,
+  width: number,
+  thickness: number,
+  segs = 10
+): THREE.BufferGeometry {
+  // Smooth-shaded lenticular diamond/hex blade lock tapering cleanly to a crisp point
+  const ringPts = 6;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const altUp = new THREE.Vector3(0, 0, 1);
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const p = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t).normalize();
+    let side = new THREE.Vector3().crossVectors(tangent, worldUp);
+    if (side.lengthSq() < 0.001) {
+      side = new THREE.Vector3().crossVectors(tangent, altUp);
+    }
+    side.normalize();
+    const normal = new THREE.Vector3().crossVectors(side, tangent).normalize();
+
+    // Gently swell near root-mid, taper sharply to point at tip
+    const taper = t < 0.22 ? 0.58 + (t / 0.22) * 0.42 : Math.pow(Math.max(0, 1 - (t - 0.22) / 0.78), 0.78);
+    const hw = width * 0.5 * taper;
+    const ht = thickness * 0.5 * taper;
+
+    for (let j = 0; j < ringPts; j++) {
+      const ang = (j / ringPts) * Math.PI * 2;
+      const sx = Math.cos(ang) * hw;
+      const ny = Math.sin(ang) * ht;
+      positions.push(
+        p.x + side.x * sx + normal.x * ny,
+        p.y + side.y * sx + normal.y * ny,
+        p.z + side.z * sx + normal.z * ny
+      );
+    }
+  }
+
+  for (let i = 0; i < segs; i++) {
+    const rowA = i * ringPts;
+    const rowB = (i + 1) * ringPts;
+    for (let j = 0; j < ringPts; j++) {
+      const jn = (j + 1) % ringPts;
+      indices.push(rowA + j, rowB + j, rowA + jn);
+      indices.push(rowA + jn, rowB + j, rowB + jn);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function addSculptedFaceFeatures(
   headPivot: THREE.Group,
   skinMat: THREE.Material,
   irisHex: string,
   browHex: string,
   pointedEars: boolean
-): void {
-  const scleraMat = new THREE.MeshStandardMaterial({ color: '#f4f6fa', roughness: 0.22 });
-  const irisMat = new THREE.MeshStandardMaterial({ color: irisHex, roughness: 0.2 });
+): { browMat: THREE.MeshStandardMaterial } {
+  const scleraMat = new THREE.MeshStandardMaterial({ color: '#f6f8fc', roughness: 0.2 });
+  const irisOuterMat = new THREE.MeshStandardMaterial({ color: irisHex, roughness: 0.18 });
+  const innerCol = new THREE.Color(irisHex).offsetHSL(0.02, 0.08, 0.22);
+  const irisInnerMat = new THREE.MeshBasicMaterial({ color: innerCol });
   const pupilMat = new THREE.MeshBasicMaterial({ color: '#0c0d14' });
   const catchMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-  const browMat = actorMat({ color: browHex, roughness: 0.78 }, 0.32, 0.35);
-  const lipMat = actorMat({ color: '#cc9786', roughness: 0.68 }, 0.22, 0.28);
+  const lidMat = actorMat({ color: '#1b1416', roughness: 0.7 }, 0.18, 0.3, 0.08);
+  const browMat = actorMat({ color: browHex, roughness: 0.76 }, 0.32, 0.34, 0.12);
+  const lipMat = actorMat({ color: '#cc9786', roughness: 0.66 }, 0.22, 0.28, 0.12);
 
   // Recessed jaw blend (flush inside LatheGeometry head so no protruding chin seam forms)
-  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 10), skinMat);
-  chin.scale.set(0.95, 0.72, 0.92);
+  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), skinMat);
+  chin.scale.set(0.95, 0.72, 0.9);
   chin.position.set(0, 0.056, 0.072);
   headPivot.add(chin);
 
-  // Nose bridge & tip
+  // Refined nose bridge & tip
   const noseCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.232, 0.168),
-    new THREE.Vector3(0, 0.192, 0.194),
-    new THREE.Vector3(0, 0.158, 0.205)
+    new THREE.Vector3(0, 0.236, 0.166),
+    new THREE.Vector3(0, 0.194, 0.193),
+    new THREE.Vector3(0, 0.16, 0.202)
   ]);
-  const nose = new THREE.Mesh(new THREE.TubeGeometry(noseCurve, 8, 0.022, 8, false), skinMat);
-  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 8), skinMat);
-  noseTip.position.set(0, 0.156, 0.205);
+  const nose = new THREE.Mesh(new THREE.TubeGeometry(noseCurve, 8, 0.019, 8, false), skinMat);
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), skinMat);
+  noseTip.position.set(0, 0.158, 0.202);
   headPivot.add(nose, noseTip);
 
-  // Subtle warm sculpted lip arc
+  // Subtle warm sculpted lip contour
   const lipCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.036, 0.112, 0.152),
-    new THREE.Vector3(0, 0.11, 0.164),
-    new THREE.Vector3(0.036, 0.112, 0.152)
+    new THREE.Vector3(-0.036, 0.114, 0.152),
+    new THREE.Vector3(0, 0.111, 0.165),
+    new THREE.Vector3(0.036, 0.114, 0.152)
   ]);
-  const lips = new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 8, 0.0065, 6, false), lipMat);
+  const lips = new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 8, 0.006, 6, false), lipMat);
   headPivot.add(lips);
 
-  // Layered expressive eyes + calm heroic eyebrows + ears
+  // Almond-contoured expressive eyes with dark upper lash arch, dual-ring iris, dual catchlights & calm brows
   for (const side of [-1, 1] as const) {
     const eyeGroup = new THREE.Group();
-    eyeGroup.position.set(side * 0.068, 0.214, 0.162);
+    eyeGroup.position.set(side * 0.068, 0.214, 0.161);
     eyeGroup.rotation.y = side * 0.22;
 
-    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.031, 12, 10), scleraMat);
-    sclera.scale.set(1.18, 0.78, 0.55);
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.021, 12, 10), irisMat);
-    iris.scale.set(0.95, 0.95, 0.45);
-    iris.position.set(0, 0, 0.013);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), pupilMat);
-    pupil.scale.set(0.9, 0.9, 0.4);
-    pupil.position.set(0, 0, 0.019);
-    const catchlight = new THREE.Mesh(new THREE.SphereGeometry(0.005, 6, 6), catchMat);
-    catchlight.position.set(side * 0.006, 0.007, 0.023);
-    eyeGroup.add(sclera, iris, pupil, catchlight);
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.032, 14, 12), scleraMat);
+    sclera.scale.set(1.24, 0.72, 0.52);
+
+    const lidCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.038 * side, 0.004, 0.008),
+      new THREE.Vector3(0, 0.023, 0.018),
+      new THREE.Vector3(0.039 * side, 0.003, 0.004)
+    ]);
+    const lid = new THREE.Mesh(new THREE.TubeGeometry(lidCurve, 10, 0.0055, 6, false), lidMat);
+
+    const irisOuter = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), irisOuterMat);
+    irisOuter.scale.set(0.96, 0.96, 0.42);
+    irisOuter.position.set(0, -0.001, 0.013);
+
+    const irisInner = new THREE.Mesh(new THREE.SphereGeometry(0.016, 10, 8), irisInnerMat);
+    irisInner.scale.set(0.95, 0.95, 0.35);
+    irisInner.position.set(0, -0.002, 0.0165);
+
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.01, 10, 8), pupilMat);
+    pupil.scale.set(0.9, 0.9, 0.35);
+    pupil.position.set(0, 0, 0.0195);
+
+    const catchMain = new THREE.Mesh(new THREE.SphereGeometry(0.0052, 6, 6), catchMat);
+    catchMain.position.set(side * 0.007, 0.007, 0.0235);
+    const catchSub = new THREE.Mesh(new THREE.SphereGeometry(0.0028, 6, 6), catchMat);
+    catchSub.position.set(-side * 0.006, -0.006, 0.023);
+
+    eyeGroup.add(sclera, lid, irisOuter, irisInner, pupil, catchMain, catchSub);
     headPivot.add(eyeGroup);
 
     const browCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.028, 0.253, 0.168),
-      new THREE.Vector3(side * 0.07, 0.257, 0.168),
-      new THREE.Vector3(side * 0.112, 0.252, 0.146)
+      new THREE.Vector3(side * 0.027, 0.252, 0.168),
+      new THREE.Vector3(side * 0.07, 0.258, 0.168),
+      new THREE.Vector3(side * 0.114, 0.253, 0.146)
     ]);
-    const brow = new THREE.Mesh(new THREE.TubeGeometry(browCurve, 8, 0.01, 6, false), browMat);
+    const brow = new THREE.Mesh(new THREE.TubeGeometry(browCurve, 8, 0.009, 6, false), browMat);
     headPivot.add(brow);
 
     if (pointedEars) {
@@ -256,6 +338,8 @@ function addSculptedFaceFeatures(
       headPivot.add(ear);
     }
   }
+
+  return { browMat };
 }
 
 function createSculptedHand(mat: THREE.Material): THREE.Group {
@@ -317,15 +401,15 @@ function createDetailedCapeGeometry(width: number, height: number): {
   geo: THREE.PlaneGeometry;
   basePositions: Float32Array;
 } {
-  const geo = new THREE.PlaneGeometry(width, height, 12, 16);
+  const geo = new THREE.PlaneGeometry(width, height, 16, 20);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const downT = 1 - (y + height / 2) / height;
     const pleat = Math.sin((x / width) * Math.PI * 5) * 0.022 * downT;
-    const drape = -downT * downT * 0.18 - Math.cos(x * 3.2) * 0.03 * downT;
-    pos.setX(i, x * (1 + downT * 0.32));
+    const drape = -downT * downT * 0.19 - Math.cos(x * 3.2) * 0.028 * downT;
+    pos.setX(i, x * (1 + downT * 0.34));
     pos.setZ(i, drape + pleat);
   }
   geo.computeVertexNormals();
@@ -438,7 +522,7 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     0.52,
     0.34
   );
-  const hairMat = actorMat({ color: '#6b4728', roughness: 0.74 }, 0.48, 0.38);
+  const hairMat = actorMat({ color: DEFAULT_CHARACTER_APPEARANCE.hairColor, roughness: 0.72 }, 0.5, 0.38, 0.22);
   const bootMat = actorMat({ color: '#3b2416', roughness: 0.76, ...timber }, 0.42, 0.42);
   const woodMat = actorMat({ color: '#7d522f', roughness: 0.78, ...timber }, 0.44, 0.38);
   const gnarlMat = actorMat({ color: '#664329', roughness: 0.86, ...bark }, 0.46, 0.42);
@@ -550,20 +634,66 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const chestGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 1), crystalMat);
   chestGem.position.set(-0.03, 0.42, 0.28);
 
-  // Half-shell sculpted pauldrons with raised gold trim
+  // Layered armored plackart/cuirass chest accent over dyed surcoat + embossed gold V-neck trim
+  const vNeckCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.14, 0.655, 0.155),
+    new THREE.Vector3(-0.075, 0.54, 0.245),
+    new THREE.Vector3(0, 0.44, 0.268),
+    new THREE.Vector3(0.075, 0.54, 0.245),
+    new THREE.Vector3(0.14, 0.655, 0.155)
+  ]);
+  const vNeckTrim = new THREE.Mesh(new THREE.TubeGeometry(vNeckCurve, 16, 0.015, 8, false), goldMat);
+
+  const plackartPts = [
+    new THREE.Vector2(0.0, 0.16),
+    new THREE.Vector2(0.215, 0.2),
+    new THREE.Vector2(0.258, 0.38),
+    new THREE.Vector2(0.278, 0.52),
+    new THREE.Vector2(0.18, 0.62)
+  ];
+  const plackart = new THREE.Mesh(
+    new THREE.LatheGeometry(plackartPts, 16, -Math.PI * 0.34, Math.PI * 0.68),
+    darkSteelMat
+  );
+  plackart.scale.set(1.06, 1.0, 0.855);
+  plackart.position.z = 0.008;
+
+  const plackartTrimCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.225, 0.52, 0.115),
+    new THREE.Vector3(-0.165, 0.28, 0.205),
+    new THREE.Vector3(0, 0.195, 0.226),
+    new THREE.Vector3(0.165, 0.28, 0.205),
+    new THREE.Vector3(0.225, 0.52, 0.115)
+  ]);
+  const plackartTrim = new THREE.Mesh(new THREE.TubeGeometry(plackartTrimCurve, 20, 0.012, 8, false), goldMat);
+
+  // Double-layered articulated steel-and-gold pauldrons
   const buildPauldron = (side: -1 | 1): THREE.Group => {
     const p = new THREE.Group();
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.165, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    const upperDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.168, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
       darkSteelMat
     );
-    dome.scale.set(1.06, 0.9, 1.02);
-    dome.rotation.z = side * -0.42;
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.021, 10, 22), goldMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.rotation.y = side * 0.42;
-    rim.position.y = -0.01;
-    p.add(dome, rim);
+    upperDome.scale.set(1.08, 0.88, 1.04);
+    upperDome.rotation.z = side * -0.42;
+    const upperRim = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.02, 10, 22), goldMat);
+    upperRim.rotation.x = Math.PI / 2;
+    upperRim.rotation.y = side * 0.42;
+    upperRim.position.y = -0.006;
+
+    const lowerPlate = new THREE.Mesh(
+      new THREE.SphereGeometry(0.145, 16, 10, 0, Math.PI * 2, Math.PI * 0.15, Math.PI * 0.42),
+      steelMat
+    );
+    lowerPlate.scale.set(1.06, 0.85, 1.0);
+    lowerPlate.position.set(side * 0.04, -0.075, 0);
+    lowerPlate.rotation.z = side * -0.48;
+    const lowerRim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.012, 8, 18), goldMat);
+    lowerRim.rotation.x = Math.PI / 2;
+    lowerRim.rotation.y = side * 0.48;
+    lowerRim.position.set(side * 0.048, -0.088, 0);
+
+    p.add(lowerPlate, lowerRim, upperDome, upperRim);
     p.position.set(side * 0.325, 0.6, 0);
     return p;
   };
@@ -571,6 +701,9 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     tunic,
     skirtHem,
     collarTrim,
+    vNeckTrim,
+    plackart,
+    plackartTrim,
     belt,
     buckle,
     pouch,
@@ -613,17 +746,17 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const headMesh = new THREE.Mesh(createSculptedHeadGeometry(20), skinMat);
   headMesh.position.y = 0.02;
   headPivot.add(neck, headMesh);
-  addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
+  const { browMat } = addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
 
-  // Tucked swept temple side locks kept neatly inside hood opening (|x| <= 0.125)
+  // Tucked tapered temple side locks kept neatly inside hood opening (|x| <= 0.125)
   for (const side of [-1, 1] as const) {
     const lockCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(side * 0.105, 0.34, 0.115),
       new THREE.Vector3(side * 0.124, 0.24, 0.095),
-      new THREE.Vector3(side * 0.12, 0.12, 0.068),
-      new THREE.Vector3(side * 0.11, 0.05, 0.05)
+      new THREE.Vector3(side * 0.12, 0.13, 0.068),
+      new THREE.Vector3(side * 0.108, 0.04, 0.055)
     ]);
-    const lock = new THREE.Mesh(new THREE.TubeGeometry(lockCurve, 14, 0.024, 8, false), hairMat);
+    const lock = new THREE.Mesh(createTaperedHairLockGeo(lockCurve, 0.048, 0.032, 10), hairMat);
     headPivot.add(lock);
   }
 
@@ -736,36 +869,103 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   }
   headPivot.add(helmGroup);
 
-  // Switchable Headgear 3: Full Layered Hero Hair (kept cleanly above brows/eyes) + Woven Headband
+  // Switchable Headgear 3: 4 Distinct Sculpted Lenticular Blade Hairstyles
   const hairGroup = new THREE.Group();
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.205, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.44),
-    hairMat
-  );
-  hairCap.position.set(0, 0.285, -0.025);
-  hairCap.scale.set(0.99, 1.0, 1.07);
-  const headband = new THREE.Mesh(new THREE.TorusGeometry(0.194, 0.015, 10, 24), goldMat);
-  headband.rotation.x = Math.PI / 2 - 0.12;
-  headband.position.set(0, 0.328, -0.004);
-  hairGroup.add(hairCap, headband);
-  const lockSpecs: Array<[number, number, number, number, number, number]> = [
-    [-0.125, 0.39, 0.09, -0.155, 0.262, 0.16],
-    [-0.035, 0.415, 0.105, -0.062, 0.295, 0.188],
-    [0.055, 0.415, 0.1, 0.105, 0.292, 0.182],
-    [0.125, 0.39, 0.09, 0.155, 0.262, 0.16],
-    [-0.12, 0.38, -0.14, -0.14, 0.14, -0.24],
-    [0, 0.4, -0.15, 0, 0.1, -0.275],
-    [0.12, 0.38, -0.14, 0.14, 0.14, -0.24]
-  ];
-  for (const [x0, y0, z0, x1, y1, z1] of lockSpecs) {
-    const c = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(x0, y0, z0),
-      new THREE.Vector3((x0 + x1) * 0.52, (y0 + y1) * 0.5 + 0.025, (z0 + z1) * 0.5 + 0.018),
-      new THREE.Vector3(x1, y1, z1)
-    ]);
-    const strand = new THREE.Mesh(new THREE.TubeGeometry(c, 10, 0.036, 8, false), hairMat);
-    hairGroup.add(strand);
-  }
+  const addLocks = (
+    parent: THREE.Group,
+    specs: Array<{ pts: Array<[number, number, number]>; w: number; t: number }>
+  ): void => {
+    for (const s of specs) {
+      const c = new THREE.CatmullRomCurve3(s.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+      parent.add(new THREE.Mesh(createTaperedHairLockGeo(c, s.w, s.t, 10), hairMat));
+    }
+  };
+
+  // Crown base shared by hairstyles (raised cleanly above brows)
+  const makeCrownDome = (thetaLen = Math.PI * 0.46, yPos = 0.278): THREE.Mesh => {
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.206, 20, 14, 0, Math.PI * 2, 0, thetaLen),
+      hairMat
+    );
+    dome.position.set(0, yPos, -0.022);
+    dome.scale.set(0.98, 1.0, 1.08);
+    return dome;
+  };
+
+  // Style A: 'swept' (classic parted hero bangs above brows, cheek locks, feathered back)
+  const hairSwept = new THREE.Group();
+  hairSwept.add(makeCrownDome(Math.PI * 0.46, 0.28));
+  const sweptBand = new THREE.Mesh(new THREE.TorusGeometry(0.194, 0.013, 10, 24), goldMat);
+  sweptBand.rotation.x = Math.PI / 2 - 0.12;
+  sweptBand.position.set(0, 0.33, -0.004);
+  hairSwept.add(sweptBand);
+  addLocks(hairSwept, [
+    { pts: [[-0.02, 0.42, 0.09], [-0.075, 0.36, 0.168], [-0.12, 0.28, 0.185]], w: 0.088, t: 0.036 },
+    { pts: [[0.01, 0.425, 0.09], [0.068, 0.365, 0.17], [0.118, 0.282, 0.182]], w: 0.088, t: 0.036 },
+    { pts: [[-0.12, 0.38, 0.08], [-0.168, 0.28, 0.132], [-0.145, 0.13, 0.112]], w: 0.072, t: 0.032 },
+    { pts: [[0.12, 0.38, 0.08], [0.168, 0.28, 0.132], [0.145, 0.13, 0.112]], w: 0.072, t: 0.032 },
+    { pts: [[-0.12, 0.39, -0.08], [-0.155, 0.24, -0.19], [-0.12, 0.06, -0.22]], w: 0.095, t: 0.042 },
+    { pts: [[0, 0.41, -0.09], [0, 0.24, -0.21], [0, 0.04, -0.245]], w: 0.11, t: 0.046 },
+    { pts: [[0.12, 0.39, -0.08], [0.155, 0.24, -0.19], [0.12, 0.06, -0.22]], w: 0.095, t: 0.042 }
+  ]);
+
+  // Style B: 'short' (tousled layered warrior crop + tapered sideburns)
+  const hairShort = new THREE.Group();
+  hairShort.add(makeCrownDome(Math.PI * 0.44, 0.284));
+  addLocks(hairShort, [
+    { pts: [[-0.08, 0.425, 0.05], [-0.09, 0.395, 0.145], [-0.06, 0.325, 0.186]], w: 0.08, t: 0.038 },
+    { pts: [[0, 0.435, 0.055], [0.01, 0.405, 0.15], [0.025, 0.33, 0.188]], w: 0.084, t: 0.038 },
+    { pts: [[0.08, 0.425, 0.05], [0.095, 0.39, 0.14], [0.095, 0.315, 0.178]], w: 0.078, t: 0.036 },
+    { pts: [[-0.05, 0.425, -0.02], [-0.02, 0.47, -0.1], [0, 0.415, -0.185]], w: 0.095, t: 0.044 },
+    { pts: [[0.05, 0.425, -0.02], [0.09, 0.455, -0.09], [0.09, 0.39, -0.175]], w: 0.088, t: 0.042 },
+    { pts: [[-0.145, 0.34, 0.04], [-0.165, 0.25, 0.075], [-0.15, 0.17, 0.06]], w: 0.048, t: 0.026 },
+    { pts: [[0.145, 0.34, 0.04], [0.165, 0.25, 0.075], [0.15, 0.17, 0.06]], w: 0.048, t: 0.026 },
+    { pts: [[-0.09, 0.34, -0.12], [-0.1, 0.22, -0.185], [-0.08, 0.14, -0.175]], w: 0.086, t: 0.038 },
+    { pts: [[0.09, 0.34, -0.12], [0.1, 0.22, -0.185], [0.08, 0.14, -0.175]], w: 0.086, t: 0.038 }
+  ]);
+
+  // Style C: 'long' (flowing shoulder-length layered locks + gold headband circlet)
+  const hairLong = new THREE.Group();
+  hairLong.add(makeCrownDome(Math.PI * 0.48, 0.278));
+  const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.197, 0.015, 10, 26), goldMat);
+  circlet.rotation.x = Math.PI / 2 - 0.1;
+  circlet.position.set(0, 0.332, -0.002);
+  const circletGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.02, 0), crystalMat);
+  circletGem.position.set(0, 0.342, 0.196);
+  hairLong.add(circlet, circletGem);
+  addLocks(hairLong, [
+    { pts: [[-0.01, 0.42, 0.09], [-0.09, 0.35, 0.16], [-0.165, 0.22, 0.14], [-0.165, 0.02, 0.1]], w: 0.082, t: 0.034 },
+    { pts: [[0.01, 0.42, 0.09], [0.09, 0.35, 0.16], [0.165, 0.22, 0.14], [0.165, 0.02, 0.1]], w: 0.082, t: 0.034 },
+    { pts: [[-0.14, 0.36, -0.06], [-0.185, 0.18, -0.17], [-0.19, -0.06, -0.21]], w: 0.11, t: 0.044 },
+    { pts: [[-0.06, 0.38, -0.11], [-0.08, 0.16, -0.215], [-0.075, -0.1, -0.255]], w: 0.12, t: 0.046 },
+    { pts: [[0.06, 0.38, -0.11], [0.08, 0.16, -0.215], [0.075, -0.1, -0.255]], w: 0.12, t: 0.046 },
+    { pts: [[0.14, 0.36, -0.06], [0.185, 0.18, -0.17], [0.19, -0.06, -0.21]], w: 0.11, t: 0.044 }
+  ]);
+
+  // Style D: 'ponytail' (swept-back crown, framing temple strands, gold hair cuff, flared warrior tail)
+  const hairPonytail = new THREE.Group();
+  hairPonytail.add(makeCrownDome(Math.PI * 0.46, 0.28));
+  const tailCuff = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.018, 10, 18), goldMat);
+  tailCuff.position.set(0, 0.295, -0.22);
+  tailCuff.rotation.x = 0.25;
+  hairPonytail.add(tailCuff);
+  addLocks(hairPonytail, [
+    { pts: [[-0.08, 0.39, 0.11], [-0.06, 0.43, -0.02], [-0.02, 0.31, -0.21]], w: 0.08, t: 0.034 },
+    { pts: [[0.08, 0.39, 0.11], [0.06, 0.43, -0.02], [0.02, 0.31, -0.21]], w: 0.08, t: 0.034 },
+    { pts: [[-0.12, 0.37, 0.09], [-0.158, 0.26, 0.132], [-0.135, 0.14, 0.1]], w: 0.056, t: 0.026 },
+    { pts: [[0.12, 0.37, 0.09], [0.158, 0.26, 0.132], [0.135, 0.14, 0.1]], w: 0.056, t: 0.026 },
+    { pts: [[0, 0.3, -0.22], [0, 0.28, -0.34], [0, 0.12, -0.4], [0, -0.08, -0.38]], w: 0.125, t: 0.058 },
+    { pts: [[-0.025, 0.29, -0.22], [-0.08, 0.22, -0.33], [-0.1, 0.04, -0.36]], w: 0.082, t: 0.038 },
+    { pts: [[0.025, 0.29, -0.22], [0.08, 0.22, -0.33], [0.1, 0.04, -0.36]], w: 0.082, t: 0.038 }
+  ]);
+
+  const hairStyles: Record<HairStyle, THREE.Group> = {
+    swept: hairSwept,
+    short: hairShort,
+    long: hairLong,
+    ponytail: hairPonytail
+  };
+  hairGroup.add(hairSwept, hairShort, hairLong, hairPonytail);
   headPivot.add(hairGroup);
   torsoPivot.add(headPivot);
 
@@ -984,9 +1184,12 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     tunicMat,
     capeMat,
     skinMat,
+    hairMat,
+    browMat,
     hoodGroup,
     helmGroup,
     hairGroup,
+    hairStyles,
     capeMesh,
     capeBasePositions,
     hoodLiningMat
@@ -1002,9 +1205,14 @@ export function applyPlayerAppearance(
   rig.hoodGroup.visible = appearance.headgear === 'hood';
   rig.helmGroup.visible = appearance.headgear === 'helm';
   rig.hairGroup.visible = appearance.headgear === 'hair';
+  (Object.keys(rig.hairStyles) as HairStyle[]).forEach((style) => {
+    rig.hairStyles[style].visible = appearance.hairStyle === style;
+  });
   rig.tunicMat.color.set(appearance.tunicColor);
   rig.capeMat.color.set(appearance.capeColor);
   rig.skinMat.color.set(appearance.skinColor);
+  rig.hairMat.color.set(appearance.hairColor);
+  rig.browMat.color.set(appearance.hairColor).multiplyScalar(0.78);
   if (rig.hoodLiningMat) {
     rig.hoodLiningMat.color.set(appearance.tunicColor).multiplyScalar(0.75);
     rig.hoodLiningMat.emissive.set(appearance.tunicColor).multiplyScalar(0.32);
@@ -1256,9 +1464,19 @@ export function createArticulatedNpc(
     beard.position.set(0, -0.02, 0.11);
     headPivot.add(beard);
 
+    const beardLock = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.08, 0.14),
+      new THREE.Vector3(0, -0.02, 0.165),
+      new THREE.Vector3(0, -0.14, 0.14)
+    ]);
+    headPivot.add(new THREE.Mesh(createTaperedHairLockGeo(beardLock, 0.09, 0.052, 8), beardMat));
+
     const apron = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.33, 0.86, 14, 1, true, -0.9, 1.8), darkMat);
     apron.position.set(0, 0.54, 0.04);
-    root.add(apron);
+    const apronTrim = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.015, 8, 18), goldMat);
+    apronTrim.rotation.x = Math.PI / 2;
+    apronTrim.position.y = 0.82;
+    root.add(apron, apronTrim);
 
     const hHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.82, 12), woodMat);
     hHandle.position.set(0, -0.35, 0.28);
@@ -1270,21 +1488,34 @@ export function createArticulatedNpc(
   } else if (spec.id === 'elara') {
     const apron = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 0.72, 14, 1, true, -0.85, 1.7), trimMat);
     apron.position.set(0, 0.48, 0.04);
-    const shawl = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.06, 10, 20), trimMat);
+    const shawl = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.056, 10, 20), trimMat);
     shawl.rotation.x = Math.PI / 2;
     shawl.position.set(0, 0.42, 0);
+    const bodiceTrim = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.014, 8, 18), goldMat);
+    bodiceTrim.rotation.x = Math.PI / 2;
+    bodiceTrim.position.set(0, 0.16, 0.02);
     root.add(apron);
-    torsoPivot.add(shawl);
+    torsoPivot.add(shawl, bodiceTrim);
 
-    const hairMat = actorMat({ color: '#5d3a22', roughness: 0.78 });
+    const hairMat = actorMat({ color: '#5d3a22', roughness: 0.76 }, 0.5, 0.38, 0.2);
     const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.205, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65),
+      new THREE.SphereGeometry(0.205, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.48),
       hairMat
     );
-    hair.position.set(0, 0.25, -0.03);
+    hair.position.set(0, 0.28, -0.025);
     const bun = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), hairMat);
     bun.position.set(0, 0.3, -0.22);
-    headPivot.add(hair, bun);
+    const bunPin = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.012, 8, 16), goldMat);
+    bunPin.position.set(0, 0.3, -0.18);
+    headPivot.add(hair, bun, bunPin);
+    for (const side of [-1, 1] as const) {
+      const lc = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.03, 0.39, 0.11),
+        new THREE.Vector3(side * 0.13, 0.3, 0.155),
+        new THREE.Vector3(side * 0.155, 0.14, 0.105)
+      ]);
+      headPivot.add(new THREE.Mesh(createTaperedHairLockGeo(lc, 0.068, 0.03, 10), hairMat));
+    }
 
     const ladle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.72, 10), woodMat);
     ladle.position.set(0, -0.32, 0.22);
@@ -1348,6 +1579,15 @@ export function createArticulatedNpc(
     const hatBand = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.02, 8, 20), goldMat);
     hatBand.rotation.x = Math.PI / 2 - 0.1;
     hatBand.position.set(0, 0.41, 0);
+    const mHairMat = actorMat({ color: '#3b2448', roughness: 0.74 }, 0.52, 0.36, 0.2);
+    for (const side of [-1, 1] as const) {
+      const mc = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.13, 0.34, 0.04),
+        new THREE.Vector3(side * 0.165, 0.18, 0.05),
+        new THREE.Vector3(side * 0.175, -0.02, 0.02)
+      ]);
+      headPivot.add(new THREE.Mesh(createTaperedHairLockGeo(mc, 0.068, 0.032, 10), mHairMat));
+    }
     headPivot.add(hat, hatBand);
 
     const staffCurve = new THREE.CatmullRomCurve3([
@@ -1381,8 +1621,20 @@ export function createArticulatedNpc(
       new THREE.Vector3(0.26, 0.52, -0.06),
       new THREE.Vector3(0.22, 0.62, -0.18)
     ]);
-    const feather = new THREE.Mesh(new THREE.TubeGeometry(featherCurve, 12, 0.024, 8, false), goldMat);
-    feather.scale.set(0.6, 1, 1);
+    const feather = new THREE.Mesh(createTaperedHairLockGeo(featherCurve, 0.065, 0.02, 10), goldMat);
+    const gHairMat = actorMat({ color: '#453020', roughness: 0.78 });
+    for (const side of [-1, 1] as const) {
+      const gc = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.14, 0.33, 0.04),
+        new THREE.Vector3(side * 0.16, 0.22, 0.06),
+        new THREE.Vector3(side * 0.145, 0.12, 0.04)
+      ]);
+      headPivot.add(new THREE.Mesh(createTaperedHairLockGeo(gc, 0.052, 0.026, 8), gHairMat));
+    }
+    const sashTrim = new THREE.Mesh(new THREE.TorusGeometry(0.238, 0.016, 8, 20), goldMat);
+    sashTrim.rotation.x = Math.PI / 2 - 0.18;
+    sashTrim.position.y = 0.22;
+    torsoPivot.add(sashTrim);
     headPivot.add(cap, feather);
 
     const satchel = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 10), woodMat);

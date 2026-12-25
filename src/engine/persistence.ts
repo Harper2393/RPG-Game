@@ -10,12 +10,14 @@ import {
   CombatStyle,
   EQUIPMENT_SLOTS,
   GameState,
+  HairStyle,
   HeadgearStyle,
   InventorySlot,
   QuestProgressState,
   QuestStatus,
   SkillBoostsMap,
   SpellId,
+  StarterClass,
   StorageLike
 } from './types';
 import { MAX_XP, createEmptySkillBoosts, levelForXp } from './xp';
@@ -40,6 +42,17 @@ const VALID_QUEST_STATUS: ReadonlySet<string> = new Set<QuestStatus>([
   'completed'
 ]);
 const VALID_HEADGEAR: ReadonlySet<string> = new Set<HeadgearStyle>(['hood', 'helm', 'hair']);
+const VALID_HAIR_STYLES: ReadonlySet<string> = new Set<HairStyle>([
+  'swept',
+  'short',
+  'long',
+  'ponytail'
+]);
+const VALID_STARTER_CLASSES: ReadonlySet<string> = new Set<StarterClass>([
+  'swordsman',
+  'archer',
+  'battlemage'
+]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export interface SavePayloadV1 {
@@ -47,6 +60,8 @@ export interface SavePayloadV1 {
   savedAt: number;
   playerName: string;
   appearance?: CharacterAppearance;
+  starterClass?: StarterClass;
+  characterCreated?: boolean;
   location: string;
   tickCount: number;
   skills: GameState['skills'];
@@ -103,6 +118,8 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     savedAt: now,
     playerName: state.playerName,
     appearance: { ...state.appearance },
+    starterClass: state.starterClass,
+    characterCreated: state.characterCreated,
     location: state.location,
     tickCount: state.tickCount,
     skills: structuredClone(state.skills),
@@ -319,7 +336,16 @@ export function validateSaveData(raw: unknown):
       }
       appearance.headgear = raw.appearance.headgear as HeadgearStyle;
     }
-    for (const colorKey of ['tunicColor', 'capeColor', 'skinColor'] as const) {
+    if (raw.appearance.hairStyle !== undefined) {
+      if (
+        typeof raw.appearance.hairStyle !== 'string' ||
+        !VALID_HAIR_STYLES.has(raw.appearance.hairStyle)
+      ) {
+        return { ok: false, error: 'Invalid hair style.' };
+      }
+      appearance.hairStyle = raw.appearance.hairStyle as HairStyle;
+    }
+    for (const colorKey of ['hairColor', 'tunicColor', 'capeColor', 'skinColor'] as const) {
       const val = raw.appearance[colorKey];
       if (val === undefined) continue;
       if (typeof val !== 'string' || !HEX_COLOR_RE.test(val)) {
@@ -329,6 +355,22 @@ export function validateSaveData(raw: unknown):
     }
   }
 
+  let starterClass: StarterClass = 'swordsman';
+  if (raw.starterClass !== undefined) {
+    if (
+      typeof raw.starterClass !== 'string' ||
+      !VALID_STARTER_CLASSES.has(raw.starterClass)
+    ) {
+      return { ok: false, error: 'Invalid starter class.' };
+    }
+    starterClass = raw.starterClass as StarterClass;
+  }
+
+  const characterCreated =
+    typeof raw.characterCreated === 'boolean'
+      ? raw.characterCreated
+      : raw.playerName.trim().toLowerCase() !== 'alden';
+
   return {
     ok: true,
     payload: {
@@ -336,6 +378,8 @@ export function validateSaveData(raw: unknown):
       savedAt: raw.savedAt,
       playerName: raw.playerName,
       appearance,
+      starterClass,
+      characterCreated,
       location: raw.location,
       tickCount: Math.floor(raw.tickCount),
       skills: base.skills,
@@ -414,6 +458,8 @@ export function loadGame(storage: StorageLike): LoadResult {
   fresh.appearance = p.appearance
     ? { ...p.appearance }
     : { ...DEFAULT_CHARACTER_APPEARANCE };
+  fresh.starterClass = p.starterClass ?? 'swordsman';
+  fresh.characterCreated = p.characterCreated ?? false;
   fresh.location = p.location;
   fresh.tickCount = p.tickCount;
   fresh.skills = p.skills;

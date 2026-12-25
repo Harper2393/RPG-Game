@@ -7,11 +7,12 @@ import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/or
 import { HudController } from '../src/ui/HudController';
 
 describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation', () => {
-  it('omits bottom activity strips and renders collapsible right-edge OSRS drawer with 5 tabs', () => {
+  it('omits bottom activity strips and renders collapsible right-edge OSRS drawer with 6 tabs', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
     const engine = new GameEngine();
+    engine.state.characterCreated = true;
     const hud = new HudController({ root, engine, storage });
 
     // No bottom strip or fight/gather buttons
@@ -59,6 +60,11 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     expect(root.querySelectorAll('.equip-slot').length).toBe(8);
     expect(root.querySelector('.bonuses-box')?.textContent).toContain('Melee Atk');
 
+    // Settings tab (6th rail tab) with Create / Customize Character button
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    expect(root.querySelector('button[data-role="settings-customize-btn"]')).not.toBeNull();
+    expect(root.querySelectorAll('.rail-tab-btn').length).toBe(6);
+
     hud.dispose();
     root.remove();
   });
@@ -68,6 +74,7 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     document.body.appendChild(root);
     const storage = createMemoryStorage();
     const engine = new GameEngine();
+    engine.state.characterCreated = true;
     let runState: boolean | null = null;
     const hud = new HudController({
       root,
@@ -119,6 +126,7 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     const root = document.createElement('div');
     document.body.appendChild(root);
     const engine = new GameEngine();
+    engine.state.characterCreated = true;
     const hud = new HudController({ root, engine, storage: createMemoryStorage() });
 
     addItem(engine.state.inventory, 'attack_potion', 1);
@@ -157,9 +165,11 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
 
     const root = document.createElement('div');
     document.body.appendChild(root);
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
     const hud = new HudController({
       root,
-      engine: new GameEngine(),
+      engine,
       storage: createMemoryStorage()
     });
 
@@ -174,60 +184,135 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     root.remove();
   });
 
-  it('wires Character Creation modal, appearance swatches, renaming, and NPC dialogue focus mode', () => {
+  it('auto-launches Character Creation, validates 2-16 names, swaps starter classes, and wires zoom controls', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
     const engine = new GameEngine();
-    const focusCalls: Array<{ mode: string; npcId?: string }> = [];
+    const focusCalls: Array<{ mode: string; npcId?: string; immediate?: boolean }> = [];
+    const zoomCalls: number[] = [];
     const hud = new HudController({
       root,
       engine,
       storage,
-      onCameraFocusChange: (mode, npcId) => {
-        focusCalls.push({ mode, npcId });
+      onCameraFocusChange: (mode, npcId, immediate) => {
+        focusCalls.push({ mode, npcId, immediate });
+      },
+      onZoomChange: (dist) => {
+        zoomCalls.push(dist);
       }
     });
 
-    // Open Hero Creator from top-left nameplate button
-    const nameBtn = root.querySelector('button[data-role="hero-name-btn"]') as HTMLButtonElement;
-    expect(nameBtn).not.toBeNull();
-    nameBtn.click();
+    // Auto-opens on uncreated hero with immediate close-up
     expect(root.querySelector('[data-role="char-create-modal"]')).not.toBeNull();
-    expect(focusCalls[focusCalls.length - 1]).toEqual({ mode: 'character_creation', npcId: undefined });
+    expect(focusCalls[0]).toEqual({
+      mode: 'character_creation',
+      npcId: undefined,
+      immediate: true
+    });
 
-    // Pick headgear, tunic, and cape swatches
-    (root.querySelector('button[data-action="set-headgear"][data-id="helm"]') as HTMLButtonElement).click();
+    // Hair style, hair color, skin tone, tunic, and cape swatches
+    (root.querySelector('button[data-action="set-hair-style"][data-id="ponytail"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-action="set-hair-color"][data-id="#d4a24c"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-action="set-skin-color"][data-id="#c99b72"]') as HTMLButtonElement).click();
     (root.querySelector('button[data-action="set-tunic"][data-id="#244c8a"]') as HTMLButtonElement).click();
     (root.querySelector('button[data-action="set-cape"][data-id="#26452c"]') as HTMLButtonElement).click();
-    expect(engine.state.appearance.headgear).toBe('helm');
-    expect(engine.state.appearance.tunicColor).toBe('#244c8a');
-    expect(engine.state.appearance.capeColor).toBe('#26452c');
+    expect(engine.state.appearance).toMatchObject({
+      headgear: 'hair',
+      hairStyle: 'ponytail',
+      hairColor: '#d4a24c',
+      skinColor: '#c99b72',
+      tunicColor: '#244c8a',
+      capeColor: '#26452c'
+    });
 
-    // Empty name validation shows inline note and keeps modal open
+    // Starter class weapon swaps without duplicating items
+    const countTotalWeapons = (): number => {
+      const invCount = engine.state.inventory.reduce(
+        (sum, s) =>
+          sum +
+          (s && (s.itemId === 'bronze_sword' || s.itemId === 'oak_shortbow' || s.itemId === 'apprentice_staff')
+            ? s.quantity
+            : 0),
+        0
+      );
+      const eq = engine.state.equipment.weapon;
+      const eqCount =
+        eq && (eq.itemId === 'bronze_sword' || eq.itemId === 'oak_shortbow' || eq.itemId === 'apprentice_staff')
+          ? 1
+          : 0;
+      return invCount + eqCount;
+    };
+    const initialWeaponTotal = countTotalWeapons();
+    (root.querySelector('button[data-action="set-class"][data-id="archer"]') as HTMLButtonElement).click();
+    expect(engine.state.starterClass).toBe('archer');
+    expect(engine.state.equipment.weapon?.itemId).toBe('oak_shortbow');
+    expect(countTotalWeapons()).toBe(initialWeaponTotal);
+    (root.querySelector('button[data-action="set-class"][data-id="battlemage"]') as HTMLButtonElement).click();
+    expect(engine.state.starterClass).toBe('battlemage');
+    expect(engine.state.equipment.weapon?.itemId).toBe('apprentice_staff');
+    expect(countTotalWeapons()).toBe(initialWeaponTotal);
+
+    // 2-16 character name validation rejects too-short and too-long names
     const input = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
-    input.value = '   ';
+    input.value = 'A';
     (root.querySelector('button[data-action="save-char-create"]') as HTMLButtonElement).click();
     expect(root.querySelector('[data-role="char-create-note"]')).not.toBeNull();
-    expect(root.querySelector('[data-role="char-create-modal"]')).not.toBeNull();
+    expect(engine.state.characterCreated).toBe(false);
 
-    // Direct engine normalization handles tabs and newlines
-    expect(engine.setPlayerName('  Rowan\tof\nOakhaven  ').playerName).toBe('Rowan of Oakhaven');
-
-    // Valid rename via HTML input saves, updates nameplate, closes modal, returns to gameplay camera
-    const input2 = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
-    input2.value = '  Rowan\tof   Oakhaven  ';
+    const inputLong = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
+    inputLong.value = 'ThisNameIsWayTooLongForEldoria';
     (root.querySelector('button[data-action="save-char-create"]') as HTMLButtonElement).click();
-    expect(engine.state.playerName).toBe('Rowan of Oakhaven');
+    expect(root.querySelector('[data-role="char-create-note"]')).not.toBeNull();
+    expect(engine.state.characterCreated).toBe(false);
+
+    // Direct engine whitespace normalization
+    expect(engine.setPlayerName('  Rowan\tof\nVale  ').playerName).toBe('Rowan of Vale');
+
+    // Valid name commits characterCreated=true and returns to gameplay camera
+    const inputOk = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
+    inputOk.value = 'Rowan Ashvale';
+    (root.querySelector('button[data-action="save-char-create"]') as HTMLButtonElement).click();
+    expect(engine.state.playerName).toBe('Rowan Ashvale');
+    expect(engine.state.characterCreated).toBe(true);
     expect(root.querySelector('[data-role="char-create-modal"]')).toBeNull();
-    expect(root.querySelector('button[data-role="hero-name-btn"]')?.textContent).toContain('Rowan of Oakhaven');
-    expect(focusCalls[focusCalls.length - 1]).toEqual({ mode: 'gameplay', npcId: undefined });
+    expect(root.querySelector('button[data-role="hero-name-btn"]')?.textContent).toContain('Rowan Ashvale');
+    expect(focusCalls[focusCalls.length - 1]).toEqual({
+      mode: 'gameplay',
+      npcId: undefined,
+      immediate: undefined
+    });
+
+    // Settings tab button reopens Character Creation and collapses drawer
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    expect(hud.isDrawerOpenState()).toBe(true);
+    (root.querySelector('button[data-role="settings-customize-btn"]') as HTMLButtonElement).click();
+    expect(hud.isDrawerOpenState()).toBe(false);
+    expect(root.querySelector('[data-role="char-create-modal"]')).not.toBeNull();
+    (root.querySelector('button[data-action="close-modal"]') as HTMLButtonElement).click();
+
+    // Top-right Zoom +/- buttons and slider fire onZoomChange
+    (root.querySelector('button[data-action="zoom-in"]') as HTMLButtonElement).click();
+    expect(zoomCalls[zoomCalls.length - 1]).toBeLessThan(9.4);
+    (root.querySelector('button[data-action="zoom-out"]') as HTMLButtonElement).click();
+    const slider = root.querySelector('input[data-role="zoom-slider"]') as HTMLInputElement;
+    slider.value = '100';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(zoomCalls[zoomCalls.length - 1]).toBeCloseTo(2.2, 2);
 
     // NPC dialogue triggers npc_dialogue focus mode and returns gameplay on close
     hud.openNpcDialogue('elara');
-    expect(focusCalls[focusCalls.length - 1]).toEqual({ mode: 'npc_dialogue', npcId: 'elara' });
+    expect(focusCalls[focusCalls.length - 1]).toEqual({
+      mode: 'npc_dialogue',
+      npcId: 'elara',
+      immediate: undefined
+    });
     (root.querySelector('button[data-action="close-modal"]') as HTMLButtonElement).click();
-    expect(focusCalls[focusCalls.length - 1]).toEqual({ mode: 'gameplay', npcId: undefined });
+    expect(focusCalls[focusCalls.length - 1]).toEqual({
+      mode: 'gameplay',
+      npcId: undefined,
+      immediate: undefined
+    });
 
     hud.dispose();
     root.remove();

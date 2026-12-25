@@ -35,9 +35,11 @@ export const DEFAULT_ASPECT = DEFAULT_STAGE_WIDTH / DEFAULT_STAGE_HEIGHT;
 
 export const MIN_CAMERA_DISTANCE = 2.2;
 export const MAX_CAMERA_DISTANCE = 14.0;
-export const HERO_CLOSEUP_DISTANCE = 2.35;
+export const HERO_CLOSEUP_DISTANCE = 2.6;
 export const NPC_DIALOGUE_DISTANCE = 2.55;
-export const DEFAULT_CAMERA_DISTANCE = 12.2;
+export const DEFAULT_CAMERA_DISTANCE = 9.4;
+export const DEFAULT_CAMERA_PITCH_DEG = 28;
+export const DEFAULT_CAMERA_PITCH = THREE.MathUtils.degToRad(DEFAULT_CAMERA_PITCH_DEG);
 export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
 
 const FOG_COLOR_HEX = '#382733';
@@ -71,6 +73,7 @@ export interface SceneInteraction {
 
 export interface SceneShellOptions {
   onHoverChange?: (label: string | null) => void;
+  onZoomChange?: (distance: number) => void;
 }
 
 export interface ScreenTargetInfo {
@@ -87,6 +90,7 @@ export interface ScreenTargetInfo {
 export interface CameraStateInfo {
   yaw: number;
   pitch: number;
+  pitchDeg: number;
   distance: number;
   targetDistance: number;
   focusMode: CameraFocusMode;
@@ -188,9 +192,9 @@ export function getTerrainHeight(x: number, z: number): number {
       0.28 * Math.sin(x * 0.37 + z * 0.23) +
       0.18 * Math.cos(x * 0.62 - z * 0.51) +
       0.12 * Math.sin(Math.hypot(x, z) * 0.45);
-    const northBoost = z < -11.8 ? 1.18 : 1.0;
+    const northBoost = z < -11.8 ? 0.36 : 1.0;
     const southSoften = z > 9.6 ? 0.36 : 1.0;
-    const moonGap = z < -11.5 ? 1 - 0.48 * Math.exp(-Math.pow((x + 2.5) / 5.8, 2)) : 1.0;
+    const moonGap = z < -11.5 ? 1 - 0.32 * Math.exp(-Math.pow((x + 2.5) / 5.8, 2)) : 1.0;
     y += ramp * (2.5 + ridge * 2.9) * northBoost * southSoften * moonGap;
   }
 
@@ -242,23 +246,31 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     col = mix(col, uMidColor, smoothstep(0.09, 0.34, h));
     col = mix(col, uZenithColor, smoothstep(0.28, 0.88, h));
 
-    // Warm sunset bloom toward setting sun direction
+    // Warm sunset bloom & crepuscular god-rays radiating from setting sun
     float sunAlign = max(0.0, dot(dir, normalize(uSunDir)));
-    float sunsetGlow = pow(1.0 - h, 2.4) * pow(sunAlign, 2.0);
-    col += uHorizonGoldColor * sunsetGlow * 0.72;
-    float sunDisc = smoothstep(0.9965, 0.9982, sunAlign) * smoothstep(0.0, 0.06, h);
-    col += vec3(1.0, 0.84, 0.56) * sunDisc * 1.1;
+    float sunsetGlow = pow(1.0 - h, 2.2) * pow(sunAlign, 1.8);
+    col += uHorizonGoldColor * sunsetGlow * 0.85;
+    float sunDisc = smoothstep(0.9962, 0.9982, sunAlign) * smoothstep(0.0, 0.05, h);
+    col += vec3(1.0, 0.86, 0.58) * sunDisc * 1.25;
 
-    // 2-octave drifting volumetric-style twilight clouds lit warm gold from below
+    // Crepuscular volumetric sunbeams in sky dome
+    float az = atan(dir.z - uSunDir.z, dir.x - uSunDir.x);
+    float rayBands = pow(max(0.0, sin(az * 9.0 + uTime * 0.08) * 0.5 + 0.5), 4.0) * 0.6 +
+                     pow(max(0.0, sin(az * 15.0 - uTime * 0.06 + 1.2) * 0.5 + 0.5), 5.0) * 0.4;
+    float godRays = rayBands * pow(sunAlign, 3.0) * smoothstep(0.02, 0.16, h) * (1.0 - smoothstep(0.42, 0.8, h));
+    col += vec3(1.0, 0.78, 0.42) * godRays * 0.52;
+
+    // Multi-octave drifting volumetric twilight clouds with bright golden bottom-lit rims
     if (h > 0.02) {
-      vec2 cloudUv = dir.xz / (h + 0.24) * 1.35;
+      vec2 cloudUv = dir.xz / (h + 0.22) * 1.35;
       float c1 = vnoise(cloudUv + vec2(uTime * 0.012, uTime * 0.006));
       float c2 = vnoise(cloudUv * 2.1 - vec2(uTime * 0.018, -uTime * 0.009));
-      float density = smoothstep(0.46, 0.78, c1 * 0.65 + c2 * 0.35);
-      density *= smoothstep(0.02, 0.18, h) * (1.0 - smoothstep(0.55, 0.92, h));
-      vec3 cloudBase = mix(vec3(0.24, 0.18, 0.34), vec3(0.86, 0.56, 0.38), pow(sunAlign, 1.6) * 0.85 + (1.0 - h) * 0.35);
-      vec3 cloudRim = vec3(0.98, 0.78, 0.52) * pow(sunAlign, 2.2) * 0.6;
-      col = mix(col, cloudBase + cloudRim, density * 0.62);
+      float c3 = vnoise(cloudUv * 4.2 + vec2(-uTime * 0.01, uTime * 0.014));
+      float density = smoothstep(0.44, 0.76, c1 * 0.56 + c2 * 0.3 + c3 * 0.14);
+      density *= smoothstep(0.02, 0.15, h) * (1.0 - smoothstep(0.55, 0.92, h));
+      vec3 cloudBase = mix(vec3(0.24, 0.18, 0.38), vec3(0.92, 0.58, 0.36), pow(sunAlign, 1.45) * 0.9 + (1.0 - h) * 0.38);
+      vec3 cloudRim = vec3(1.0, 0.84, 0.56) * pow(sunAlign, 1.9) * 0.78;
+      col = mix(col, cloudBase + cloudRim, density * 0.68);
     }
 
     // Glowing crescent moon & halo
@@ -412,6 +424,7 @@ export class SceneShell {
   public readonly hasWebGL: boolean;
   public onInteract?: (interaction: SceneInteraction) => void;
   public onHoverChange?: (label: string | null) => void;
+  public onZoomChange?: (distance: number) => void;
 
   private renderer: THREE.WebGLRenderer | null = null;
   private composer: EffectComposer | null = null;
@@ -421,6 +434,8 @@ export class SceneShell {
   private textures: ProceduralTextureLibrary;
   private waterMesh: WaterMesh | null = null;
   private skyMat: THREE.ShaderMaterial | null = null;
+  private sunbeamMeshes: THREE.Mesh[] = [];
+  private sunbeamMats: THREE.ShaderMaterial[] = [];
   private windTimeUniform = { value: 0 };
 
   // Scene entities
@@ -490,12 +505,12 @@ export class SceneShell {
   private destRingTimer = 999;
   private targetRing!: THREE.Group;
 
-  // Smooth Damped Spherical Follow Camera State (2.2 - 14.0 zoom range)
+  // Smooth Damped Spherical Follow Camera State (2.2 - 14.0 zoom range, 28° cinematic default)
   private orbitYaw = 0.08;
-  private orbitPitch = 0.34;
+  private orbitPitch = DEFAULT_CAMERA_PITCH;
   private orbitDistance = DEFAULT_CAMERA_DISTANCE;
   private targetYaw = 0.08;
-  private targetPitch = 0.34;
+  private targetPitch = DEFAULT_CAMERA_PITCH;
   private targetDistance = DEFAULT_CAMERA_DISTANCE;
   private focusMode: CameraFocusMode = 'gameplay';
   private focusNpcId: string | null = null;
@@ -536,6 +551,7 @@ export class SceneShell {
     this.container = container;
     this.onInteract = onInteract;
     this.onHoverChange = options?.onHoverChange;
+    this.onZoomChange = options?.onZoomChange;
     this.scene = new THREE.Scene();
     this.textures = createProceduralTextures();
 
@@ -547,15 +563,18 @@ export class SceneShell {
     const height = container.clientHeight || DEFAULT_STAGE_HEIGHT;
     const aspect = height > 0 ? width / height : DEFAULT_ASPECT;
 
-    this.camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 150);
+    this.camera = new THREE.PerspectiveCamera(52, aspect, 0.1, 165);
+    const initialLook = this.computeDesiredLookAt(this.orbitDistance);
+    this.currentLookAt.copy(initialLook);
+    this.targetLookAt.copy(initialLook);
     const initialCam = this.computeSafeCameraPos(
-      DEFAULT_IDLE_LOOK,
+      initialLook,
       this.orbitYaw,
       this.orbitPitch,
       this.orbitDistance
     );
     this.camera.position.copy(initialCam);
-    this.camera.lookAt(DEFAULT_IDLE_LOOK);
+    this.camera.lookAt(initialLook);
 
     // Lifted cool-twilight hemisphere vs warm golden-hour sunset key & courtyard fill
     const hemi = new THREE.HemisphereLight('#a2bdf5', '#58446f', 1.62);
@@ -616,6 +635,7 @@ export class SceneShell {
 
     this.buildSkyDome();
     this.buildMountainRings();
+    this.buildVolumetricSunbeams();
     this.buildWorld();
     this.buildInstancedGrass();
     this.buildParticles();
@@ -1042,7 +1062,7 @@ export class SceneShell {
     const zf = this.getZoomInFactor(distance);
     return {
       minPitch: THREE.MathUtils.lerp(0.16, 0.05, zf),
-      maxPitch: THREE.MathUtils.lerp(1.12, 0.3, zf)
+      maxPitch: THREE.MathUtils.lerp(THREE.MathUtils.degToRad(62), THREE.MathUtils.degToRad(24), zf)
     };
   }
 
@@ -1051,12 +1071,17 @@ export class SceneShell {
     this.targetDistance = clamped;
     const bounds = this.getPitchBounds(clamped);
     if (autoAdjustPitch) {
-      const zf = this.getZoomInFactor(clamped);
-      const autoPitch = THREE.MathUtils.lerp(0.35, 0.11, zf);
+      const wideT = THREE.MathUtils.clamp(
+        (clamped - MIN_CAMERA_DISTANCE) / (DEFAULT_CAMERA_DISTANCE - MIN_CAMERA_DISTANCE),
+        0,
+        1
+      );
+      const autoPitch = THREE.MathUtils.lerp(THREE.MathUtils.degToRad(9), DEFAULT_CAMERA_PITCH, wideT);
       this.targetPitch = Math.max(bounds.minPitch, Math.min(bounds.maxPitch, autoPitch));
     } else {
       this.targetPitch = Math.max(bounds.minPitch, Math.min(bounds.maxPitch, this.targetPitch));
     }
+    this.onZoomChange?.(clamped);
   }
 
   private computeOrbitCameraPos(
@@ -1078,10 +1103,18 @@ export class SceneShell {
     pitch: number,
     distance: number
   ): THREE.Vector3 {
-    const pos = this.computeOrbitCameraPos(lookAt, yaw, pitch, distance);
+    // Anchor camera orbit sphere on the hero pivot so wide 28° views reveal horizon & sky
     const zf = this.getZoomInFactor(distance);
-    const minCamClear = THREE.MathUtils.lerp(2.0, 0.65, zf);
-    const rayClear = THREE.MathUtils.lerp(1.45, 0.45, zf);
+    const px = this.playerGroup ? this.playerGroup.position.x : DEFAULT_IDLE_PLAYER_POS.x;
+    const pz = this.playerGroup ? this.playerGroup.position.z : DEFAULT_IDLE_PLAYER_POS.z;
+    const py = getTerrainHeight(px, pz);
+    const pivot =
+      this.focusMode === 'gameplay'
+        ? new THREE.Vector3(px, py + THREE.MathUtils.lerp(0.62, 1.24, zf), pz)
+        : lookAt;
+    const pos = this.computeOrbitCameraPos(pivot, yaw, pitch, distance);
+    const minCamClear = THREE.MathUtils.lerp(1.6, 0.65, zf);
+    const rayClear = THREE.MathUtils.lerp(1.15, 0.45, zf);
     pos.y = Math.max(pos.y, getTerrainHeight(pos.x, pos.z) + minCamClear);
     for (const frac of [0.25, 0.5, 0.75]) {
       const sx = lookAt.x + (pos.x - lookAt.x) * frac;
@@ -1101,7 +1134,10 @@ export class SceneShell {
     const py = getTerrainHeight(px, pz);
 
     if (this.focusMode === 'character_creation') {
-      return new THREE.Vector3(px, py + 1.4, pz);
+      // Shift lookAt right along camera-right so Hero sits clearly left-center beside Character Creation panel
+      const rightX = Math.cos(this.orbitYaw);
+      const rightZ = -Math.sin(this.orbitYaw);
+      return new THREE.Vector3(px + rightX * 0.34, py + 1.28, pz + rightZ * 0.34);
     }
 
     if (this.focusMode === 'npc_dialogue' && this.focusNpcId) {
@@ -1118,40 +1154,36 @@ export class SceneShell {
       }
     }
 
-    if (
-      this.focusMode === 'gameplay' &&
-      !this.isPlayerWalking &&
-      !this.targetedSpawnId &&
-      distForBlend >= 10.5
-    ) {
-      return DEFAULT_IDLE_LOOK.clone();
-    }
-
+    // Horizon-revealing look target across hero toward Keep, mountains & twilight sky
     const zf = this.getZoomInFactor(distForBlend);
-    const lookY = py + THREE.MathUtils.lerp(1.05, 1.4, zf);
-    const lateral = this.focusMode === 'gameplay' ? 0.14 * zf : 0;
+    const lookY = py + THREE.MathUtils.lerp(3.15, 1.42, zf);
+    const lateral = this.focusMode === 'gameplay' ? 0.12 * zf : 0;
     const rightX = Math.cos(this.orbitYaw);
     const rightZ = -Math.sin(this.orbitYaw);
     return new THREE.Vector3(px + rightX * lateral, lookY, pz + rightZ * lateral);
   }
 
+  private snapCameraImmediate(): void {
+    this.orbitDistance = this.targetDistance;
+    this.orbitPitch = this.targetPitch;
+    this.orbitYaw = this.targetYaw;
+    const center = this.computeDesiredLookAt(this.orbitDistance);
+    this.targetLookAt.copy(center);
+    this.currentLookAt.copy(center);
+    const camPos = this.computeSafeCameraPos(
+      center,
+      this.orbitYaw,
+      this.orbitPitch,
+      this.orbitDistance
+    );
+    this.camera.position.copy(camPos);
+    this.camera.lookAt(center);
+  }
+
   public setZoomDistance(dist: number, immediate = false): void {
     this.setTargetZoomDistance(dist, true);
     if (immediate) {
-      this.orbitDistance = this.targetDistance;
-      this.orbitPitch = this.targetPitch;
-      this.orbitYaw = this.targetYaw;
-      const center = this.computeDesiredLookAt(this.orbitDistance);
-      this.targetLookAt.copy(center);
-      this.currentLookAt.copy(center);
-      const camPos = this.computeSafeCameraPos(
-        center,
-        this.orbitYaw,
-        this.orbitPitch,
-        this.orbitDistance
-      );
-      this.camera.position.copy(camPos);
-      this.camera.lookAt(center);
+      this.snapCameraImmediate();
     }
   }
 
@@ -1160,7 +1192,7 @@ export class SceneShell {
     this.setTargetZoomDistance(this.targetDistance / safeScale, true);
   }
 
-  public setCameraFocusMode(mode: CameraFocusMode, npcId?: string): void {
+  public setCameraFocusMode(mode: CameraFocusMode, npcId?: string, immediate = false): void {
     if (mode === 'character_creation') {
       if (this.focusMode === 'gameplay') {
         this.savedGameplayCamera = {
@@ -1172,8 +1204,12 @@ export class SceneShell {
       this.focusMode = 'character_creation';
       this.focusNpcId = null;
       this.targetDistance = HERO_CLOSEUP_DISTANCE;
-      this.targetPitch = 0.1;
-      this.targetYaw = (this.playerGroup?.rotation.y ?? 0) + 0.24;
+      this.targetPitch = 0.2;
+      this.targetYaw = (this.playerGroup?.rotation.y ?? Math.PI) - 0.6;
+      this.onZoomChange?.(this.targetDistance);
+      if (immediate || this.animTime < 0.05) {
+        this.snapCameraImmediate();
+      }
       return;
     }
 
@@ -1275,6 +1311,8 @@ export class SceneShell {
       }
       this.targetDistance = NPC_DIALOGUE_DISTANCE;
       this.targetPitch = 0.13;
+      this.onZoomChange?.(this.targetDistance);
+      if (immediate) this.snapCameraImmediate();
       return;
     }
 
@@ -1289,6 +1327,8 @@ export class SceneShell {
       );
       this.savedGameplayCamera = null;
     }
+    this.onZoomChange?.(this.targetDistance);
+    if (immediate) this.snapCameraImmediate();
   }
 
   private mountFallback(): void {
@@ -1325,10 +1365,18 @@ export class SceneShell {
   }
 
   private buildMountainRings(): void {
-    const makeRing = (radius: number, baseY: number, amp: number, color: string, seed: number) => {
-      const segs = 48;
+    const makeRing = (
+      radius: number,
+      baseY: number,
+      amp: number,
+      mistColorHex: string,
+      peakColorHex: string,
+      seed: number
+    ) => {
+      const segs = 72;
       const geo = new THREE.CylinderGeometry(radius, radius + 3.5, 1, segs, 1, true);
       const pos = geo.attributes.position as THREE.BufferAttribute;
+      let maxH = baseY + amp;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i);
         const y = pos.getY(i);
@@ -1337,29 +1385,107 @@ export class SceneShell {
         if (y > 0) {
           const ridge =
             0.55 +
-            0.3 * Math.sin(ang * 5 + seed) +
-            0.22 * Math.cos(ang * 9 - seed * 1.4) +
-            0.14 * Math.sin(ang * 15 + seed * 0.7);
-          // Slight framing dip north-northwest so moon shines cleanly above keep
-          const dip = Math.sin(ang + 1.8) > 0.72 ? 0.65 : 1.0;
-          pos.setY(i, baseY + ridge * amp * dip);
+            0.28 * Math.sin(ang * 5 + seed) +
+            0.2 * Math.cos(ang * 11 - seed * 1.4) +
+            0.14 * Math.sin(ang * 17 + seed * 0.7) +
+            0.08 * Math.cos(ang * 23 + seed * 1.9);
+          const dip = Math.sin(ang + 1.8) > 0.72 ? 0.68 : 1.0;
+          const h = baseY + ridge * amp * dip;
+          pos.setY(i, h);
+          if (h > maxH) maxH = h;
         } else {
           pos.setY(i, -4);
         }
       }
       geo.computeVertexNormals();
-      const mat = new THREE.MeshBasicMaterial({
-        color,
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: /* glsl */ `
+          varying float vWorldY;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldY = wp.y;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uMistColor;
+          uniform vec3 uPeakColor;
+          uniform float uMaxY;
+          varying float vWorldY;
+          void main() {
+            float h = clamp((vWorldY + 1.2) / max(1.0, uMaxY), 0.0, 1.0);
+            vec3 col = mix(uMistColor, uPeakColor, smoothstep(0.08, 0.78, h));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+        uniforms: {
+          uMistColor: { value: new THREE.Color(mistColorHex) },
+          uPeakColor: { value: new THREE.Color(peakColorHex) },
+          uMaxY: { value: maxH }
+        },
         side: THREE.BackSide,
-        fog: true
+        fog: false
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = -5;
       this.scene.add(mesh);
     };
 
-    makeRing(35, 3.2, 8.2, '#2d2442', 0.6);
-    makeRing(49, 5.2, 13.5, '#483254', 2.4);
+    // 3 atmospheric mountain silhouette rings blending golden-rose base mist to twilight-indigo peaks
+    makeRing(36, 1.8, 4.5, '#7e4c62', '#2f2648', 0.6);
+    makeRing(48, 2.8, 7.6, '#b06760', '#3d2d57', 2.4);
+    makeRing(62, 3.8, 11.5, '#d88c66', '#56396b', 4.1);
+  }
+
+  private buildVolumetricSunbeams(): void {
+    const beamSpecs: Array<[number, number, number, number, number]> = [
+      [-6.5, 6.4, -7.8, 4.6, 15.0],
+      [-1.2, 7.0, -9.2, 5.4, 16.5],
+      [4.2, 6.8, -5.8, 4.2, 14.5],
+      [-5.2, 5.8, 3.2, 4.0, 13.5],
+      [7.8, 6.5, 1.6, 4.4, 15.0]
+    ];
+    for (let i = 0; i < beamSpecs.length; i++) {
+      const [bx, by, bz, bw, bh] = beamSpecs[i];
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform float uPhase;
+          varying vec2 vUv;
+          void main() {
+            float edge = sin(vUv.x * 3.14159);
+            edge = pow(max(0.0, edge), 2.1);
+            float vert = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
+            float shimmer = 0.78 + 0.22 * sin(uTime * 0.65 + uPhase + vUv.x * 4.2);
+            float alpha = edge * vert * shimmer * 0.13;
+            vec3 col = mix(vec3(1.0, 0.78, 0.42), vec3(1.0, 0.9, 0.64), vUv.y);
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+        uniforms: {
+          uTime: { value: 0 },
+          uPhase: { value: i * 1.37 }
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), mat);
+      mesh.position.set(bx, by, bz);
+      mesh.rotation.set(0.18, 0.42, 0.62);
+      mesh.renderOrder = 3;
+      this.sunbeamMeshes.push(mesh);
+      this.sunbeamMats.push(mat);
+      this.scene.add(mesh);
+    }
   }
 
   private buildSculptedTerrain(): THREE.Mesh {
@@ -1433,7 +1559,7 @@ export class SceneShell {
       ...(grassTex.bumpMap ? { bumpMap: grassTex.bumpMap, bumpScale: 0.06 } : {}),
       ...(grassTex.roughnessMap ? { roughnessMap: grassTex.roughnessMap } : {})
     });
-    applyTwilightShader(terrainMat, { rimStrength: 0.22, shadowStrength: 0.36 });
+    applyTwilightShader(terrainMat, { rimStrength: 0.22, shadowStrength: 0.36, celSpecular: 0.06 });
     const mesh = new THREE.Mesh(geo, terrainMat);
     mesh.receiveShadow = true;
     mesh.name = 'terrain';
@@ -1441,35 +1567,64 @@ export class SceneShell {
   }
 
   private buildInstancedGrass(): void {
-    const tuftCount = 210;
-    // Thin 3-blade tapered grass tuft cross-cluster with warm olive tips
-    const positions = new Float32Array([
-      // Blade 1 (center tall)
-      -0.032, 0, 0,  0.032, 0, 0,  0.015, 0.56, 0.04,
-      // Blade 2 (angled left)
-      -0.055, 0, 0.02,  0.01, 0, -0.02,  -0.14, 0.44, 0.06,
-      // Blade 3 (angled right)
-      -0.01, 0, -0.02,  0.055, 0, 0.02,  0.14, 0.42, -0.05
-    ]);
+    const tuftCount = 720;
+    // 5-blade curved tapered grass tuft with base-to-tip vertex color gradient
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const cBase = new THREE.Color('#2e5226');
+    const cMid = new THREE.Color('#5e8c3e');
+    const cTip = new THREE.Color('#a6c463');
+
+    const pushVert = (x: number, y: number, z: number, col: THREE.Color) => {
+      positions.push(x, y, z);
+      colors.push(col.r, col.g, col.b);
+    };
+    const bladeDefs: Array<[number, number, number, number, number]> = [
+      [0, 0, 0.56, 0.036, 0.06],
+      [-0.08, 0.03, 0.44, -0.14, 0.08],
+      [0.08, -0.02, 0.46, 0.14, -0.05],
+      [-0.04, -0.07, 0.38, -0.07, -0.12],
+      [0.05, 0.07, 0.4, 0.09, 0.11]
+    ];
+    for (const [bx, bz, bh, tx, tz] of bladeDefs) {
+      const mx = (bx + tx) * 0.42;
+      const mz = (bz + tz) * 0.42;
+      const my = bh * 0.52;
+      const hw = 0.032;
+      const mh = 0.019;
+      // Lower quad (2 tris)
+      pushVert(bx - hw, 0, bz, cBase);
+      pushVert(bx + hw, 0, bz, cBase);
+      pushVert(mx + mh, my, mz, cMid);
+      pushVert(bx - hw, 0, bz, cBase);
+      pushVert(mx + mh, my, mz, cMid);
+      pushVert(mx - mh, my, mz, cMid);
+      // Upper tapered tip tri
+      pushVert(mx - mh, my, mz, cMid);
+      pushVert(mx + mh, my, mz, cMid);
+      pushVert(tx, bh, tz, cTip);
+    }
     const bladeGeo = new THREE.BufferGeometry();
-    bladeGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    bladeGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    bladeGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     bladeGeo.computeVertexNormals();
 
     const bladeMat = new THREE.MeshStandardMaterial({
-      color: '#6e9a48',
-      roughness: 0.86,
+      vertexColors: true,
+      roughness: 0.85,
       side: THREE.DoubleSide
     });
     applyTwilightShader(bladeMat, {
       rimStrength: 0.48,
       shadowStrength: 0.34,
-      windSway: { amplitude: 0.12, speed: 2.1, timeUniform: this.windTimeUniform }
+      celSpecular: 0.06,
+      windSway: { amplitude: 0.11, speed: 2.1, timeUniform: this.windTimeUniform }
     });
 
     const inst = new THREE.InstancedMesh(bladeGeo, bladeMat, tuftCount);
     const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-    const palette = ['#56803d', '#6d9847', '#86ad52', '#4c703c', '#98b95c'];
+    const tint = new THREE.Color();
+    const tints = ['#ffffff', '#e8f5d0', '#d8ecc4', '#f2f0d4'];
 
     let placed = 0;
     let seed = 91;
@@ -1478,29 +1633,69 @@ export class SceneShell {
       return seed / 4294967296;
     };
 
-    for (let attempt = 0; attempt < 650 && placed < tuftCount; attempt++) {
-      const gx = (rand() - 0.5) * 26;
-      const gz = (rand() - 0.5) * 22;
+    const placeTuft = (gx: number, gz: number, scaleBias = 1.0): boolean => {
+      if (placed >= tuftCount) return false;
       const y = getTerrainHeight(gx, gz);
-      const pd = Math.hypot((gx - POND_CENTER_X) / 4.0, (gz - POND_CENTER_Z) / 2.9);
-      const onPath =
-        Math.hypot(gx, gz) < 3.4 ||
-        (Math.abs(gx) < 1.9 && gz > -12.6 && gz < 9.2) ||
-        (Math.abs(gz - 0.5) < 1.5 && Math.abs(gx) < 4.8);
-      const onWall = Math.abs(gz - NORTH_WALL_Z) < 1.3 || Math.abs(Math.abs(gx) - 12.4) < 1.2;
-      const onGuild = Math.hypot(gx + 8.4, gz + 5.4) < 2.8;
-      if (y < -0.05 || y > 0.9 || pd < 1.08 || onPath || onWall || onGuild) continue;
-
-      dummy.position.set(gx, y - 0.02, gz);
-      dummy.rotation.set((rand() - 0.5) * 0.2, rand() * Math.PI * 2, (rand() - 0.5) * 0.2);
-      const sc = 0.72 + rand() * 0.78;
-      dummy.scale.set(sc, sc * (0.8 + rand() * 0.55), sc);
+      const onWall = Math.abs(gz - NORTH_WALL_Z) < 1.05 || Math.abs(Math.abs(gx) - 12.4) < 0.95;
+      const onGuild = Math.hypot(gx + 8.4, gz + 5.4) < 2.6;
+      if (y < -0.04 || y > 1.2 || onWall || onGuild) return false;
+      dummy.position.set(gx, y - 0.025, gz);
+      dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.18);
+      const sc = (0.62 + rand() * 0.72) * scaleBias;
+      dummy.scale.set(sc, sc * (0.78 + rand() * 0.52), sc);
       dummy.updateMatrix();
       inst.setMatrixAt(placed, dummy.matrix);
-      color.set(palette[placed % palette.length]);
-      inst.setColorAt(placed, color);
+      tint.set(tints[placed % tints.length]);
+      inst.setColorAt(placed, tint);
       placed++;
+      return true;
+    };
+
+    // ~400 edge tufts framing cobblestone plaza, N-S avenue, pond shoreline & wall/buttress bases
+    for (let i = 0; i < 420 && placed < 400; i++) {
+      const mode = i % 4;
+      if (mode === 0) {
+        // Plaza ring border skipping N/S/E/W road openings
+        const ang = rand() * Math.PI * 2;
+        const r = 3.18 + rand() * 1.17;
+        const gx = Math.cos(ang) * r;
+        const gz = Math.sin(ang) * r;
+        if (Math.abs(gx) < 1.45 || Math.abs(gz - 0.5) < 1.15) continue;
+        placeTuft(gx, gz, 0.92);
+      } else if (mode === 1) {
+        // N-S avenue edges skipping gatehouse footprint
+        const side = rand() > 0.5 ? 1 : -1;
+        const gx = side * (1.36 + rand() * 0.99);
+        const gz = -11.5 + rand() * 19.7;
+        if (Math.abs(gz - NORTH_WALL_Z) < 1.5 || Math.hypot(gx, gz) < 3.25) continue;
+        placeTuft(gx, gz, 0.88);
+      } else if (mode === 2) {
+        // Pond shoreline edge
+        const ang = rand() * Math.PI * 2;
+        const pr = 1.06 + rand() * 0.32;
+        placeTuft(POND_CENTER_X + Math.cos(ang) * 3.9 * pr, POND_CENTER_Z + Math.sin(ang) * 2.85 * pr, 1.06);
+      } else {
+        // Keep wall & buttress bases
+        const side = rand() > 0.5 ? 1 : -1;
+        const gx = side * (11.1 + rand() * 0.65);
+        const gz = -7.2 + rand() * 14.5;
+        placeTuft(gx, gz, 1.02);
+      }
     }
+
+    // ~320 tufts across Whisperwood & meadows
+    for (let attempt = 0; attempt < 950 && placed < tuftCount; attempt++) {
+      const gx = (rand() - 0.5) * 26;
+      const gz = (rand() - 0.5) * 22;
+      const pd = Math.hypot((gx - POND_CENTER_X) / 4.0, (gz - POND_CENTER_Z) / 2.9);
+      const onPath =
+        Math.hypot(gx, gz) < 3.35 ||
+        (Math.abs(gx) < 1.8 && gz > -12.6 && gz < 9.2) ||
+        (Math.abs(gz - 0.5) < 1.4 && Math.abs(gx) < 4.6);
+      if (pd < 1.06 || onPath) continue;
+      placeTuft(gx, gz, 1.0);
+    }
+
     inst.count = placed;
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
@@ -1612,30 +1807,33 @@ export class SceneShell {
       applyTwilightShader(m, { rimStrength: 0.38, shadowStrength: 0.42 });
     }
 
-    const pineMat = new THREE.MeshStandardMaterial({ color: '#315e32', roughness: 0.84, flatShading: false });
-    const oakLeafMat = new THREE.MeshStandardMaterial({ color: '#5c8a3d', roughness: 0.82, flatShading: false });
-    const willowMat = new THREE.MeshStandardMaterial({ color: '#6b8e50', roughness: 0.84, flatShading: false });
-    const yewMat = new THREE.MeshStandardMaterial({ color: '#274734', roughness: 0.84, flatShading: false });
-    applyTwilightShader(pineMat, {
-      rimStrength: 0.5,
-      shadowStrength: 0.4,
-      windSway: { amplitude: 0.045, speed: 1.35, timeUniform: this.windTimeUniform }
-    });
-    applyTwilightShader(oakLeafMat, {
-      rimStrength: 0.5,
-      shadowStrength: 0.4,
-      windSway: { amplitude: 0.05, speed: 1.5, timeUniform: this.windTimeUniform }
-    });
-    applyTwilightShader(willowMat, {
-      rimStrength: 0.5,
-      shadowStrength: 0.4,
-      windSway: { amplitude: 0.065, speed: 1.85, timeUniform: this.windTimeUniform }
-    });
-    applyTwilightShader(yewMat, {
-      rimStrength: 0.48,
-      shadowStrength: 0.42,
-      windSway: { amplitude: 0.04, speed: 1.25, timeUniform: this.windTimeUniform }
-    });
+    const makeFoliageMat = (
+      kind: 'oak' | 'pine' | 'willow' | 'yew',
+      tint: string,
+      swayAmp: number,
+      swaySpeed: number
+    ): THREE.MeshStandardMaterial => {
+      const tex = this.textures.getFoliage(kind);
+      const mat = new THREE.MeshStandardMaterial({
+        color: tex ? '#ffffff' : tint,
+        roughness: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: true,
+        ...(tex ? { map: tex, alphaTest: 0.28, transparent: true } : {})
+      });
+      applyTwilightShader(mat, {
+        rimStrength: 0.54,
+        shadowStrength: 0.38,
+        celSpecular: 0.14,
+        windSway: { amplitude: swayAmp, speed: swaySpeed, timeUniform: this.windTimeUniform }
+      });
+      return mat;
+    };
+
+    const pineMat = makeFoliageMat('pine', '#315e32', 0.045, 1.35);
+    const oakLeafMat = makeFoliageMat('oak', '#5c8a3d', 0.05, 1.5);
+    const willowMat = makeFoliageMat('willow', '#6b8e50', 0.065, 1.85);
+    const yewMat = makeFoliageMat('yew', '#274734', 0.04, 1.25);
 
     const goldMat = new THREE.MeshStandardMaterial({ color: '#e5b84c', metalness: 0.74, roughness: 0.32 });
     const steelMat = new THREE.MeshStandardMaterial({ color: '#b4bcc8', metalness: 0.82, roughness: 0.26 });
@@ -2029,32 +2227,18 @@ export class SceneShell {
       name: 'Courtyard Hearth'
     });
 
-    // 5. Whisperwood Grove Organic Trees (TubeGeometry trunks/roots/boughs + scalloped/clustered canopies)
+    // 5. Whisperwood Grove Organic Gnarled Trees with Alpha-Blended Leaf Canopy Cards
     const addTreeRoots = (group: THREE.Group, scale: number, seed: number) => {
-      for (let i = 0; i < 5; i++) {
-        const ang = (i / 5) * Math.PI * 2 + seed * 0.4;
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + seed * 0.45;
         const rCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(Math.cos(ang) * 0.16 * scale, 0.42 * scale, Math.sin(ang) * 0.16 * scale),
-          new THREE.Vector3(Math.cos(ang + 0.14) * 0.42 * scale, 0.12 * scale, Math.sin(ang + 0.14) * 0.42 * scale),
-          new THREE.Vector3(Math.cos(ang + 0.25) * 0.68 * scale, -0.06 * scale, Math.sin(ang + 0.25) * 0.68 * scale)
+          new THREE.Vector3(Math.cos(ang) * 0.16 * scale, 0.44 * scale, Math.sin(ang) * 0.16 * scale),
+          new THREE.Vector3(Math.cos(ang + 0.16) * 0.44 * scale, 0.13 * scale, Math.sin(ang + 0.16) * 0.44 * scale),
+          new THREE.Vector3(Math.cos(ang + 0.28) * 0.72 * scale, -0.08 * scale, Math.sin(ang + 0.28) * 0.72 * scale)
         ]);
-        const root = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(rCurve, 10, 0.085 * scale, 8, false), barkMat));
-        group.add(root);
+        group.add(castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(rCurve, 10, 0.082 * scale, 8, false), barkMat)));
       }
     };
-
-    const oakLeafAltMat = new THREE.MeshStandardMaterial({ color: '#477333', roughness: 0.84, flatShading: false });
-    const willowAltMat = new THREE.MeshStandardMaterial({ color: '#557840', roughness: 0.85, flatShading: false });
-    applyTwilightShader(oakLeafAltMat, {
-      rimStrength: 0.48,
-      shadowStrength: 0.42,
-      windSway: { amplitude: 0.05, speed: 1.46, timeUniform: this.windTimeUniform }
-    });
-    applyTwilightShader(willowAltMat, {
-      rimStrength: 0.48,
-      shadowStrength: 0.42,
-      windSway: { amplitude: 0.068, speed: 1.9, timeUniform: this.windTimeUniform }
-    });
 
     const createTaperedTubeGeo = (
       curve: THREE.CatmullRomCurve3,
@@ -2084,56 +2268,85 @@ export class SceneShell {
       return geo;
     };
 
-    const makePine = (x: number, z: number, scale: number, mat: THREE.Material, nodeId: string, name: string) => {
+    // Reusable bowed dome leaf card with outward-bent smooth normals
+    const bowedCardGeo = new THREE.PlaneGeometry(1, 1, 4, 4);
+    const bcPos = bowedCardGeo.attributes.position as THREE.BufferAttribute;
+    const bcNorm = bowedCardGeo.attributes.normal as THREE.BufferAttribute;
+    const tmpN = new THREE.Vector3();
+    for (let i = 0; i < bcPos.count; i++) {
+      const u = bcPos.getX(i);
+      const v = bcPos.getY(i);
+      const dome = -(u * u + v * v) * 0.42;
+      bcPos.setZ(i, dome);
+      tmpN.set(u * 0.9, v * 0.9, 1.0).normalize();
+      bcNorm.setXYZ(i, tmpN.x, tmpN.y, tmpN.z);
+    }
+
+    const addTreeHitCyl = (group: THREE.Group, radius: number, height: number): void => {
+      const cyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius, height, 10),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      );
+      cyl.position.y = height * 0.5;
+      cyl.userData.isHitVolume = true;
+      cyl.castShadow = false;
+      cyl.receiveShadow = false;
+      group.add(cyl);
+    };
+
+    const makeAlphaConifer = (
+      x: number,
+      z: number,
+      scale: number,
+      mat: THREE.Material,
+      nodeId: string | null,
+      name: string,
+      tierCount = 5
+    ) => {
       const treeGroup = new THREE.Group();
       treeGroup.position.set(x, getTerrainHeight(x, z), z);
       const tCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, -0.08, 0),
-        new THREE.Vector3(0.05 * scale, 0.85 * scale, 0.03 * scale),
-        new THREE.Vector3(-0.03 * scale, 1.85 * scale, -0.02 * scale),
-        new THREE.Vector3(0, 3.35 * scale, 0)
+        new THREE.Vector3(0.05 * scale, 1.0 * scale, 0.04 * scale),
+        new THREE.Vector3(-0.04 * scale, 2.2 * scale, -0.02 * scale),
+        new THREE.Vector3(0, 3.65 * scale, 0)
       ]);
-      const trunk = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 14, 0.2 * scale, 10, false), barkMat));
-      addTreeRoots(treeGroup, scale, x + z);
-      const boughTier = (rad: number, h: number, yPos: number, tierIdx: number) => {
-        const pts = [
-          new THREE.Vector2(0.0, h),
-          new THREE.Vector2(rad * 0.34, h * 0.66),
-          new THREE.Vector2(rad * 0.68, h * 0.34),
-          new THREE.Vector2(rad * 0.94, h * 0.08),
-          new THREE.Vector2(rad, -0.06 * scale),
-          new THREE.Vector2(rad * 0.74, -0.14 * scale),
-          new THREE.Vector2(0.0, 0.08 * scale)
-        ];
-        const geo = new THREE.LatheGeometry(pts, 24);
-        const pos = geo.attributes.position as THREE.BufferAttribute;
-        for (let i = 0; i < pos.count; i++) {
-          const px = pos.getX(i);
-          const py = pos.getY(i);
-          const pz = pos.getZ(i);
-          const rr = Math.hypot(px, pz);
-          if (rr > 0.05) {
-            const ang = Math.atan2(pz, px);
-            const scallop = 1 + 0.14 * Math.sin(ang * 7 + tierIdx * 1.6) + 0.07 * Math.cos(ang * 11 - tierIdx);
-            const droop = -0.08 * scale * Math.max(0, Math.sin(ang * 7 + tierIdx * 1.6)) * (rr / rad);
-            pos.setXYZ(i, px * scallop, py + droop, pz * scallop);
-          }
+      const trunk = castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(tCurve, 12, 0.23 * scale, 0.045 * scale, 9), barkMat));
+      treeGroup.add(trunk);
+      if (nodeId) addTreeRoots(treeGroup, scale, x + z);
+
+      // 24-32 radial drooping evergreen bough cards arranged in overlapping spiral tiers
+      for (let t = 0; t < tierCount; t++) {
+        const tf = t / Math.max(1, tierCount - 1);
+        const tierY = (1.18 + tf * 2.55) * scale;
+        const cardsInTier = t === tierCount - 1 ? 4 : Math.max(5, 7 - t);
+        const cardLen = THREE.MathUtils.lerp(1.58, 0.68, tf) * scale;
+        const cardWid = cardLen * 0.88;
+        for (let c = 0; c < cardsInTier; c++) {
+          const ang = (c / cardsInTier) * Math.PI * 2 + t * 0.68 + x * 0.2;
+          const card = castShadowMesh(new THREE.Mesh(bowedCardGeo, mat));
+          card.scale.set(cardWid, cardLen, 1);
+          const dist = cardLen * 0.4;
+          card.position.set(Math.cos(ang) * dist, tierY - 0.14 * scale, Math.sin(ang) * dist);
+          card.rotation.order = 'YXZ';
+          card.rotation.y = -ang + Math.PI * 0.5;
+          card.rotation.x = THREE.MathUtils.lerp(1.18, 0.72, tf);
+          treeGroup.add(card);
         }
-        geo.computeVertexNormals();
-        const tier = castShadowMesh(new THREE.Mesh(geo, mat));
-        tier.position.y = yPos;
-        return tier;
-      };
-      // 4 fuller overlapping scalloped bough tiers so zero bare trunk gaps show
-      treeGroup.add(
-        trunk,
-        boughTier(1.44 * scale, 1.38 * scale, 1.05 * scale, 0),
-        boughTier(1.22 * scale, 1.32 * scale, 1.82 * scale, 1),
-        boughTier(0.96 * scale, 1.24 * scale, 2.58 * scale, 2),
-        boughTier(0.66 * scale, 1.16 * scale, 3.28 * scale, 3)
-      );
+      }
+      // Crown spire tip cards
+      for (const ry of [0, Math.PI * 0.5]) {
+        const topCard = castShadowMesh(new THREE.Mesh(bowedCardGeo, mat));
+        topCard.scale.set(0.72 * scale, 1.05 * scale, 1);
+        topCard.position.set(0, 3.85 * scale, 0);
+        topCard.rotation.y = ry;
+        treeGroup.add(topCard);
+      }
+      if (nodeId) {
+        addTreeHitCyl(treeGroup, 0.85 * scale, 3.4 * scale);
+        this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
+      }
       this.scene.add(treeGroup);
-      this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
 
     const makeOak = (x: number, z: number, scale: number, nodeId: string, name: string) => {
@@ -2143,36 +2356,52 @@ export class SceneShell {
         new THREE.Vector3(0, -0.08, 0),
         new THREE.Vector3(-0.08 * scale, 0.85 * scale, 0.06 * scale),
         new THREE.Vector3(0.08 * scale, 1.78 * scale, -0.04 * scale),
-        new THREE.Vector3(0, 2.35 * scale, 0)
+        new THREE.Vector3(0, 2.38 * scale, 0)
       ]);
-      const trunk = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 14, 0.27 * scale, 10, false), barkMat));
+      treeGroup.add(castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(tCurve, 12, 0.31 * scale, 0.14 * scale, 10), barkMat)));
       addTreeRoots(treeGroup, scale * 1.15, x - z);
-      for (const [bx, bz] of [[-0.7, 0.35], [0.68, -0.25], [0.1, 0.65]]) {
+
+      const branchAnchors: Array<[number, number, number]> = [
+        [0, 3.05, 0],
+        [-0.85, 2.48, 0.38],
+        [0.82, 2.52, -0.28],
+        [0.18, 2.66, 0.78],
+        [-0.24, 2.64, -0.74],
+        [0.52, 2.92, 0.42]
+      ];
+      for (let bi = 1; bi < branchAnchors.length; bi++) {
+        const [bx, by, bz] = branchAnchors[bi];
         const bCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(0, 1.55 * scale, 0),
-          new THREE.Vector3(bx * 0.55 * scale, 2.0 * scale, bz * 0.55 * scale),
-          new THREE.Vector3(bx * scale, 2.35 * scale, bz * scale)
+          new THREE.Vector3(bx * 0.55 * scale, (1.55 + by) * 0.5 * scale, bz * 0.55 * scale),
+          new THREE.Vector3(bx * scale, by * scale, bz * scale)
         ]);
-        treeGroup.add(castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(bCurve, 10, 0.1 * scale, 8, false), barkMat)));
+        treeGroup.add(castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(bCurve, 10, 0.12 * scale, 0.045 * scale, 8), barkMat)));
       }
-      const clusters: Array<[number, number, number, number, boolean]> = [
-        [0, 2.75, 0, 1.12, false],
-        [-0.72, 2.38, 0.32, 0.82, true],
-        [0.68, 2.42, -0.24, 0.78, false],
-        [0.12, 2.58, 0.66, 0.74, true],
-        [-0.18, 2.55, -0.6, 0.74, true],
-        [0.42, 3.05, 0.28, 0.62, false],
-        [-0.44, 2.96, -0.22, 0.62, true]
-      ];
-      for (let ci = 0; ci < clusters.length; ci++) {
-        const [cx, cy, cz, cr, isAlt] = clusters[ci];
-        const puffGeo = this.createSculptedRockGeo(cr * scale, 2, ci * 2.3 + x);
-        const puff = castShadowMesh(new THREE.Mesh(puffGeo, isAlt ? oakLeafAltMat : oakLeafMat));
-        puff.position.set(cx * scale, cy * scale, cz * scale);
-        puff.scale.set(1.08, 0.84, 1.04);
-        treeGroup.add(puff);
+
+      // 30 layered domed oak-rosette foliage cards around branch tips & crown
+      for (let ai = 0; ai < branchAnchors.length; ai++) {
+        const [ax, ay, az] = branchAnchors[ai];
+        const cardsHere = ai === 0 ? 6 : 5;
+        for (let ci = 0; ci < cardsHere; ci++) {
+          const ang = (ci / cardsHere) * Math.PI * 2 + ai * 0.7;
+          const card = castShadowMesh(new THREE.Mesh(bowedCardGeo, oakLeafMat));
+          const cardSize = (ai === 0 ? 1.55 : 1.24) * scale * (0.9 + (ci % 2) * 0.18);
+          card.scale.set(cardSize, cardSize, 1);
+          const offR = (ai === 0 ? 0.36 : 0.28) * scale;
+          const offY = (ci % 2 === 0 ? 0.22 : -0.1) * scale;
+          card.position.set(
+            (ax + Math.cos(ang) * offR) * scale,
+            ay * scale + offY,
+            (az + Math.sin(ang) * offR) * scale
+          );
+          card.rotation.order = 'YXZ';
+          card.rotation.y = ang;
+          card.rotation.x = -0.68 - (ci % 3) * 0.28;
+          treeGroup.add(card);
+        }
       }
-      treeGroup.add(trunk);
+      addTreeHitCyl(treeGroup, 0.95 * scale, 3.2 * scale);
       this.scene.add(treeGroup);
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
@@ -2184,44 +2413,63 @@ export class SceneShell {
         new THREE.Vector3(0, -0.08, 0),
         new THREE.Vector3(0.1 * scale, 0.9 * scale, -0.05 * scale),
         new THREE.Vector3(0.28 * scale, 1.95 * scale, 0.04 * scale),
-        new THREE.Vector3(0.22 * scale, 2.45 * scale, 0)
+        new THREE.Vector3(0.22 * scale, 2.5 * scale, 0)
       ]);
-      const trunk = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 14, 0.24 * scale, 10, false), barkMat));
+      treeGroup.add(castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(tCurve, 12, 0.28 * scale, 0.12 * scale, 10), barkMat)));
       addTreeRoots(treeGroup, scale * 1.1, z);
-      const canopyTop = castShadowMesh(
-        new THREE.Mesh(this.createSculptedRockGeo(1.16 * scale, 2, z * 1.7), willowMat)
-      );
-      canopyTop.position.set(0.2 * scale, 2.55 * scale, 0);
-      canopyTop.scale.set(1.24, 0.68, 1.2);
-      // 15 tapered drooping willow fronds in two layered shades wrapping the full canopy rim
-      for (let i = 0; i < 15; i++) {
-        const ang = (i / 15) * Math.PI * 2 + (i % 2) * 0.09;
-        const r = (0.78 + (i % 3) * 0.16) * scale;
-        const dropY = (0.72 + (i % 3) * 0.22) * scale;
-        const frondCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0.2 * scale + Math.cos(ang) * r * 0.56, 2.56 * scale, Math.sin(ang) * r * 0.56),
-          new THREE.Vector3(0.2 * scale + Math.cos(ang) * (r * 1.04), 1.78 * scale, Math.sin(ang) * (r * 1.04)),
-          new THREE.Vector3(0.2 * scale + Math.cos(ang + 0.08) * (r * 0.96), dropY, Math.sin(ang + 0.08) * (r * 0.96))
+
+      // Crown branches
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const bCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0.2 * scale, 2.15 * scale, 0),
+          new THREE.Vector3(0.2 * scale + Math.cos(ang) * 0.65 * scale, 2.65 * scale, Math.sin(ang) * 0.65 * scale),
+          new THREE.Vector3(0.2 * scale + Math.cos(ang) * 1.15 * scale, 2.48 * scale, Math.sin(ang) * 1.15 * scale)
         ]);
-        const frond = castShadowMesh(
-          new THREE.Mesh(
-            createTaperedTubeGeo(frondCurve, 10, 0.072 * scale, 0.018 * scale, 7),
-            i % 2 === 0 ? willowMat : willowAltMat
-          )
-        );
-        treeGroup.add(frond);
+        treeGroup.add(castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(bCurve, 8, 0.09 * scale, 0.03 * scale, 7), barkMat)));
       }
-      treeGroup.add(trunk, canopyTop);
+      // Crown canopy dome cards
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const topCard = castShadowMesh(new THREE.Mesh(bowedCardGeo, oakLeafMat));
+        topCard.scale.set(1.38 * scale, 1.38 * scale, 1);
+        topCard.position.set(
+          0.2 * scale + Math.cos(ang) * 0.55 * scale,
+          2.68 * scale + (i % 2) * 0.12 * scale,
+          Math.sin(ang) * 0.55 * scale
+        );
+        topCard.rotation.order = 'YXZ';
+        topCard.rotation.y = ang;
+        topCard.rotation.x = -1.25;
+        treeGroup.add(topCard);
+      }
+      // 18 cascading arched curtain willow cards draping around the full rim
+      for (let i = 0; i < 18; i++) {
+        const ang = (i / 18) * Math.PI * 2;
+        const rad = (0.94 + (i % 2) * 0.18) * scale;
+        const curtain = castShadowMesh(new THREE.Mesh(bowedCardGeo, willowMat));
+        curtain.scale.set(0.95 * scale, 1.98 * scale, 1);
+        curtain.position.set(
+          0.2 * scale + Math.cos(ang) * rad,
+          1.56 * scale,
+          Math.sin(ang) * rad
+        );
+        curtain.rotation.order = 'YXZ';
+        curtain.rotation.y = -ang + Math.PI * 0.5;
+        curtain.rotation.x = 0.08;
+        treeGroup.add(curtain);
+      }
+      addTreeHitCyl(treeGroup, 0.95 * scale, 3.0 * scale);
       this.scene.add(treeGroup);
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
 
-    makePine(-6.4, -0.3, 1.05, pineMat, 'normal_tree', 'Courtyard Pine');
+    makeAlphaConifer(-6.4, -0.3, 1.05, pineMat, 'normal_tree', 'Courtyard Pine', 5);
     makeOak(-9.5, -1.2, 1.0, 'oak_tree', 'Oak Tree');
     makeWillow(-9.7, 2.5, 1.0, 'willow_tree', 'Willow Tree');
-    makePine(-3.8, -6.5, 1.2, yewMat, 'yew_tree', 'Ancient Yew');
+    makeAlphaConifer(-3.8, -6.5, 1.2, yewMat, 'yew_tree', 'Ancient Yew', 5);
 
-    // Outer ridge pines for depth beyond walkable walls
+    // Outer ridge conifers using lightweight alpha-card crowns (no cone/lathe umbrellas!)
     const ridgePines: [number, number, number][] = [
       [-9.6, -13.2, 1.3],
       [-5.4, -14.0, 1.45],
@@ -2231,15 +2479,7 @@ export class SceneShell {
       [15.8, -3.2, 1.4]
     ];
     for (const [rx, rz, rs] of ridgePines) {
-      const ry = getTerrainHeight(rx, rz);
-      const tMesh = new THREE.Mesh(new THREE.LatheGeometry([
-        new THREE.Vector2(0, 3.1 * rs),
-        new THREE.Vector2(0.55 * rs, 1.7 * rs),
-        new THREE.Vector2(1.0 * rs, 0),
-        new THREE.Vector2(0, 0)
-      ], 14), yewMat);
-      tMesh.position.set(rx, ry - 0.1, rz);
-      this.scene.add(tMesh);
+      makeAlphaConifer(rx, rz, rs, yewMat, null, 'Ridge Pine', 4);
     }
 
     // 6. Quarry Mining Outcrops (sculpted noise-displaced boulders + crystalline ore veins)
@@ -3859,6 +4099,7 @@ export class SceneShell {
     return {
       yaw: this.orbitYaw,
       pitch: this.orbitPitch,
+      pitchDeg: THREE.MathUtils.radToDeg(this.orbitPitch),
       distance: this.orbitDistance,
       targetDistance: this.targetDistance,
       focusMode: this.focusMode,
@@ -3874,6 +4115,14 @@ export class SceneShell {
     this.windTimeUniform.value = this.animTime;
     if (this.skyMat && this.skyMat.uniforms.uTime) {
       this.skyMat.uniforms.uTime.value = this.animTime;
+    }
+    const hideBeams =
+      this.focusMode === 'npc_dialogue' || this.focusMode === 'character_creation';
+    for (let i = 0; i < this.sunbeamMeshes.length; i++) {
+      this.sunbeamMeshes[i].visible = !hideBeams;
+      if (this.sunbeamMats[i].uniforms.uTime) {
+        this.sunbeamMats[i].uniforms.uTime.value = this.animTime;
+      }
     }
 
     this.waterMesh?.update(dt);

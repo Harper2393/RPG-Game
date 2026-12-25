@@ -24,14 +24,22 @@ import {
   EQUIPMENT_SLOTS,
   EquipmentSlot,
   GameState,
+  HairStyle,
   HeadgearStyle,
   SpellId,
+  StarterClass,
   StorageLike
 } from '../engine/types';
 import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp';
 import { isPortraitViewport } from '../platform/orientation';
 
-export type RightPanelTab = 'combat' | 'inventory' | 'skills' | 'quests' | 'equipment';
+export type RightPanelTab =
+  | 'combat'
+  | 'inventory'
+  | 'skills'
+  | 'quests'
+  | 'equipment'
+  | 'settings';
 export type ArtisanSubTab = 'cooking' | 'smithing' | 'crafting';
 export type HudCameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
 
@@ -42,8 +50,15 @@ export interface HudOptions {
   onStateSync?: (state: GameState) => void;
   stageMount?: (stageEl: HTMLElement) => void;
   onRunToggle?: (enabled: boolean) => void;
-  onCameraFocusChange?: (mode: HudCameraFocusMode, npcId?: string) => void;
+  onCameraFocusChange?: (mode: HudCameraFocusMode, npcId?: string, immediate?: boolean) => void;
+  onZoomChange?: (distance: number) => void;
+  initialZoomDistance?: number;
 }
+
+const ZOOM_MIN = 2.2;
+const ZOOM_MAX = 14.0;
+const ZOOM_DEFAULT = 9.4;
+const ZOOM_STEP = 1.4;
 
 function escapeHtml(text: string): string {
   return text
@@ -141,12 +156,19 @@ const ICON_COIN =
   '<circle cx="8" cy="8" r="3.5" stroke="#92400e" stroke-width="1" />' +
   '</svg>';
 
+const ICON_SETTINGS =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<circle cx="12" cy="12" r="3.2" />' +
+  '<path d="M12 2.5v2.4M12 19.1v2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2.5 12h2.4M19.1 12h2.4M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7" />' +
+  '</svg>';
+
 const TAB_LABELS: Record<RightPanelTab, string> = {
   combat: 'Combat Options',
   inventory: 'Backpack',
   skills: 'Skills',
   quests: 'Quests',
-  equipment: 'Worn Equipment'
+  equipment: 'Worn Equipment',
+  settings: 'Settings'
 };
 
 export class HudController {
@@ -155,13 +177,19 @@ export class HudController {
   private readonly storage: StorageLike;
   private readonly onStateSync?: (state: GameState) => void;
   private readonly onRunToggle?: (enabled: boolean) => void;
-  private readonly onCameraFocusChange?: (mode: HudCameraFocusMode, npcId?: string) => void;
+  private readonly onCameraFocusChange?: (
+    mode: HudCameraFocusMode,
+    npcId?: string,
+    immediate?: boolean
+  ) => void;
+  private readonly onZoomChange?: (distance: number) => void;
 
   private activeRightTab: RightPanelTab = 'inventory';
   private isDrawerOpen = false;
   private isChatExpanded = true;
   private isPrayerActive = false;
   private isRunEnabled = true;
+  private currentZoomDistance = ZOOM_DEFAULT;
 
   private selectedShopId: string = SHOPS_DATA[0].id;
   private selectedInventorySlot: number | null = null;
@@ -202,6 +230,11 @@ export class HudController {
     this.onStateSync = options.onStateSync;
     this.onRunToggle = options.onRunToggle;
     this.onCameraFocusChange = options.onCameraFocusChange;
+    this.onZoomChange = options.onZoomChange;
+    this.currentZoomDistance = Math.max(
+      ZOOM_MIN,
+      Math.min(ZOOM_MAX, options.initialZoomDistance ?? ZOOM_DEFAULT)
+    );
     this.draftHeroName = this.engine.state.playerName;
     this.lastKillTotal = this.getKillTotal(this.engine.state);
     this.lastAutoSaveTick = this.engine.state.tickCount;
@@ -216,6 +249,14 @@ export class HudController {
 
     this.updateViewportOrientation();
     this.renderAll();
+
+    if (!this.engine.state.characterCreated) {
+      this.draftHeroName =
+        this.engine.state.playerName.trim().toLowerCase() === 'alden'
+          ? 'Rowan'
+          : this.engine.state.playerName;
+      this.openCharacterCreation(true);
+    }
   }
 
   private getKillTotal(state: GameState): number {
@@ -229,6 +270,12 @@ export class HudController {
 
         <div class="hud-top-left" data-role="hud-top-left"></div>
         <div class="hud-top-center" data-role="hud-top-center"></div>
+
+        <div class="hud-zoom-bar" data-role="hud-zoom-bar" aria-label="Camera Zoom">
+          <button type="button" class="zoom-btn" data-action="zoom-out" aria-label="Zoom out">−</button>
+          <input type="range" class="zoom-slider" data-role="zoom-slider" min="0" max="100" value="${this.distanceToSliderValue(this.currentZoomDistance)}" aria-label="Camera zoom slider" />
+          <button type="button" class="zoom-btn" data-action="zoom-in" aria-label="Zoom in">+</button>
+        </div>
 
         <div class="hud-bottom-left" data-role="hud-bottom-left">
           <div class="chat-panel" data-role="chat-panel">
@@ -263,6 +310,7 @@ export class HudController {
             <button type="button" class="rail-tab-btn" data-tab="skills" role="tab" aria-label="Skills" title="Skills">${ICON_SKILLS}</button>
             <button type="button" class="rail-tab-btn" data-tab="quests" role="tab" aria-label="Quests" title="Quests">${ICON_QUESTS}</button>
             <button type="button" class="rail-tab-btn" data-tab="equipment" role="tab" aria-label="Equipment" title="Equipment">${ICON_EQUIPMENT}</button>
+            <button type="button" class="rail-tab-btn" data-tab="settings" role="tab" aria-label="Settings" title="Settings">${ICON_SETTINGS}</button>
           </nav>
         </div>
 
@@ -299,7 +347,36 @@ export class HudController {
     this.modalHostEl = this.root.querySelector('[data-role="modal-host"]')!;
   }
 
+  private distanceToSliderValue(distance: number): number {
+    const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, distance));
+    return Math.round(((ZOOM_MAX - clamped) / (ZOOM_MAX - ZOOM_MIN)) * 100);
+  }
+
+  private sliderValueToDistance(val: number): number {
+    const clamped = Math.max(0, Math.min(100, Number.isFinite(val) ? val : 0));
+    return ZOOM_MAX - (clamped / 100) * (ZOOM_MAX - ZOOM_MIN);
+  }
+
+  public syncZoomDistance(distance: number): void {
+    const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, distance));
+    this.currentZoomDistance = clamped;
+    const slider = this.root.querySelector('input[data-role="zoom-slider"]') as HTMLInputElement | null;
+    if (slider) {
+      slider.value = String(this.distanceToSliderValue(clamped));
+    }
+  }
+
   private bindEvents(): void {
+    const handleSliderInput = (event: Event) => {
+      const target = event.target as HTMLInputElement | null;
+      if (!target || target.getAttribute('data-role') !== 'zoom-slider') return;
+      const dist = this.sliderValueToDistance(Number(target.value));
+      this.currentZoomDistance = dist;
+      this.onZoomChange?.(dist);
+    };
+    this.root.addEventListener('input', handleSliderInput);
+    this.root.addEventListener('change', handleSliderInput);
+
     this.root.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement | null)?.closest('button');
       if (!target) return;
@@ -429,9 +506,63 @@ export class HudController {
           }
           break;
         }
+        case 'zoom-out': {
+          const dist = Math.min(ZOOM_MAX, this.currentZoomDistance + ZOOM_STEP);
+          this.syncZoomDistance(dist);
+          this.onZoomChange?.(dist);
+          break;
+        }
+        case 'zoom-in': {
+          const dist = Math.max(ZOOM_MIN, this.currentZoomDistance - ZOOM_STEP);
+          this.syncZoomDistance(dist);
+          this.onZoomChange?.(dist);
+          break;
+        }
+        case 'zoom-reset':
+          this.syncZoomDistance(ZOOM_DEFAULT);
+          this.onZoomChange?.(ZOOM_DEFAULT);
+          break;
         case 'open-char-create':
+          this.isDrawerOpen = false;
+          this.renderRightPanel();
           this.openCharacterCreation();
           break;
+        case 'set-class': {
+          const sc = target.getAttribute('data-id') as StarterClass | null;
+          if (sc) {
+            this.captureDraftHeroName();
+            this.engine.setStarterClass(sc);
+            this.renderModal();
+          }
+          break;
+        }
+        case 'set-hair-style': {
+          const hairStyle = target.getAttribute('data-id') as HairStyle | null;
+          if (hairStyle) {
+            this.captureDraftHeroName();
+            this.engine.setAppearance({ hairStyle });
+            this.renderModal();
+          }
+          break;
+        }
+        case 'set-hair-color': {
+          const hairColor = target.getAttribute('data-id');
+          if (hairColor) {
+            this.captureDraftHeroName();
+            this.engine.setAppearance({ hairColor });
+            this.renderModal();
+          }
+          break;
+        }
+        case 'set-skin-color': {
+          const skinColor = target.getAttribute('data-id');
+          if (skinColor) {
+            this.captureDraftHeroName();
+            this.engine.setAppearance({ skinColor });
+            this.renderModal();
+          }
+          break;
+        }
         case 'set-headgear': {
           const headgear = target.getAttribute('data-id') as HeadgearStyle | null;
           if (headgear) {
@@ -465,10 +596,11 @@ export class HudController {
           const res = this.engine.setPlayerName(val);
           if (!res.ok) {
             this.draftHeroName = val;
-            this.charCreateNote = res.reason ?? 'Enter a valid name.';
+            this.charCreateNote = res.reason ?? 'Name must be 2–16 characters.';
             this.renderModal();
             break;
           }
+          this.engine.markCharacterCreated(true);
           this.draftHeroName = res.playerName;
           this.charCreateNote = '';
           this.isCharacterCreationOpen = false;
@@ -613,19 +745,18 @@ export class HudController {
     const fresh = resetSave(this.storage);
     this.engine.replaceState(fresh);
     this.selectedInventorySlot = null;
-    const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
     this.activeDialogue = null;
     this.activeStationModal = null;
     this.isShopModalOpen = false;
-    this.isCharacterCreationOpen = false;
     this.charCreateNote = '';
-    this.draftHeroName = fresh.playerName;
+    this.draftHeroName = 'Rowan';
     this.lastKillTotal = 0;
     this.lastAutoSaveTick = 0;
     this.statusMessage = 'Reset';
     this.saveBadgeEl.textContent = this.statusMessage;
+    this.isCharacterCreationOpen = true;
     this.renderModal();
-    if (hadFocus) this.onCameraFocusChange?.('gameplay');
+    this.onCameraFocusChange?.('character_creation', undefined, true);
   }
 
   private handleEngineUpdate(state: GameState): void {
@@ -864,6 +995,9 @@ export class HudController {
         .join(',');
       return `${open}:quests:${qSig}:${Object.values(s.killCounts).join(',')}`;
     }
+    if (this.activeRightTab === 'settings') {
+      return `${open}:settings:${soundEffects.isMutedState()}:${this.isRunEnabled}:${s.autoRetaliate}:${Math.round(this.currentZoomDistance * 10)}`;
+    }
     const eqSig = EQUIPMENT_SLOTS.map((sl) => {
       const e = s.equipment[sl];
       return e ? `${e.itemId}x${e.quantity}` : '';
@@ -891,7 +1025,36 @@ export class HudController {
     else if (this.activeRightTab === 'inventory') this.renderInventoryTab();
     else if (this.activeRightTab === 'skills') this.renderSkillsTab();
     else if (this.activeRightTab === 'quests') this.renderQuestsTab();
+    else if (this.activeRightTab === 'settings') this.renderSettingsTab();
     else this.renderEquipmentTab();
+  }
+
+  private renderSettingsTab(): void {
+    const muted = soundEffects.isMutedState();
+    const autoRet = this.engine.state.autoRetaliate;
+    this.rightBodyEl.innerHTML = `
+      <div class="settings-panel" data-panel="settings">
+        <button type="button" class="btn-primary char-create-open-btn" data-action="open-char-create" data-role="settings-customize-btn">Create / Customize Character</button>
+        <div class="section-cap">Camera Zoom</div>
+        <div class="settings-row">
+          <button type="button" class="drawer-chip" data-action="zoom-out">Zoom Out</button>
+          <button type="button" class="drawer-chip" data-action="zoom-reset">Reset 28° View</button>
+          <button type="button" class="drawer-chip" data-action="zoom-in">Zoom In</button>
+        </div>
+        <div class="section-cap">Audio &amp; Controls</div>
+        <div class="settings-row">
+          <button type="button" class="drawer-chip ${muted ? '' : 'is-active'}" data-action="toggle-audio">${muted ? 'SFX Off' : 'SFX On'}</button>
+          <button type="button" class="drawer-chip ${this.isRunEnabled ? 'is-active' : ''}" data-action="toggle-run">${this.isRunEnabled ? 'Run: On' : 'Walk'}</button>
+          <button type="button" class="drawer-chip ${autoRet ? 'is-active' : ''}" data-action="toggle-auto-retaliate">Retaliate: ${autoRet ? 'On' : 'Off'}</button>
+        </div>
+        <div class="section-cap">Chronicle Save</div>
+        <div class="settings-row">
+          <button type="button" class="btn-util btn-primary" data-action="save">Save</button>
+          <button type="button" class="btn-util" data-action="load">Load</button>
+          <button type="button" class="btn-util btn-danger" data-action="reset">Reset</button>
+        </div>
+      </div>
+    `;
   }
 
   private renderCombatTab(): void {
@@ -1100,53 +1263,108 @@ export class HudController {
     this.hudRoot.classList.toggle('is-char-create-open', this.isCharacterCreationOpen);
     this.hudRoot.classList.toggle('is-dialogue-open', this.activeDialogue !== null);
     if (this.isCharacterCreationOpen) {
-      const app = this.engine.state.appearance;
-      const headButtons = (
+      const state = this.engine.state;
+      const app = state.appearance;
+      const classButtons = (
         [
-          { id: 'hood', label: 'Hood' },
-          { id: 'helm', label: 'Helm' },
-          { id: 'hair', label: 'Hair' }
+          { id: 'swordsman', label: 'Swordsman' },
+          { id: 'archer', label: 'Archer' },
+          { id: 'battlemage', label: 'Battlemage' }
+        ] as const
+      )
+        .map(
+          (c) =>
+            `<button type="button" class="drawer-chip ${state.starterClass === c.id ? 'is-active' : ''}" data-action="set-class" data-id="${c.id}">${c.label}</button>`
+        )
+        .join('');
+      const hairButtons = (
+        [
+          { id: 'swept', label: 'Swept' },
+          { id: 'short', label: 'Short' },
+          { id: 'long', label: 'Long' },
+          { id: 'ponytail', label: 'Ponytail' }
         ] as const
       )
         .map(
           (h) =>
-            `<button type="button" class="drawer-chip ${app.headgear === h.id ? 'is-active' : ''}" data-action="set-headgear" data-id="${h.id}">${h.label}</button>`
+            `<button type="button" class="drawer-chip ${app.headgear === 'hair' && app.hairStyle === h.id ? 'is-active' : ''}" data-action="set-hair-style" data-id="${h.id}">${h.label}</button>`
         )
         .join('');
-      const tunicSwatches = ['#2d5a36', '#244c8a', '#7f2329', '#343246']
+      const headgearChips = (
+        [
+          { id: 'hood', label: 'Hood' },
+          { id: 'helm', label: 'Helm' }
+        ] as const
+      )
         .map(
-          (hex) =>
-            `<button type="button" class="swatch-btn ${app.tunicColor.toLowerCase() === hex ? 'is-active' : ''}" data-action="set-tunic" data-id="${hex}" style="background:${hex}" aria-label="Tunic ${hex}"></button>`
+          (hg) =>
+            `<button type="button" class="drawer-chip ${app.headgear === hg.id ? 'is-active' : ''}" data-action="set-headgear" data-id="${hg.id}">${hg.label}</button>`
         )
         .join('');
-      const capeSwatches = ['#7c1d26', '#262338', '#26452c', '#855d1e']
-        .map(
-          (hex) =>
-            `<button type="button" class="swatch-btn ${app.capeColor.toLowerCase() === hex ? 'is-active' : ''}" data-action="set-cape" data-id="${hex}" style="background:${hex}" aria-label="Cape ${hex}"></button>`
-        )
-        .join('');
+      const swatchRow = (colors: string[], activeHex: string, action: string, label: string) =>
+        colors
+          .map(
+            (hex) =>
+              `<button type="button" class="swatch-btn ${activeHex.toLowerCase() === hex ? 'is-active' : ''}" data-action="${action}" data-id="${hex}" style="background:${hex}" aria-label="${label} ${hex}"></button>`
+          )
+          .join('');
+      const hairSwatches = swatchRow(
+        ['#6b4423', '#d4a24c', '#1f1c24', '#8f3324', '#cbd5e1'],
+        app.hairColor,
+        'set-hair-color',
+        'Hair'
+      );
+      const skinSwatches = swatchRow(
+        ['#f2d6be', '#e2c2a3', '#c99b72', '#9c6b49', '#633f29'],
+        app.skinColor,
+        'set-skin-color',
+        'Skin'
+      );
+      const tunicSwatches = swatchRow(
+        ['#2d5a36', '#244c8a', '#7f2329', '#343246', '#8a6220'],
+        app.tunicColor,
+        'set-tunic',
+        'Tunic'
+      );
+      const capeSwatches = swatchRow(
+        ['#7c1d26', '#262338', '#26452c', '#855d1e'],
+        app.capeColor,
+        'set-cape',
+        'Cape'
+      );
       const noteHtml = this.charCreateNote
         ? `<div class="char-create-note" data-role="char-create-note">${escapeHtml(this.charCreateNote)}</div>`
         : '';
+      const closeBtnHtml = state.characterCreated
+        ? `<button type="button" class="btn-util" data-action="close-modal">Close</button>`
+        : '';
 
       this.modalHostEl.innerHTML = `
-        <div class="modal-backdrop is-char-create" role="dialog" aria-modal="false" aria-label="Hero Creator">
+        <div class="modal-backdrop is-char-create" role="dialog" aria-modal="false" aria-label="Character Creation">
           <div class="char-create-card" data-role="char-create-modal">
-            <div class="dialogue-header">
-              <span class="dialogue-speaker">Hero Creator</span>
-              <button type="button" class="btn-util" data-action="close-modal">Close</button>
+            <div class="dialogue-header char-create-header">
+              <span class="dialogue-speaker">Character Creation</span>
+              ${closeBtnHtml}
             </div>
-            <div class="dialogue-body">
-              <label class="section-cap" for="hero-name-input">Hero Name</label>
-              <input id="hero-name-input" type="text" class="hero-name-input" data-role="hero-name-input" value="${escapeHtml(this.draftHeroName)}" maxlength="20" aria-label="Hero Name" />
+            <div class="dialogue-body char-create-body">
+              <label class="section-cap" for="hero-name-input">Hero Name (2–16)</label>
+              <input id="hero-name-input" type="text" class="hero-name-input" data-role="hero-name-input" value="${escapeHtml(this.draftHeroName)}" minlength="2" maxlength="16" aria-label="Hero Name" />
               ${noteHtml}
-              <div class="section-cap">Headgear</div>
-              <div class="modal-subtabs">${headButtons}</div>
-              <div class="section-cap">Tunic Dye</div>
+              <div class="section-cap">Starter Class</div>
+              <div class="modal-subtabs">${classButtons}</div>
+              <div class="section-cap">Hair Style &amp; Gear</div>
+              <div class="modal-subtabs">${hairButtons}${headgearChips}</div>
+              <div class="section-cap">Hair Color</div>
+              <div class="swatch-row">${hairSwatches}</div>
+              <div class="section-cap">Skin Tone</div>
+              <div class="swatch-row">${skinSwatches}</div>
+              <div class="section-cap">Tunic / Armor</div>
               <div class="swatch-row">${tunicSwatches}</div>
               <div class="section-cap">Cloak Dye</div>
               <div class="swatch-row">${capeSwatches}</div>
-              <button type="button" class="btn-primary char-confirm-btn" data-action="save-char-create">Confirm Hero</button>
+            </div>
+            <div class="char-create-footer">
+              <button type="button" class="btn-primary char-confirm-btn" data-action="save-char-create">Begin Adventure</button>
             </div>
           </div>
         </div>
@@ -1273,14 +1491,20 @@ export class HudController {
     this.modalHostEl.innerHTML = '';
   }
 
-  public openCharacterCreation(): void {
+  public openCharacterCreation(immediate = false): void {
     this.activeDialogue = null;
     this.activeStationModal = null;
     this.isShopModalOpen = false;
     this.isCharacterCreationOpen = true;
-    this.draftHeroName = this.engine.state.playerName;
+    if (!immediate || !this.draftHeroName) {
+      this.draftHeroName =
+        !this.engine.state.characterCreated &&
+        this.engine.state.playerName.trim().toLowerCase() === 'alden'
+          ? 'Rowan'
+          : this.engine.state.playerName;
+    }
     this.charCreateNote = '';
-    this.onCameraFocusChange?.('character_creation');
+    this.onCameraFocusChange?.('character_creation', undefined, immediate);
     this.renderModal();
   }
 
