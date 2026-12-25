@@ -195,7 +195,7 @@ function bootstrap(): void {
   });
 
   if (!engine.state.characterCreated) {
-    sceneShell?.setCameraFocusMode('character_creation', undefined, true);
+    (sceneShell as SceneShell | null)?.setCameraFocusMode('character_creation', undefined, true);
   }
 
   window.__ELDORIA_DEBUG__ = {
