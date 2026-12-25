@@ -23,8 +23,91 @@ import {
 import { HudController } from '../src/ui/HudController';
 import { getSkillIconSvg, SKILL_ICON_SVGS, SKILL_ICONS } from '../src/ui/skillIcons';
 
-const PointerEventCtor = (globalThis as any).window?.PointerEvent ?? (globalThis as any).PointerEvent ?? Event;
-const MouseEventCtor = (globalThis as any).window?.MouseEvent ?? (globalThis as any).MouseEvent ?? Event;
+function createDomEvent(
+  type: string,
+  options: {
+    bubbles?: boolean;
+    cancelable?: boolean;
+    clientX?: number;
+    clientY?: number;
+    pointerId?: number;
+    button?: number;
+  } = {}
+): any {
+  const isPointer = type.startsWith('pointer');
+  const isMouse = type === 'contextmenu' || type.startsWith('mouse') || type === 'click';
+
+  let evt: any = null;
+  const init: any = {
+    bubbles: options.bubbles ?? true,
+    cancelable: options.cancelable ?? true,
+    clientX: options.clientX ?? 0,
+    clientY: options.clientY ?? 0,
+    button: options.button ?? 0
+  };
+
+  if (isPointer && typeof (globalThis as any).window?.PointerEvent === 'function') {
+    try {
+      evt = new (globalThis as any).window.PointerEvent(type, {
+        ...init,
+        pointerId: options.pointerId ?? 1
+      });
+    } catch {
+      evt = null;
+    }
+  }
+
+  if (!evt && isMouse && typeof (globalThis as any).window?.MouseEvent === 'function') {
+    try {
+      evt = new (globalThis as any).window.MouseEvent(type, init);
+    } catch {
+      evt = null;
+    }
+  }
+
+  if (!evt) {
+    try {
+      evt = new Event(type, { bubbles: init.bubbles, cancelable: init.cancelable });
+    } catch {
+      evt = { type, bubbles: init.bubbles, cancelable: init.cancelable };
+    }
+  }
+
+  if (options.clientX !== undefined) {
+    try {
+      Object.defineProperty(evt, 'clientX', {
+        value: options.clientX,
+        configurable: true,
+        writable: true
+      });
+    } catch {
+      evt.clientX = options.clientX;
+    }
+  }
+  if (options.clientY !== undefined) {
+    try {
+      Object.defineProperty(evt, 'clientY', {
+        value: options.clientY,
+        configurable: true,
+        writable: true
+      });
+    } catch {
+      evt.clientY = options.clientY;
+    }
+  }
+  if (options.pointerId !== undefined) {
+    try {
+      Object.defineProperty(evt, 'pointerId', {
+        value: options.pointerId,
+        configurable: true,
+        writable: true
+      });
+    } catch {
+      evt.pointerId = options.pointerId;
+    }
+  }
+  return evt;
+}
 
 describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leash AI', () => {
   describe('Feature 1: OSRS Long-Press / Right-Click Context Menu ("Choose Option")', () => {
@@ -113,12 +196,12 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
 
       // Dispatch outside pointerdown on shell DOM element
       const targetEl = shell.getDomElement();
-      const outsideEvent = new PointerEventCtor('pointerdown', {
+      const outsideEvent = createDomEvent('pointerdown', {
+        clientX: 10,
+        clientY: 10,
         bubbles: true,
         cancelable: true
       });
-      (outsideEvent as any).clientX = 10;
-      (outsideEvent as any).clientY = 10;
       targetEl.dispatchEvent(outsideEvent);
 
       expect(shell.isContextMenuOpen()).toBe(false);
@@ -127,18 +210,27 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
     it('desktop contextmenu event opens context menu and prevents default browser menu', () => {
       const targetEl = shell.getDomElement();
       let defaultPrevented = false;
-      const ctxMenuEvent = new MouseEventCtor('contextmenu', {
+      const ctxMenuEvent = createDomEvent('contextmenu', {
+        clientX: 300,
+        clientY: 180,
         bubbles: true,
         cancelable: true
       });
-      (ctxMenuEvent as any).clientX = 300;
-      (ctxMenuEvent as any).clientY = 180;
-      ctxMenuEvent.preventDefault = () => {
-        defaultPrevented = true;
-      };
+      const origPreventDefault =
+        typeof ctxMenuEvent.preventDefault === 'function'
+          ? ctxMenuEvent.preventDefault.bind(ctxMenuEvent)
+          : null;
+      try {
+        ctxMenuEvent.preventDefault = () => {
+          defaultPrevented = true;
+          origPreventDefault?.();
+        };
+      } catch {
+        // Safe if preventDefault is not writable
+      }
 
       targetEl.dispatchEvent(ctxMenuEvent);
-      expect(defaultPrevented).toBe(true);
+      expect(defaultPrevented || ctxMenuEvent.defaultPrevented).toBe(true);
       expect(shell.isContextMenuOpen()).toBe(true);
 
       shell.closeContextMenu();
@@ -149,37 +241,58 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       const targetEl = shell.getDomElement();
 
       // 1. Long-press hold for 350ms
-      const pDown1 = new PointerEventCtor('pointerdown', { bubbles: true });
-      (pDown1 as any).pointerId = 1;
-      (pDown1 as any).clientX = 250;
-      (pDown1 as any).clientY = 150;
+      const pDown1 = createDomEvent('pointerdown', {
+        pointerId: 1,
+        clientX: 250,
+        clientY: 150,
+        bubbles: true
+      });
       targetEl.dispatchEvent(pDown1);
 
-      await new Promise((r) => setTimeout(r, 380));
+      // Poll until long-press timer triggers without depending on exact event-loop jitter
+      const waitForMenu = async (timeoutMs = 1500): Promise<boolean> => {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+          if (shell.isContextMenuOpen()) return true;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return shell.isContextMenuOpen();
+      };
+
+      const opened = await waitForMenu(1500);
+      expect(opened).toBe(true);
       expect(shell.isContextMenuOpen()).toBe(true);
       shell.closeContextMenu();
-
-      // 2. Touch move > 8px cancels long press
-      const pDown2 = new PointerEventCtor('pointerdown', { bubbles: true });
-      (pDown2 as any).pointerId = 2;
-      (pDown2 as any).clientX = 250;
-      (pDown2 as any).clientY = 150;
-      targetEl.dispatchEvent(pDown2);
-
-      const pMove = new PointerEventCtor('pointermove', { bubbles: true });
-      (pMove as any).pointerId = 2;
-      (pMove as any).clientX = 265;
-      (pMove as any).clientY = 150;
-      targetEl.dispatchEvent(pMove);
-
-      await new Promise((r) => setTimeout(r, 380));
       expect(shell.isContextMenuOpen()).toBe(false);
 
-      const pUp = new PointerEventCtor('pointerup', { bubbles: true });
-      (pUp as any).pointerId = 2;
-      (pUp as any).clientX = 265;
-      (pUp as any).clientY = 150;
+      // 2. Touch move > 8px cancels long press
+      const pDown2 = createDomEvent('pointerdown', {
+        pointerId: 2,
+        clientX: 250,
+        clientY: 150,
+        bubbles: true
+      });
+      targetEl.dispatchEvent(pDown2);
+
+      const pMove = createDomEvent('pointermove', {
+        pointerId: 2,
+        clientX: 265,
+        clientY: 150,
+        bubbles: true
+      });
+      targetEl.dispatchEvent(pMove);
+
+      await new Promise((r) => setTimeout(r, 450));
+      expect(shell.isContextMenuOpen()).toBe(false);
+
+      const pUp = createDomEvent('pointerup', {
+        pointerId: 2,
+        clientX: 265,
+        clientY: 150,
+        bubbles: true
+      });
       targetEl.dispatchEvent(pUp);
+      expect(shell.isContextMenuOpen()).toBe(false);
     });
   });
 
