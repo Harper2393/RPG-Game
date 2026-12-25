@@ -157,7 +157,7 @@ describe('Wave 2: Hitsplat Manager & Overhead Status Bars', () => {
 
 describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
   it('produces sunken pond basin, level central plaza, and elevated outer crags', () => {
-    expect(getTerrainHeight(-6.2, 4.4)).toBeLessThan(-0.15);
+    expect(getTerrainHeight(-13.2, 7.6)).toBeLessThan(-0.15);
     expect(Math.abs(getTerrainHeight(0, 0))).toBeLessThan(0.1);
     expect(getTerrainHeight(68, 0)).toBeGreaterThan(1.0);
     expect(getTerrainHeight(0, -68)).toBeGreaterThan(1.0);

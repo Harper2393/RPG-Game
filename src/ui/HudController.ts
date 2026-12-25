@@ -33,6 +33,7 @@ import {
   StorageLike
 } from '../engine/types';
 import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp';
+import { getEmptyEquipSlotIconSvg, getItemIconSvg } from './itemIcons';
 import { isPortraitViewport } from '../platform/orientation';
 import { getSkillIconSvg } from './skillIcons';
 
@@ -1134,6 +1135,7 @@ export class HudController {
         const selected = this.selectedInventorySlot === idx;
         return `
           <button type="button" class="inv-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="select-slot" data-slot="${idx}" title="${escapeHtml(label)}">
+            <span class="inv-slot-icon" data-role="item-icon">${getItemIconSvg(slot.itemId, slot.quantity)}</span>
             <span class="inv-cat-dot cat-${cat}" aria-hidden="true"></span>
             ${slot.quantity > 1 ? `<span class="inv-slot-qty">${slot.quantity}</span>` : ''}
             <span class="inv-slot-name">${escapeHtml(label)}</span>
@@ -1153,7 +1155,10 @@ export class HudController {
       if (slot && def) {
         detailHtml = `
           <div class="inv-detail-bar" data-role="inv-detail">
-            <div class="inv-detail-title">${escapeHtml(def.name)} ${slot.quantity > 1 ? `×${slot.quantity}` : ''}</div>
+            <div class="inv-detail-title">
+              <span class="inv-detail-icon" data-role="item-detail-icon">${getItemIconSvg(slot.itemId, slot.quantity)}</span>
+              <span>${escapeHtml(def.name)} ${slot.quantity > 1 ? `×${slot.quantity}` : ''}</span>
+            </div>
             <div class="inv-detail-actions">
               <button type="button" class="btn-primary" data-action="equip-slot" ${def.slot ? '' : 'disabled'}>Equip</button>
               <button type="button" data-action="eat-slot" ${def.edible ? '' : 'disabled'}>Eat</button>
@@ -1256,9 +1261,12 @@ export class HudController {
         ? `${def?.name ?? entry.itemId}${entry.quantity > 1 ? ` ×${entry.quantity}` : ''}`
         : 'Empty';
       return `
-        <button type="button" class="equip-slot" data-action="unequip" data-slot="${slot}" ${entry ? '' : 'disabled'}>
-          <span class="equip-slot-label">${SLOT_LABELS[slot]}</span>
-          <span class="equip-slot-item">${escapeHtml(label)}</span>
+        <button type="button" class="equip-slot ${entry ? 'is-filled' : 'is-empty'}" data-action="unequip" data-slot="${slot}" ${entry ? '' : 'disabled'}>
+          <span class="equip-slot-icon" data-role="equip-icon">${entry ? getItemIconSvg(entry.itemId, entry.quantity) : getEmptyEquipSlotIconSvg(slot)}</span>
+          <span class="equip-slot-text">
+            <span class="equip-slot-label">${SLOT_LABELS[slot]}</span>
+            <span class="equip-slot-item">${escapeHtml(label)}</span>
+          </span>
         </button>
       `;
     }).join('');

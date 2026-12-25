@@ -2255,6 +2255,154 @@ export function createArticulatedMonster(
       bodyPivot.add(ap);
       arms.push(ap);
     }
+  } else if (enemyId === 'coastal_crab') {
+    hitRadius = 0.62;
+    hitHeight = 0.72;
+    barOffsetY = 1.05;
+    tagOffsetY = 1.25;
+    const shellMat = actorMat({ color: '#cf5e3d', roughness: 0.44, metalness: 0.08 }, 0.62, 0.35);
+    const bellyMat = actorMat({ color: '#e6c39c', roughness: 0.72 }, 0.45, 0.3);
+    const clawMat = actorMat({ color: '#a83e26', roughness: 0.38, metalness: 0.1 }, 0.68, 0.38);
+
+    // Armored carapace shell
+    const shellGeo = new THREE.SphereGeometry(0.42, 16, 12);
+    shellGeo.scale(1.22, 0.56, 0.92);
+    const shell = new THREE.Mesh(shellGeo, shellMat);
+    shell.position.set(0, 0.34, 0);
+    bodyPivot.add(shell);
+
+    const belly = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.28, 0.12, 12), bellyMat);
+    belly.position.set(0, 0.22, 0.02);
+    bodyPivot.add(belly);
+
+    // Dorsal ridges / spikes
+    for (const sx of [-0.22, 0, 0.22]) {
+      const ridge = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 6), clawMat);
+      ridge.position.set(sx, 0.56, -0.05);
+      bodyPivot.add(ridge);
+    }
+
+    // Eye stalks
+    const crabEyeMat = new THREE.MeshStandardMaterial({ color: '#111114', roughness: 0.22, metalness: 0.15 });
+    headPivot.position.set(0, 0.46, 0.32);
+    for (const side of [-1, 1] as const) {
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.16, 6), shellMat);
+      stalk.position.set(side * 0.14, 0.06, 0.04);
+      stalk.rotation.x = 0.25;
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), crabEyeMat);
+      eye.position.set(side * 0.14, 0.14, 0.07);
+      headPivot.add(stalk, eye);
+    }
+    bodyPivot.add(headPivot);
+
+    // 6 jointed crab legs
+    for (const side of [-1, 1] as const) {
+      for (let li = 0; li < 3; li++) {
+        const lp = new THREE.Group();
+        lp.position.set(side * 0.36, 0.26, -0.18 + li * 0.16);
+        const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.22, 4, 6), shellMat);
+        upper.rotation.z = -side * 0.95;
+        upper.position.set(side * 0.11, 0.0, 0);
+        const lower = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.24, 4, 6), clawMat);
+        lower.rotation.z = -side * 0.25;
+        lower.position.set(side * 0.22, -0.14, 0);
+        lp.add(upper, lower);
+        bodyPivot.add(lp);
+        legs.push(lp);
+      }
+      // Large front pincers
+      const ap = new THREE.Group();
+      ap.position.set(side * 0.32, 0.34, 0.28);
+      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.22, 6, 8), shellMat);
+      forearm.rotation.x = Math.PI * 0.4;
+      forearm.position.set(side * 0.06, 0.02, 0.14);
+      const pincerTop = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 8), clawMat);
+      pincerTop.rotation.x = Math.PI * 0.52;
+      pincerTop.rotation.z = side * 0.2;
+      pincerTop.position.set(side * 0.08, 0.08, 0.34);
+      const pincerBot = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.2, 8), clawMat);
+      pincerBot.rotation.x = Math.PI * 0.62;
+      pincerBot.position.set(side * 0.08, -0.01, 0.32);
+      ap.add(forearm, pincerTop, pincerBot);
+      bodyPivot.add(ap);
+      arms.push(ap);
+    }
+  } else if (enemyId === 'cove_pirate') {
+    hitRadius = 0.52;
+    hitHeight = 1.9;
+    barOffsetY = 2.15;
+    tagOffsetY = 2.38;
+    const coatMat = actorMat({ color: '#6b2532', roughness: 0.72, ...fab }, 0.55, 0.36);
+    const shirtMat = actorMat({ color: '#e5dac6', roughness: 0.8 }, 0.48, 0.28);
+    const sashMat = actorMat({ color: '#c48f2a', roughness: 0.62 }, 0.58, 0.35);
+    const skinMat = actorMat({ color: '#c9976f', roughness: 0.66 }, 0.45, 0.28);
+    const hatMat = actorMat({ color: '#242024', roughness: 0.74 }, 0.52, 0.35);
+    const bootMat = actorMat({ color: '#332419', roughness: 0.78 }, 0.48, 0.32);
+
+    const torsoPts = [
+      new THREE.Vector2(0.0, 0.46),
+      new THREE.Vector2(0.24, 0.54),
+      new THREE.Vector2(0.26, 0.88),
+      new THREE.Vector2(0.29, 1.18),
+      new THREE.Vector2(0.16, 1.34)
+    ];
+    const torso = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 14), coatMat);
+    const vest = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.5, 10), shirtMat);
+    vest.position.set(0, 1.0, 0.12);
+    const sash = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.045, 8, 16), sashMat);
+    sash.rotation.x = Math.PI / 2;
+    sash.position.set(0, 0.78, 0);
+    bodyPivot.add(torso, vest, sash);
+
+    headPivot.position.set(0, 1.48, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), skinMat);
+    // Bandana & Tricorn pirate hat
+    const bandana = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.205, 0.09, 12), coatMat);
+    bandana.position.set(0, 0.07, 0);
+    const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.28, 0.06, 3), hatMat);
+    hatBrim.position.set(0, 0.15, 0.01);
+    hatBrim.rotation.y = Math.PI;
+    const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.14, 10), hatMat);
+    hatCrown.position.set(0, 0.21, 0);
+    const eyePatch = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.03), hatMat);
+    eyePatch.position.set(0.07, 0.02, 0.175);
+    const pirateEyeMat = new THREE.MeshStandardMaterial({ color: '#111114', roughness: 0.25 });
+    const goodEye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), pirateEyeMat);
+    goodEye.position.set(-0.065, 0.02, 0.178);
+    headPivot.add(head, bandana, hatBrim, hatCrown, eyePatch, goodEye);
+    bodyPivot.add(headPivot);
+
+    for (const side of [-1, 1] as const) {
+      const lp = new THREE.Group();
+      lp.position.set(side * 0.14, 0.56, 0);
+      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.34, 6, 10), bootMat);
+      leg.position.y = -0.25;
+      lp.add(leg);
+      bodyPivot.add(lp);
+      legs.push(lp);
+
+      const ap = new THREE.Group();
+      ap.position.set(side * 0.31, 1.2, 0);
+      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.34, 6, 10), coatMat);
+      sleeve.position.y = -0.22;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), skinMat);
+      hand.position.y = -0.44;
+      ap.add(sleeve, hand);
+      if (side === 1) {
+        weaponPivot = new THREE.Group();
+        const guard = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.04, 8), sashMat);
+        guard.position.set(0, -0.42, 0.08);
+        guard.rotation.x = Math.PI * 0.35;
+        const cutlass = new THREE.Mesh(createSwordBladeGeometry(), steelMat);
+        cutlass.scale.set(0.95, 1.05, 1.15);
+        cutlass.position.set(0, -0.28, 0.32);
+        cutlass.rotation.x = 1.05;
+        weaponPivot.add(guard, cutlass);
+        ap.add(weaponPivot);
+      }
+      bodyPivot.add(ap);
+      arms.push(ap);
+    }
   } else {
     const bodyMat = actorMat({ color: enemyDef.color, roughness: 0.76, ...fab }, 0.52, 0.4);
     const torsoPts = [

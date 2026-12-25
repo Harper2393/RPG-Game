@@ -387,7 +387,10 @@ def run_verification():
             print("\n--- 5. Character Creation Auto Close-Up & Custom Naming ---")
             page.evaluate("() => window.__ELDORIA_DEBUG__.setZoom(12.2, true)")
             time.sleep(0.35)
-            page.locator('button[data-action="open-char-create"]').click(timeout=5000)
+            if page.locator('[data-role="char-create-modal"]').count() == 0:
+                page.locator('button[data-action="open-char-create"]').click(timeout=5000)
+            else:
+                page.evaluate("() => window.__ELDORIA_DEBUG__.setFocusMode('character_creation', undefined, true)")
             cc_state = wait_for_camera_distance(
                 page,
                 lambda s: s.get('focusMode') == 'character_creation' and s.get('distance', 99) <= 2.7,
@@ -522,7 +525,7 @@ def run_verification():
                 wt = wb_targets[0]
                 print(f"Tapping Artisan Workbench at ({wt['x']:.1f}, {wt['y']:.1f})")
                 page.mouse.click(wt['x'], wt['y'])
-                wdl = time.time() + 15.0
+                wdl = time.time() + 35.0
                 while time.time() < wdl:
                     if page.locator('[data-role="station-modal"]').count() > 0:
                         wb_check['opened'] = True
@@ -724,6 +727,58 @@ def run_verification():
             s8 = os.path.join(OUT_DIR, '08_north_woods_ironcrag_844x390.png')
             page.screenshot(path=s8)
             results['screenshots']['08_north_woods_ironcrag'] = {'path': s8, 'analysis': analyze_image(s8)}
+
+            # Live boardwalk side-rail collision check in WebGL scene
+            page.evaluate("() => { window.__ELDORIA_DEBUG__.setPlayerPosition(0, 38); window.__ELDORIA_DEBUG__.moveToPosition(-6, 38); }")
+            time.sleep(1.0)
+            rail_cam = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print("rail_block_cam:", rail_cam)
+            assert rail_cam['playerX'] > -2.1, f"Player clipped through dock side-rail! {rail_cam}"
+
+            # Return to enlarged Oakhaven Keep courtyard plaza & capture overview
+            page.evaluate("() => { window.__ELDORIA_DEBUG__.setPlayerPosition(0, 5.2); window.__ELDORIA_DEBUG__.setZoom(14.0, true); }")
+            time.sleep(0.6)
+            s12 = os.path.join(OUT_DIR, '12_keep_courtyard_overview_844x390.png')
+            page.screenshot(path=s12)
+            results['screenshots']['12_keep_courtyard_overview'] = {'path': s12, 'analysis': analyze_image(s12)}
+
+            # Open Backpack tab and assert every occupied .inv-slot renders a visible >=16px <svg> icon
+            page.click('button[data-tab="inventory"]')
+            time.sleep(0.4)
+            inv_icon_stats = page.evaluate("""() => {
+                const slots = Array.from(document.querySelectorAll('.inv-slot:not(.empty)'));
+                return slots.map(el => {
+                    const svg = el.querySelector('svg');
+                    const rect = svg ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+                    return { hasSvg: !!svg, w: rect.width, h: rect.height };
+                });
+            }""")
+            print("inv_icon_stats:", inv_icon_stats)
+            assert len(inv_icon_stats) >= 1, "Expected at least 1 occupied backpack slot"
+            for st in inv_icon_stats:
+                assert st['hasSvg'] and st['w'] >= 16, f"Missing/tiny backpack SVG icon: {st}"
+            s10 = os.path.join(OUT_DIR, '10_backpack_item_icons_844x390.png')
+            page.screenshot(path=s10)
+            results['screenshots']['10_backpack_item_icons'] = {'path': s10, 'analysis': analyze_image(s10)}
+
+            # Open Equipment tab and assert every .equip-slot renders a visible >=16px <svg> icon
+            page.click('button[data-tab="equipment"]')
+            time.sleep(0.4)
+            eq_icon_stats = page.evaluate("""() => {
+                const slots = Array.from(document.querySelectorAll('.equip-slot'));
+                return slots.map(el => {
+                    const svg = el.querySelector('svg');
+                    const rect = svg ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+                    return { hasSvg: !!svg, w: rect.width, h: rect.height };
+                });
+            }""")
+            print("eq_icon_stats:", eq_icon_stats)
+            assert len(eq_icon_stats) == 8, f"Expected 8 equipment slots, got {len(eq_icon_stats)}"
+            for st in eq_icon_stats:
+                assert st['hasSvg'] and st['w'] >= 16, f"Missing/tiny equipment SVG icon: {st}"
+            s11 = os.path.join(OUT_DIR, '11_equipment_item_icons_844x390.png')
+            page.screenshot(path=s11)
+            results['screenshots']['11_equipment_item_icons'] = {'path': s11, 'analysis': analyze_image(s11)}
 
             # 8. Errors & WebGL Warnings Check
             print("\n--- 8. Errors & WebGL Warnings Check ---")

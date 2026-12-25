@@ -309,6 +309,55 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
     ],
     location: 'Highgate Sanctum',
     color: '#34585c'
+  },
+  {
+    id: 'coastal_crab',
+    name: 'Sandclaw Crab',
+    combatLevel: 7,
+    maxHp: 14,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    stats: { attack: 5, strength: 5, defence: 7, ranged: 1, magic: 1 },
+    bonuses: {
+      attackBonus: 2,
+      strengthBonus: 2,
+      meleeDefence: 6,
+      rangedDefence: 4,
+      magicDefence: -1
+    },
+    loot: [
+      { itemId: 'coins', minQty: 6, maxQty: 18, chance: 0.9 },
+      { itemId: 'raw_shrimp', minQty: 1, maxQty: 2, chance: 0.55 },
+      { itemId: 'raw_trout', minQty: 1, maxQty: 1, chance: 0.28 },
+      { itemId: 'uncut_sapphire', minQty: 1, maxQty: 1, chance: 0.1 }
+    ],
+    location: 'Saltmere Cove',
+    color: '#c95c3f'
+  },
+  {
+    id: 'cove_pirate',
+    name: 'Saltmere Corsair',
+    combatLevel: 25,
+    maxHp: 34,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    stats: { attack: 21, strength: 19, defence: 18, ranged: 8, magic: 1 },
+    bonuses: {
+      attackBonus: 13,
+      strengthBonus: 11,
+      meleeDefence: 12,
+      rangedDefence: 10,
+      magicDefence: 4
+    },
+    loot: [
+      { itemId: 'coins', minQty: 28, maxQty: 68, chance: 0.95 },
+      { itemId: 'bronze_scimitar', minQty: 1, maxQty: 1, chance: 0.14 },
+      { itemId: 'cooked_salmon', minQty: 1, maxQty: 1, chance: 0.35 },
+      { itemId: 'gold_ore', minQty: 1, maxQty: 1, chance: 0.22 },
+      { itemId: 'law_rune', minQty: 1, maxQty: 3, chance: 0.25 }
+    ],
+    location: 'Saltmere Cove',
+    color: '#6b2a34'
   }
 ];
 

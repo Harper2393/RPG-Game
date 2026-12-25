@@ -117,6 +117,18 @@ export const GATHERING_NODES_DATA: readonly GatheringNodeDef[] = [
     location: 'Riverbank'
   },
   {
+    id: 'maple_tree',
+    skill: 'woodcutting',
+    name: 'Maple Tree',
+    levelReq: 35,
+    xp: 90,
+    itemId: 'maple_logs',
+    requiredTool: 'axe',
+    baseTicks: 5,
+    successChanceBase: 0.5,
+    location: 'Whisperwood Grove'
+  },
+  {
     id: 'yew_tree',
     skill: 'woodcutting',
     name: 'Ancient Yew',

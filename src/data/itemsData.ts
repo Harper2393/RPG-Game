@@ -45,6 +45,14 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     value: 32
   },
   {
+    id: 'maple_logs',
+    name: 'Maple Logs',
+    description: 'Warm amber-grained maple timber prized for crafting.',
+    category: 'resource',
+    stackable: false,
+    value: 45
+  },
+  {
     id: 'yew_logs',
     name: 'Yew Logs',
     description: 'Fine dark yew timber prized by master archers.',

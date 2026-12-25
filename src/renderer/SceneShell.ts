@@ -28,6 +28,7 @@ import { HitsplatManager } from './HitsplatManager';
 import { ProceduralTextureLibrary, createProceduralTextures } from './ProceduralTextures';
 import { TWILIGHT_SUN_DIR, applyTwilightShader } from './TwilightShader';
 import { WaterMesh, createWaterMesh } from './WaterShader';
+import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
 
 export const DEFAULT_STAGE_WIDTH = 844;
 export const DEFAULT_STAGE_HEIGHT = 390;
@@ -47,14 +48,19 @@ export const WORLD_MAX_X = 64;
 export const WORLD_MIN_Z = -64;
 export const WORLD_MAX_Z = 64;
 
+export const KEEP_HALF_X = 21.5;
+export const NORTH_WALL_Z = -16.0;
+export const SOUTH_WALL_Z = 15.0;
+export const GATE_ARCH_HALF_W = 3.2;
+export const SOUTH_ARCH_HALF_W = 3.2;
+export const POND_CENTER_X = -13.2;
+export const POND_CENTER_Z = 7.6;
+export const POND_WATER_Y = 0.02;
+export const OCEAN_WATER_Y = -0.18;
+export const ACTOR_RADIUS = 0.36;
+
 const FOG_COLOR_HEX = '#382733';
-const FOG_DENSITY = 0.0095;
-const POND_CENTER_X = -6.2;
-const POND_CENTER_Z = 4.4;
-const NORTH_WALL_Z = -8.6;
-const GATE_ARCH_HALF_W = 2.8;
-const SOUTH_WALL_Z = 10.6;
-const SOUTH_ARCH_HALF_W = 3.6;
+const FOG_DENSITY = 0.0085;
 const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
 const SUN_DIR = TWILIGHT_SUN_DIR;
@@ -186,46 +192,38 @@ export function isOnCoastalDock(x: number, z: number): boolean {
 export function getTerrainHeight(x: number, z: number): number {
   let y = 0;
 
-  // 1. Central Oakhaven Keep sunken pond basin centered at (-6.2, 4.4)
-  const pd = Math.hypot((x - POND_CENTER_X) / 3.9, (z - POND_CENTER_Z) / 2.85);
+  // 1. Expanded SW courtyard sunken mill pond basin centered at (-13.2, 7.6)
+  const pd = Math.hypot((x - POND_CENTER_X) / 4.2, (z - POND_CENTER_Z) / 3.0);
   if (pd < 1.28) {
-    const basin = 1 - smoothstep(0.45, 1.22, pd);
-    y -= basin * 0.46;
+    const basin = 1 - smoothstep(0.42, 1.2, pd);
+    y -= basin * 0.52;
   }
 
-  // 2. Central courtyard Whisperwood knoll (west, behind pond)
-  const groveDist = Math.hypot((x + 6.9) / 4.2, (z + 2.2) / 3.2);
-  if (groveDist < 1.15) {
-    y += (1 - smoothstep(0.2, 1.15, groveDist)) * 0.34;
+  // 2. Central Keep level courtyard & wide radial cobblestone avenues
+  const inKeepX = Math.abs(x) < KEEP_HALF_X + 1.5;
+  const inKeepZ = z > NORTH_WALL_Z - 1.5 && z < SOUTH_WALL_Z + 1.5;
+  if (inKeepX && inKeepZ && pd >= 1.22) {
+    y = 0;
   }
 
-  // 3. Central courtyard Oakhaven Quarry stepped rocky terrace (east)
-  const quarryDist = Math.hypot((x - 7.1) / 4.2, (z + 3.0) / 3.4);
-  if (quarryDist < 1.2) {
-    const raw = (1 - smoothstep(0.2, 1.2, quarryDist)) * 0.52;
-    const terrace = Math.floor(raw * 3.5) / 3.5;
-    y += raw * 0.55 + terrace * 0.45;
+  // Slight gentle rise behind Guildhall/Bank square for architectural depth (far enough from pond)
+  const groveDist = Math.hypot((x + 15.5) / 5.5, (z + 8.0) / 4.0);
+  if (groveDist < 1.15 && pd > 1.25 && Math.abs(x) > 4.0 && Math.abs(z) > 3.5) {
+    y += (1 - smoothstep(0.25, 1.15, groveDist)) * 0.08;
   }
 
-  // 4. Keep central cobbled plaza and radial stone walkways level
+  // Keep central cobbled plaza and radial avenues completely level
   const plazaDist = Math.hypot(x, z);
-  const onPlaza = 1 - smoothstep(2.4, 3.8, plazaDist);
-  const onNSPath = (1 - smoothstep(1.2, 2.5, Math.abs(x))) * (z < 33 && z > -60 ? 1 : 0);
-  const onEWPath = (1 - smoothstep(0.95, 1.75, Math.abs(z - 0.5))) * (Math.abs(x) < 4.6 ? 1 : 0);
-  const flatten = Math.max(onPlaza, onNSPath * 0.85, onEWPath * 0.75);
-  y *= 1 - flatten * 0.92;
+  const onPlaza = 1 - smoothstep(3.2, 5.2, plazaDist);
+  const onNSPath = (1 - smoothstep(2.0, 3.2, Math.abs(x))) * (z < 33 && z > -60 ? 1 : 0);
+  const onEWPath = (1 - smoothstep(1.8, 2.8, Math.abs(z))) * (Math.abs(x) < 20.5 ? 1 : 0);
+  const flatten = Math.max(onPlaza, onNSPath * 0.92, onEWPath * 0.92);
+  y *= 1 - flatten;
 
-  // Keep Guildhall footprint smooth so plinth sits cleanly
-  const guildDist = Math.hypot((x + 8.4) / 2.8, (z + 5.4) / 2.2);
-  if (guildDist < 1.25 && pd > 1.25) {
-    const gf = 1 - smoothstep(0.65, 1.25, guildDist);
-    y = y * (1 - gf) + 0.14 * gf;
-  }
-
-  // 5. South Zone: Saltmere Cove sandy beach sloping into ocean bay (z > 16)
-  if (z > 16) {
-    const beachSlope = smoothstep(16, 35, z);
-    const waveShape = Math.sin(x * 0.11) * 0.12 + Math.cos(x * 0.055) * 0.08;
+  // 5. South Zone: Saltmere Cove sandy beach sloping into ocean bay (z > 19)
+  if (z > 19) {
+    const beachSlope = smoothstep(19, 35, z);
+    const waveShape = Math.sin(x * 0.11) * 0.1 + Math.cos(x * 0.055) * 0.07;
     const coveCurve = Math.abs(x) > 22 ? smoothstep(22, 48, Math.abs(x)) * 0.85 : 0;
     y -= beachSlope * (0.28 + waveShape) - coveCurve;
     if (z > 33.5) {
@@ -239,16 +237,16 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // 6. North Zone: Whisperwood rolling hills & Ironcrag Ridge outcrops (z < -13)
-  if (z < -13) {
-    const northFactor = smoothstep(-13, -24, z);
+  // 6. North Zone: Whisperwood rolling hills & Ironcrag Ridge outcrops (z < -18)
+  if (z < -18) {
+    const northFactor = smoothstep(-18, -28, z);
     const rolling =
       (Math.sin(x * 0.14) * Math.cos(z * 0.12) * 0.45 +
         Math.sin(x * 0.07 + z * 0.09) * 0.5 +
         0.25) *
       northFactor;
     // Keep winding forest road smooth through the center
-    const roadCenter = Math.sin((z + 12) * 0.09) * 3.0;
+    const roadCenter = Math.sin((z + 16) * 0.09) * 3.0;
     const onNorthRoad = 1 - smoothstep(1.8, 4.2, Math.abs(x - roadCenter));
     y += rolling * (1 - onNorthRoad * 0.82);
 
@@ -431,23 +429,32 @@ interface WorldMonsterSpawnDef {
 }
 
 const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
-  { spawnId: 'rat_1', enemyId: 'field_rat', x: 2.8, z: -1.1, radius: 0.45, speed: 0.95, phase: 0.4 },
-  { spawnId: 'rat_2', enemyId: 'field_rat', x: 2.1, z: 3.0, radius: 0.5, speed: 0.85, phase: 2.0 },
-  { spawnId: 'goblin_1', enemyId: 'goblin_raider', x: 3.2, z: -5.4, radius: 0.7, speed: 0.7, phase: 1.1 },
-  { spawnId: 'goblin_2', enemyId: 'goblin_raider', x: -1.8, z: -10.6, radius: 0.85, speed: 0.65, phase: 3.2 },
-  { spawnId: 'wolf_1', enemyId: 'dire_wolf', x: -9.0, z: -2.0, radius: 0.8, speed: 0.9, phase: 0.8 },
-  { spawnId: 'skeleton_1', enemyId: 'skeleton_archer', x: 4.8, z: -10.4, radius: 0.75, speed: 0.55, phase: 2.6 },
-  { spawnId: 'bandit_1', enemyId: 'highway_bandit', x: 9.6, z: 2.2, radius: 0.7, speed: 0.68, phase: 4.0 },
-  { spawnId: 'cultist_1', enemyId: 'dark_cultist', x: -8.8, z: 9.2, radius: 0.65, speed: 0.5, phase: 1.7 },
-  { spawnId: 'wraith_1', enemyId: 'frost_wraith', x: 13.4, z: 8.8, radius: 0.72, speed: 0.6, phase: 5.1 },
-  // North Zone: Whisperwood & Ironcrag Ridge
-  { spawnId: 'north_wolf_1', enemyId: 'dire_wolf', x: -9.5, z: -22.0, radius: 1.1, speed: 0.92, phase: 0.5 },
-  { spawnId: 'north_wolf_2', enemyId: 'dire_wolf', x: 8.5, z: -27.5, radius: 1.2, speed: 0.88, phase: 2.3 },
-  { spawnId: 'north_skeleton_1', enemyId: 'skeleton_archer', x: -5.5, z: -34.0, radius: 1.0, speed: 0.58, phase: 1.4 },
-  { spawnId: 'north_bandit_1', enemyId: 'highway_bandit', x: 6.2, z: -38.5, radius: 1.1, speed: 0.7, phase: 3.1 },
-  { spawnId: 'north_cultist_1', enemyId: 'dark_cultist', x: -12.0, z: -44.0, radius: 0.95, speed: 0.52, phase: 4.6 },
+  // Oakhaven Keep Training Yard (NE district) & roomy outskirts
+  { spawnId: 'rat_1', enemyId: 'field_rat', x: 8.4, z: -3.8, radius: 0.9, speed: 0.95, phase: 0.4 },
+  { spawnId: 'rat_2', enemyId: 'field_rat', x: 15.8, z: -3.8, radius: 0.85, speed: 0.85, phase: 2.0 },
+  { spawnId: 'goblin_1', enemyId: 'goblin_raider', x: 13.5, z: -9.8, radius: 1.0, speed: 0.7, phase: 1.1 },
+  { spawnId: 'goblin_2', enemyId: 'goblin_raider', x: 7.4, z: -11.6, radius: 0.9, speed: 0.65, phase: 3.2 },
+  { spawnId: 'wolf_1', enemyId: 'dire_wolf', x: -16.8, z: 1.8, radius: 0.95, speed: 0.9, phase: 0.8 },
+  { spawnId: 'skeleton_1', enemyId: 'skeleton_archer', x: 17.5, z: -11.4, radius: 0.85, speed: 0.55, phase: 2.6 },
+  { spawnId: 'bandit_1', enemyId: 'highway_bandit', x: 17.6, z: 2.6, radius: 0.85, speed: 0.68, phase: 4.0 },
+  { spawnId: 'cultist_1', enemyId: 'dark_cultist', x: -16.8, z: 12.2, radius: 0.8, speed: 0.5, phase: 1.7 },
+  { spawnId: 'wraith_1', enemyId: 'frost_wraith', x: 18.2, z: 12.4, radius: 0.8, speed: 0.6, phase: 5.1 },
+  // South Zone: Saltmere Cove (crabs & corsair pirates)
+  { spawnId: 'cove_crab_1', enemyId: 'coastal_crab', x: -11.5, z: 28.2, radius: 1.3, speed: 0.85, phase: 0.3 },
+  { spawnId: 'cove_crab_2', enemyId: 'coastal_crab', x: 5.6, z: 28.6, radius: 1.1, speed: 0.9, phase: 2.4 },
+  { spawnId: 'cove_crab_3', enemyId: 'coastal_crab', x: 13.8, z: 29.0, radius: 1.2, speed: 0.8, phase: 4.1 },
+  { spawnId: 'cove_pirate_1', enemyId: 'cove_pirate', x: -16.2, z: 24.5, radius: 1.1, speed: 0.72, phase: 1.5 },
+  { spawnId: 'cove_pirate_2', enemyId: 'cove_pirate', x: 14.5, z: 23.8, radius: 1.1, speed: 0.75, phase: 3.7 },
+  // North Zone: Whisperwood & Ironcrag Ridge (homeZ < -17)
+  { spawnId: 'north_wolf_1', enemyId: 'dire_wolf', x: -9.5, z: -22.5, radius: 1.1, speed: 0.92, phase: 0.5 },
+  { spawnId: 'north_wolf_2', enemyId: 'dire_wolf', x: 8.8, z: -27.5, radius: 1.2, speed: 0.88, phase: 2.3 },
+  { spawnId: 'north_skeleton_1', enemyId: 'skeleton_archer', x: -5.8, z: -34.0, radius: 1.0, speed: 0.58, phase: 1.4 },
+  { spawnId: 'north_bandit_1', enemyId: 'highway_bandit', x: 6.8, z: -38.5, radius: 1.1, speed: 0.7, phase: 3.1 },
+  { spawnId: 'north_cultist_1', enemyId: 'dark_cultist', x: -11.5, z: -43.5, radius: 0.95, speed: 0.52, phase: 4.6 },
   { spawnId: 'north_guard_1', enemyId: 'ironcrag_guard', x: 11.5, z: -48.0, radius: 0.9, speed: 0.62, phase: 0.9 },
-  { spawnId: 'north_guard_2', enemyId: 'ironcrag_guard', x: -14.0, z: -53.5, radius: 0.95, speed: 0.6, phase: 2.9 }
+  { spawnId: 'north_guard_2', enemyId: 'ironcrag_guard', x: -13.5, z: -53.5, radius: 0.95, speed: 0.6, phase: 2.9 },
+  { spawnId: 'north_wraith_1', enemyId: 'frost_wraith', x: 9.8, z: -43.2, radius: 0.95, speed: 0.64, phase: 1.9 },
+  { spawnId: 'north_golem_1', enemyId: 'adamant_golem', x: 4.5, z: -55.0, radius: 0.9, speed: 0.45, phase: 3.5 }
 ];
 
 interface WorldMonsterInstance {
@@ -503,14 +510,15 @@ interface HaloEntry {
   phase: number;
 }
 
-const DEFAULT_IDLE_LOOK = new THREE.Vector3(-0.3, 1.45, -1.2);
-const DEFAULT_IDLE_PLAYER_POS = new THREE.Vector3(0.2, 0, 2.2);
+const DEFAULT_IDLE_LOOK = new THREE.Vector3(0, 1.5, 0);
+const DEFAULT_IDLE_PLAYER_POS = new THREE.Vector3(0, 0, 4.4);
 
 export class SceneShell {
   public readonly container: HTMLElement;
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly hasWebGL: boolean;
+  public readonly worldCollision: WorldCollisionSystem;
   public onInteract?: (interaction: SceneInteraction) => void;
   public onHoverChange?: (label: string | null) => void;
   public onZoomChange?: (distance: number) => void;
@@ -530,6 +538,9 @@ export class SceneShell {
   private textures: ProceduralTextureLibrary;
   private waterMesh: WaterMesh | null = null;
   private oceanWaterMesh: WaterMesh | null = null;
+  private fountainWaterMesh: WaterMesh | null = null;
+  private lodestoneCrystal: THREE.Mesh | null = null;
+  private lighthouseBeacon: THREE.Group | null = null;
   private skyMat: THREE.ShaderMaterial | null = null;
   private sunbeamMeshes: THREE.Mesh[] = [];
   private sunbeamMats: THREE.ShaderMaterial[] = [];
@@ -732,8 +743,24 @@ export class SceneShell {
     this.scene.add(this.dockLanternLight);
 
     this.shrineCrystalLight = new THREE.PointLight('#5ce1ff', 3.0, 11.5);
-    this.shrineCrystalLight.position.set(0, 1.85, 6.4);
+    this.shrineCrystalLight.position.set(-6.2, 2.0, 11.2);
     this.scene.add(this.shrineCrystalLight);
+
+    this.worldCollision = new WorldCollisionSystem({
+      minX: WORLD_MIN_X,
+      maxX: WORLD_MAX_X,
+      minZ: WORLD_MIN_Z,
+      maxZ: WORLD_MAX_Z,
+      isTerrainWater: (x: number, z: number) => {
+        const y = getTerrainHeight(x, z);
+        // Saltmere Cove ocean plane sits at y = -0.18 starting at z = 31.5; block before stepping into water
+        if (z > 31.2 && y <= -0.13) return true;
+        // Courtyard SW mill pond water plane sits at y = 0.02
+        const pd = Math.hypot((x - POND_CENTER_X) / 4.2, (z - POND_CENTER_Z) / 3.0);
+        if (pd < 1.18 && y <= 0.01) return true;
+        return false;
+      }
+    });
 
     this.particleTexture = createSoftParticleTexture();
     this.hitsplatMgr = new HitsplatManager(this.scene);
@@ -949,43 +976,6 @@ export class SceneShell {
       bevelThickness: 0.03
     });
     geo.translate(0, 0, -width / 2);
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  private createGothicArchFacadeGeo(
-    totalW: number,
-    totalH: number,
-    archHalfW: number,
-    springY: number,
-    apexY: number,
-    depth: number
-  ): THREE.ExtrudeGeometry {
-    const shape = new THREE.Shape();
-    shape.moveTo(-totalW / 2, 0);
-    shape.lineTo(totalW / 2, 0);
-    shape.lineTo(totalW / 2, totalH);
-    shape.lineTo(-totalW / 2, totalH);
-    shape.closePath();
-
-    const hole = new THREE.Path();
-    hole.moveTo(-archHalfW, 0);
-    hole.lineTo(archHalfW, 0);
-    hole.lineTo(archHalfW, springY);
-    hole.quadraticCurveTo(archHalfW * 0.88, (springY + apexY) * 0.68, 0, apexY);
-    hole.quadraticCurveTo(-archHalfW * 0.88, (springY + apexY) * 0.68, -archHalfW, springY);
-    hole.closePath();
-    shape.holes.push(hole);
-
-    const geo = new THREE.ExtrudeGeometry(shape, {
-      depth,
-      bevelEnabled: true,
-      bevelSegments: 2,
-      curveSegments: 16,
-      bevelSize: 0.05,
-      bevelThickness: 0.05
-    });
-    geo.translate(0, 0, -depth / 2);
     geo.computeVertexNormals();
     return geo;
   }
@@ -1954,11 +1944,12 @@ export class SceneShell {
       kind: 'oak' | 'pine' | 'willow' | 'yew',
       tint: string,
       swayAmp: number,
-      swaySpeed: number
+      swaySpeed: number,
+      forceTint = false
     ): THREE.MeshStandardMaterial => {
       const tex = this.textures.getFoliage(kind);
       const mat = new THREE.MeshStandardMaterial({
-        color: tex ? '#ffffff' : tint,
+        color: tex && !forceTint ? '#ffffff' : tint,
         roughness: 0.82,
         side: THREE.DoubleSide,
         depthWrite: true,
@@ -1977,6 +1968,7 @@ export class SceneShell {
     const oakLeafMat = makeFoliageMat('oak', '#5c8a3d', 0.05, 1.5);
     const willowMat = makeFoliageMat('willow', '#6b8e50', 0.065, 1.85);
     const yewMat = makeFoliageMat('yew', '#274734', 0.04, 1.25);
+    const mapleLeafMat = makeFoliageMat('oak', '#e0632f', 0.055, 1.6, true);
 
     const goldMat = new THREE.MeshStandardMaterial({ color: '#e5b84c', metalness: 0.74, roughness: 0.32 });
     const steelMat = new THREE.MeshStandardMaterial({ color: '#b4bcc8', metalness: 0.82, roughness: 0.26 });
@@ -2014,177 +2006,226 @@ export class SceneShell {
       return mesh;
     };
 
-    // 1. Sculpted Textured Terrain + Cobblestone Plaza & North Gate Road
+    // 1. Sculpted Textured Terrain + Spacious Cobblestone Avenues & District Plazas
     this.groundMesh = this.buildSculptedTerrain();
     this.scene.add(this.groundMesh);
 
-    const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(3.15, 3.25, 0.08, 24), cobbleMat);
+    const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.95, 0.08, 32), cobbleMat);
     plazaDisc.position.set(0, 0.01, 0);
     plazaDisc.receiveShadow = true;
     this.scene.add(plazaDisc);
 
-    // North cobblestone avenue running RIGHT THROUGH the raised Gatehouse archway
-    const northRoad = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.06, 17.5), roadMat);
-    northRoad.position.set(0, 0.015, -3.5);
+    // Wide 4.4u cobblestone N–S main avenue & E–W cross-avenue
+    const northRoad = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.06, 33.5), roadMat);
+    northRoad.position.set(0, 0.012, -0.5);
     northRoad.receiveShadow = true;
-    this.scene.add(northRoad);
+    const crossRoad = new THREE.Mesh(new THREE.BoxGeometry(41.5, 0.06, 4.4), roadMat);
+    crossRoad.position.set(0, 0.011, 0);
+    crossRoad.receiveShadow = true;
+    this.scene.add(northRoad, crossRoad);
 
-    // 2. Keep Walls (split cleanly for open walkable Gatehouse arch!)
-    const leftBackWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(11.1, 4.0, 1.4), darkStoneMat));
-    leftBackWall.position.set(-7.65, 1.9, NORTH_WALL_Z);
-    const rightBackWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(11.1, 4.0, 1.4), darkStoneMat));
-    rightBackWall.position.set(7.65, 1.9, NORTH_WALL_Z);
+    // District paving pads (Market Square NW, Training Yard NE, Smithy Plaza SE)
+    const marketPad = new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.05, 11.5), cobbleMat);
+    marketPad.position.set(-13.5, 0.009, -7.8);
+    marketPad.receiveShadow = true;
+    const trainingPad = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.05, 11.5), roadMat);
+    trainingPad.position.set(13.6, 0.008, -7.8);
+    trainingPad.receiveShadow = true;
+    const smithyPad = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.05, 10.6), cobbleMat);
+    smithyPad.position.set(13.8, 0.009, 7.6);
+    smithyPad.receiveShadow = true;
+    this.scene.add(marketPad, trainingPad, smithyPad);
+
+    // Central Octagonal Tiered Stone Fountain & Glowing Arcane Lodestone (`(0, 0)`)
+    const fountainGroup = new THREE.Group();
+    fountainGroup.position.set(0, 0, 0);
+    const fBase = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.25, 0.34, 8), darkStoneMat));
+    fBase.position.y = 0.17;
+    const fRim = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.02, 2.02, 0.32, 8, 1, true), stoneMat));
+    fRim.position.y = 0.44;
+    const fLip = castShadowMesh(new THREE.Mesh(new THREE.TorusGeometry(1.92, 0.14, 8, 8), stoneMat));
+    fLip.rotation.x = Math.PI / 2;
+    fLip.rotation.z = Math.PI / 8;
+    fLip.position.y = 0.56;
+    const fPedestal = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 1.35, 8), darkStoneMat));
+    fPedestal.position.y = 0.88;
+    const fBowl = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.38, 0.32, 8), stoneMat));
+    fBowl.position.y = 1.48;
+    const fWater = createWaterMesh({
+      width: 3.3,
+      depth: 3.3,
+      segments: 12,
+      deepColor: '#0e4c6b',
+      shallowColor: '#38bdf8',
+      foamColor: '#e0f2fe',
+      sunColor: '#ffe0a3',
+      twilightColor: '#4c3b78',
+      fogColor: FOG_COLOR_HEX,
+      fogDensity: FOG_DENSITY,
+      sunDirection: SUN_DIR,
+      normalMap: this.textures.getWaterNormal(1, 1)
+    });
+    fWater.position.y = 0.48;
+    this.fountainWaterMesh = fWater;
+    const lodestone = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), crystalMat);
+    lodestone.scale.set(0.75, 1.55, 0.75);
+    lodestone.position.y = 2.45;
+    this.lodestoneCrystal = lodestone;
+    const fLight = new THREE.PointLight('#5ce1ff', 2.8, 14);
+    fLight.position.set(0, 2.55, 0);
+    fountainGroup.add(fBase, fRim, fLip, fPedestal, fBowl, fWater, lodestone, fLight);
+    this.scene.add(fountainGroup);
+    this.addGlowHalo(new THREE.Vector3(0, 2.45, 0), '#67e8f9', 2.2, 0.5);
+    this.worldCollision.addCircle(0, 0, 2.22, 'fountain', 'central_fountain');
+
+    // 2. Enlarged Oakhaven Keep Stone Curtain Walls (43 x 31 units, ~1,333 sq u)
+    const northWallSegW = KEEP_HALF_X - GATE_ARCH_HALF_W; // 18.3u each side
+    const leftBackWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(northWallSegW, 4.4, 1.5), darkStoneMat));
+    leftBackWall.position.set(-(GATE_ARCH_HALF_W + northWallSegW * 0.5), 2.1, NORTH_WALL_Z);
+    const rightBackWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(northWallSegW, 4.4, 1.5), darkStoneMat));
+    rightBackWall.position.set(GATE_ARCH_HALF_W + northWallSegW * 0.5, 2.1, NORTH_WALL_Z);
     this.scene.add(leftBackWall, rightBackWall);
+    this.worldCollision.addBox(leftBackWall.position.x, NORTH_WALL_Z, northWallSegW * 0.5, 0.85, 'keep_wall', 0, 'north_wall_w');
+    this.worldCollision.addBox(rightBackWall.position.x, NORTH_WALL_Z, northWallSegW * 0.5, 0.85, 'keep_wall', 0, 'north_wall_e');
 
-    for (let x = -11.5; x <= 11.5; x += 2.3) {
-      if (Math.abs(x) < 2.2) continue;
-      const merlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.95, 1.55), stoneMat));
-      merlon.position.set(x, 4.35, NORTH_WALL_Z);
+    for (let x = -KEEP_HALF_X + 1.4; x <= KEEP_HALF_X - 1.4; x += 2.6) {
+      if (Math.abs(x) < GATE_ARCH_HALF_W + 0.6) continue;
+      const merlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.95, 1.65), stoneMat));
+      merlon.position.set(x, 4.65, NORTH_WALL_Z);
       this.scene.add(merlon);
     }
 
-    const leftWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.3, 18.2), sideWallStoneMat));
-    leftWall.position.set(-12.4, 1.55, -0.4);
-    const rightWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.3, 18.2), sideWallStoneMat));
-    rightWall.position.set(12.4, 1.55, -0.4);
+    const sideWallLen = SOUTH_WALL_Z - NORTH_WALL_Z; // 31.0u
+    const sideWallMidZ = (SOUTH_WALL_Z + NORTH_WALL_Z) * 0.5;
+    const leftWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, sideWallLen), sideWallStoneMat));
+    leftWall.position.set(-KEEP_HALF_X, 1.85, sideWallMidZ);
+    const rightWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, sideWallLen), sideWallStoneMat));
+    rightWall.position.set(KEEP_HALF_X, 1.85, sideWallMidZ);
     this.scene.add(leftWall, rightWall);
+    this.worldCollision.addBox(-KEEP_HALF_X, sideWallMidZ, 0.85, sideWallLen * 0.5, 'keep_wall', 0, 'west_wall');
+    this.worldCollision.addBox(KEEP_HALF_X, sideWallMidZ, 0.85, sideWallLen * 0.5, 'keep_wall', 0, 'east_wall');
 
     for (const side of [-1, 1]) {
-      const wx = side * 12.4;
-      for (let wz = -6.6; wz <= 7.8; wz += 2.4) {
-        const sMerlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.85, 1.15), stoneMat));
-        sMerlon.position.set(wx, 3.55, wz);
+      const wx = side * KEEP_HALF_X;
+      for (let wz = NORTH_WALL_Z + 2.4; wz <= SOUTH_WALL_Z - 2.4; wz += 2.8) {
+        const sMerlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.85, 1.25), stoneMat));
+        sMerlon.position.set(wx, 4.05, wz);
         this.scene.add(sMerlon);
       }
-      const buttressGeo = this.createGothicButtressGeo(0.85, 3.1, 1.05);
-      for (const bz of [-4.2, 0.4, 4.8]) {
+      const buttressGeo = this.createGothicButtressGeo(0.9, 3.4, 1.1);
+      for (const bz of [-10.0, -3.5, 3.0, 9.5]) {
         const buttress = castShadowMesh(new THREE.Mesh(buttressGeo, stoneMat));
-        buttress.position.set(wx - side * 0.65, -0.1, bz);
+        buttress.position.set(wx - side * 0.72, -0.1, bz);
         if (side === 1) buttress.rotation.y = Math.PI;
         this.scene.add(buttress);
       }
-      const pillar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.22, 4.4, 18), stoneMat));
-      pillar.position.set(wx, 2.1, 8.4);
-      const pCap = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.22, 1.75, 18), roofSlateMat));
-      pCap.position.set(wx, 4.28, 8.4);
-      this.scene.add(pillar, pCap);
 
-      for (const tz of [-3.6, 1.6]) {
+      for (const tz of [-9.5, 0.0, 9.5]) {
         const sCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(wx - side * 0.68, 2.15, tz),
-          new THREE.Vector3(wx - side * 0.88, 2.25, tz),
-          new THREE.Vector3(wx - side * 1.02, 2.38, tz)
+          new THREE.Vector3(wx - side * 0.74, 2.35, tz),
+          new THREE.Vector3(wx - side * 0.94, 2.45, tz),
+          new THREE.Vector3(wx - side * 1.08, 2.58, tz)
         ]);
         const brk = new THREE.Mesh(new THREE.TubeGeometry(sCurve, 12, 0.026, 8, false), ironMat);
         const hdl = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.5, 10), darkWoodMat);
-        hdl.position.set(wx - side * 1.02, 2.4, tz);
+        hdl.position.set(wx - side * 1.08, 2.6, tz);
         const flm = this.createLayeredFlame(0.95);
-        flm.position.set(wx - side * 1.02, 2.58, tz);
+        flm.position.set(wx - side * 1.08, 2.78, tz);
         this.torchFlames.push(flm);
         this.scene.add(brk, hdl, flm);
-        this.addGlowHalo(new THREE.Vector3(wx - side * 1.02, 2.75, tz), '#ff9b3d', 1.35, wzPhase(tz));
+        this.addGlowHalo(new THREE.Vector3(wx - side * 1.08, 2.95, tz), '#ff9b3d', 1.35, wzPhase(tz));
       }
-      const sLight = new THREE.PointLight('#ff9b3d', 1.8, 10.5);
-      sLight.position.set(wx - side * 1.5, 2.6, -1.0);
+      const sLight = new THREE.PointLight('#ff9b3d', 1.9, 13.0);
+      sLight.position.set(wx - side * 1.7, 2.8, -1.0);
       this.sideTorchLights.push(sLight);
       this.scene.add(sLight);
     }
 
-    const makeTower = (x: number, z: number) => {
-      const base = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.94, 6.2, 20), stoneMat));
-      base.position.set(x, 2.9, z);
-      const collar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.7, 0.48, 20), darkStoneMat));
-      collar.position.set(x, 5.95, z);
-      const roof = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(2.05, 3.35, 22), roofSlateMat));
-      roof.position.set(x, 6.18, z);
+    const makeTower = (x: number, z: number, tag: string) => {
+      const base = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.18, 6.8, 20), stoneMat));
+      base.position.set(x, 3.25, z);
+      const collar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.16, 1.96, 0.5, 20), darkStoneMat));
+      collar.position.set(x, 6.6, z);
+      const roof = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(2.35, 3.65, 22), roofSlateMat));
+      roof.position.set(x, 6.85, z);
       const finialPts = [
         new THREE.Vector2(0.0, 0),
-        new THREE.Vector2(0.11, 0.14),
+        new THREE.Vector2(0.12, 0.14),
         new THREE.Vector2(0.05, 0.35),
-        new THREE.Vector2(0.09, 0.56),
-        new THREE.Vector2(0.02, 1.05),
-        new THREE.Vector2(0.0, 1.1)
+        new THREE.Vector2(0.1, 0.58),
+        new THREE.Vector2(0.02, 1.15),
+        new THREE.Vector2(0.0, 1.2)
       ];
       const finial = new THREE.Mesh(new THREE.LatheGeometry(finialPts, 12), goldMat);
-      finial.position.set(x, 9.42, z);
-      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.78, 0.16), windowGlowMat);
-      slit.position.set(x, 4.1, z + 1.66);
+      finial.position.set(x, 10.4, z);
+      const slitZ = z < 0 ? z + 1.92 : z - 1.92;
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.85, 0.16), windowGlowMat);
+      slit.position.set(x, 4.4, slitZ);
       this.scene.add(base, collar, roof, finial, slit);
-      this.addGlowHalo(new THREE.Vector3(x, 4.1, z + 1.82), '#ffaa42', 1.4, x * 0.3);
+      this.addGlowHalo(new THREE.Vector3(x, 4.4, slitZ + (z < 0 ? 0.18 : -0.18)), '#ffaa42', 1.45, x * 0.3);
+      this.worldCollision.addCircle(x, z, 2.2, 'watchtower', tag);
     };
-    makeTower(-12.2, NORTH_WALL_Z);
-    makeTower(12.2, NORTH_WALL_Z);
+    makeTower(-KEEP_HALF_X, NORTH_WALL_Z, 'tower_nw');
+    makeTower(KEEP_HALF_X, NORTH_WALL_Z, 'tower_ne');
+    makeTower(-KEEP_HALF_X, SOUTH_WALL_Z, 'tower_sw');
+    makeTower(KEEP_HALF_X, SOUTH_WALL_Z, 'tower_se');
 
-    // Pointed Gothic Stone Gatehouse with beveled voussoir trim & RAISED wrought-iron portcullis
-    const gateFacadeGeo = this.createGothicArchFacadeGeo(6.4, 5.95, 1.46, 2.45, 4.25, 2.5);
-    const gateFacade = castShadowMesh(new THREE.Mesh(gateFacadeGeo, stoneMat));
-    gateFacade.position.set(0, -0.05, NORTH_WALL_Z + 0.35);
-    this.scene.add(gateFacade);
-
-    const gateCornice = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.75, 0.38, 2.85), darkStoneMat));
-    gateCornice.position.set(0, 6.02, NORTH_WALL_Z + 0.35);
-    this.scene.add(gateCornice);
-
-    // Pointed Gothic voussoir arch trim front & back
-    const archTrimL = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-1.54, 2.35, 0),
-      new THREE.Vector3(-1.38, 3.35, 0),
-      new THREE.Vector3(0, 4.38, 0)
-    ]);
-    const archTrimR = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(1.54, 2.35, 0),
-      new THREE.Vector3(1.38, 3.35, 0),
-      new THREE.Vector3(0, 4.38, 0)
-    ]);
-    for (const tz of [NORTH_WALL_Z + 1.62, NORTH_WALL_Z - 0.92]) {
-      const mL = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(archTrimL, 14, 0.17, 10, false), darkStoneMat));
-      mL.position.z = tz;
-      const mR = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(archTrimR, 14, 0.17, 10, false), darkStoneMat));
-      mR.position.z = tz;
-      this.scene.add(mL, mR);
+    // Grand Twin-Bastion Gothic North Gatehouse (passable archway |x| <= 3.2)
+    for (const side of [-1, 1] as const) {
+      const bx = side * (GATE_ARCH_HALF_W + 1.25);
+      const bastion = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.72, 6.2, 16), stoneMat));
+      bastion.position.set(bx, 3.0, NORTH_WALL_Z + 0.15);
+      const bCollar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.58, 0.42, 16), darkStoneMat));
+      bCollar.position.set(bx, 6.0, NORTH_WALL_Z + 0.15);
+      const bCap = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.88, 2.8, 16), roofSlateMat));
+      bCap.position.set(bx, 6.22, NORTH_WALL_Z + 0.15);
+      const banner = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 2.3), new THREE.MeshStandardMaterial({ color: '#8f242c', side: THREE.DoubleSide, roughness: 0.78 }));
+      banner.position.set(bx, 3.85, NORTH_WALL_Z + 1.76);
+      this.scene.add(bastion, bCollar, bCap, banner);
+      this.worldCollision.addCircle(bx, NORTH_WALL_Z + 0.15, 1.65, 'gatehouse_pier', `north_gate_pier_${side < 0 ? 'w' : 'e'}`);
     }
-
-    // Raised Iron Portcullis (bottom spikes sit above y = 3.16 leaving open walkable Gothic archway)
-    for (let px = -1.15; px <= 1.16; px += 0.46) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 1.35, 10), ironMat);
-      bar.position.set(px, 3.92, NORTH_WALL_Z + 0.72);
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.24, 6), ironMat);
+    const nGateBridge = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(GATE_ARCH_HALF_W * 2 + 2.2, 1.65, 2.7), stoneMat));
+    nGateBridge.position.set(0, 5.2, NORTH_WALL_Z + 0.15);
+    this.scene.add(nGateBridge);
+    // Raised Iron Portcullis above passable arch
+    for (let px = -2.2; px <= 2.21; px += 0.55) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 1.5, 10), ironMat);
+      bar.position.set(px, 4.1, NORTH_WALL_Z + 0.65);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.28, 6), ironMat);
       spike.rotation.x = Math.PI;
-      spike.position.set(px, 3.16, NORTH_WALL_Z + 0.72);
+      spike.position.set(px, 3.25, NORTH_WALL_Z + 0.65);
       this.scene.add(bar, spike);
     }
-    for (const py of [3.55, 4.15]) {
-      const hBar = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 0.08), ironMat);
-      hBar.position.set(0, py, NORTH_WALL_Z + 0.72);
+    for (const py of [3.65, 4.25]) {
+      const hBar = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.09, 0.09), ironMat);
+      hBar.position.set(0, py, NORTH_WALL_Z + 0.65);
       this.scene.add(hBar);
     }
 
-    // Open double oak gate doors with wrought-iron S-scroll hinges flanking the passageway
-    for (const side of [-1, 1] as const) {
-      const door = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.1, 1.25), darkWoodMat));
-      door.position.set(side * 1.34, 1.55, NORTH_WALL_Z - 0.35);
-      const scroll = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 1.22, 1.1, NORTH_WALL_Z + 0.12),
-        new THREE.Vector3(side * 1.22, 1.55, NORTH_WALL_Z - 0.22),
-        new THREE.Vector3(side * 1.22, 1.98, NORTH_WALL_Z - 0.62),
-        new THREE.Vector3(side * 1.22, 2.24, NORTH_WALL_Z - 0.42)
-      ]);
-      const ironScroll = new THREE.Mesh(new THREE.TubeGeometry(scroll, 16, 0.025, 8, false), ironMat);
-      this.scene.add(door, ironScroll);
+    // Twin flickering Gatehouse braziers framing the wide North avenue
+    this.addStoneBrazier(-3.3, NORTH_WALL_Z + 2.5, stoneMat, ironMat, flameMat);
+    this.worldCollision.addCircle(-3.3, NORTH_WALL_Z + 2.5, 0.45, 'brazier');
+    this.addStoneBrazier(3.3, NORTH_WALL_Z + 2.5, stoneMat, ironMat, flameMat);
+    this.worldCollision.addCircle(3.3, NORTH_WALL_Z + 2.5, 0.45, 'brazier');
+
+    // Courtyard wrought-iron lanterns lining the wide avenues (all collider-registered)
+    for (const [lx, lz] of [
+      [-3.1, -4.6],
+      [3.1, -4.6],
+      [-3.1, 4.6],
+      [3.1, 4.6],
+      [-9.0, 2.5],
+      [9.0, -2.5],
+      [-3.1, -11.0],
+      [3.1, 10.6]
+    ] as Array<[number, number]>) {
+      this.addLanternPost(lx, lz, woodMat, ironMat, windowGlowMat);
+      this.worldCollision.addCircle(lx, lz, 0.28, 'lantern_post');
     }
 
-    // Twin flickering Gatehouse braziers framing the road
-    this.addStoneBrazier(-2.2, -6.5, stoneMat, ironMat, flameMat);
-    this.addStoneBrazier(2.2, -6.5, stoneMat, ironMat, flameMat);
-
-    // Courtyard wrought-iron lanterns
-    this.addLanternPost(-2.4, 1.8, woodMat, ironMat, windowGlowMat);
-    this.addLanternPost(2.5, 4.2, woodMat, ironMat, windowGlowMat);
-    this.addLanternPost(-3.2, -3.2, woodMat, ironMat, windowGlowMat);
-
-    // 3. Half-Timbered Guildhall (Northwest Courtyard)
-    const ghX = -8.4;
-    const ghZ = -5.4;
+    // 3. Half-Timbered Oakhaven Bank & Guildhall (Northwest Market Square)
+    const ghX = -15.2;
+    const ghZ = -9.8;
     const guildGroup = new THREE.Group();
     guildGroup.position.set(ghX, getTerrainHeight(ghX, ghZ), ghZ);
 
@@ -2270,12 +2311,23 @@ export class SceneShell {
     awnPost1.position.set(3.82, 1.05, 0.15);
     const awnPost2 = awnPost1.clone();
     awnPost2.position.set(3.82, 1.05, 1.95);
-    guildGroup.add(awningRoof, awnPost1, awnPost2);
+    // Bank Teller stone & brass booth + vault strongboxes under the awning
+    const tellerCounter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.92, 0.65), stoneMat));
+    tellerCounter.position.set(2.9, 0.46, 1.05);
+    const tellerBrass = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.08, 0.69), goldMat));
+    tellerBrass.position.set(2.9, 0.95, 1.05);
+    const vaultBox = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.52), ironMat));
+    vaultBox.position.set(-1.3, 0.28, 1.85);
+    const vaultTrim = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.56), goldMat);
+    vaultTrim.position.set(-1.3, 0.58, 1.85);
+    guildGroup.add(awningRoof, awnPost1, awnPost2, tellerCounter, tellerBrass, vaultBox, vaultTrim);
     this.scene.add(guildGroup);
+    this.worldCollision.addBox(ghX, ghZ, 2.35, 1.65, 'building', 0, 'guildhall_bank');
+    this.worldCollision.addBox(ghX + 2.9, ghZ + 1.05, 0.95, 0.48, 'bank_counter', 0, 'bank_teller');
 
-    // Artisan Crafting Workbench (`craft_arrow_shafts`) — clear of Guildhall awning & Courtyard Pine
-    const wbX = -3.7;
-    const wbZ = -3.7;
+    // Artisan Crafting Workbench (`craft_arrow_shafts`) — NW Market Square
+    const wbX = -8.8;
+    const wbZ = -5.8;
     const benchGroup = new THREE.Group();
     benchGroup.position.set(wbX, getTerrainHeight(wbX, wbZ), wbZ);
     const benchTop = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.16, 0.85), woodMat));
@@ -2307,15 +2359,19 @@ export class SceneShell {
     benchTool.rotation.y = 0.4;
     benchGroup.add(benchTop, benchLogs, benchTool, makeHitBox(1.85, 1.2, 1.15, 0.6));
     this.scene.add(benchGroup);
+    this.worldCollision.addBox(wbX, wbZ, 0.92, 0.55, 'workbench', 0, 'craft_arrow_shafts');
     this.registerInteractive(benchGroup, {
       type: 'crafting',
       id: 'craft_arrow_shafts',
       name: 'Artisan Workbench'
     });
 
-    // 4. Central Courtyard Hearth & Campfire (`cook_shrimp`) — charred logs + layered flame tongues
+    // 4. Courtyard Hearth & Campfire (`cook_shrimp`) — beside Central Fountain Plaza
+    const hearthX = -4.6;
+    const hearthZ = 2.6;
     const hearthGroup = new THREE.Group();
-    hearthGroup.position.set(0, getTerrainHeight(0, 0), 0);
+    hearthGroup.position.set(hearthX, getTerrainHeight(hearthX, hearthZ), hearthZ);
+    this.worldCollision.addCircle(hearthX, hearthZ, 1.28, 'hearth', 'cook_shrimp');
     const hearthRing = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.32, 0.42, 12), stoneMat));
     hearthRing.position.y = 0.18;
     const ashBed = new THREE.Mesh(
@@ -2435,6 +2491,8 @@ export class SceneShell {
       cyl.castShadow = false;
       cyl.receiveShadow = false;
       group.add(cyl);
+      const colRadius = Math.max(0.42, Math.min(0.85, radius * 0.62));
+      this.worldCollision.addCircle(group.position.x, group.position.z, colRadius, 'tree');
     };
 
     const makeAlphaConifer = (
@@ -2457,6 +2515,9 @@ export class SceneShell {
       const trunk = castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(tCurve, 12, 0.23 * scale, 0.045 * scale, 9), barkMat));
       treeGroup.add(trunk);
       if (nodeId) addTreeRoots(treeGroup, scale, x + z);
+      if (!nodeId) {
+        this.worldCollision.addCircle(x, z, Math.max(0.42, 0.36 * scale), 'tree');
+      }
 
       // 24-32 radial drooping evergreen bough cards arranged in overlapping spiral tiers
       for (let t = 0; t < tierCount; t++) {
@@ -2607,22 +2668,97 @@ export class SceneShell {
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
 
-    makeAlphaConifer(-6.4, -0.3, 1.05, pineMat, 'normal_tree', 'Courtyard Pine', 5);
-    makeOak(-9.5, -1.2, 1.0, 'oak_tree', 'Oak Tree');
-    makeWillow(-9.7, 2.5, 1.0, 'willow_tree', 'Willow Tree');
-    makeAlphaConifer(-3.8, -6.5, 1.2, yewMat, 'yew_tree', 'Ancient Yew', 5);
+    // Southwest Grove surrounding the relocated mill pond (-13.2, 7.6)
+    makeAlphaConifer(-18.2, 4.2, 1.05, pineMat, 'normal_tree', 'Courtyard Pine', 5);
+    makeOak(-18.4, 9.6, 1.05, 'oak_tree', 'Oak Tree');
+    makeWillow(-8.4, 4.4, 1.0, 'willow_tree', 'Willow Tree');
+    makeAlphaConifer(-11.4, 12.6, 1.15, yewMat, 'yew_tree', 'Ancient Yew', 5);
 
-    // Outer ridge conifers using lightweight alpha-card crowns (no cone/lathe umbrellas!)
+    // Scenic outer flank conifers well outside the enlarged keep walls
     const ridgePines: [number, number, number][] = [
-      [-9.6, -13.2, 1.3],
-      [-5.4, -14.0, 1.45],
-      [4.5, -13.6, 1.35],
-      [9.4, -13.0, 1.25],
-      [-15.8, -4.5, 1.35],
-      [15.8, -3.2, 1.4]
+      [-24.6, -12.0, 1.35],
+      [-25.2, 2.0, 1.4],
+      [-24.8, 12.5, 1.3],
+      [24.6, -11.5, 1.35],
+      [25.2, 2.5, 1.45],
+      [24.8, 12.0, 1.3]
     ];
     for (const [rx, rz, rs] of ridgePines) {
       makeAlphaConifer(rx, rz, rs, yewMat, null, 'Ridge Pine', 4);
+    }
+
+    // Northeast District: Fenced Training Yard with 3 Combat Training Dummies & Archery Targets
+    const tyPosts: Array<[number, number]> = [
+      [8.0, -13.2], [11.2, -13.2], [14.4, -13.2], [17.6, -13.2], [19.4, -13.2],
+      [19.4, -10.0], [19.4, -6.8], [19.4, -3.6],
+      [8.0, -10.0], [8.0, -6.8]
+    ];
+    for (const [px, pz] of tyPosts) {
+      const fPost = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.25, 8), darkWoodMat));
+      fPost.position.set(px, 0.62, pz);
+      this.scene.add(fPost);
+      this.worldCollision.addCircle(px, pz, 0.18, 'fence_post');
+    }
+    const tyRails: Array<[number, number, number, number]> = [
+      [13.7, -13.2, 5.8, 0.1],
+      [19.4, -8.4, 0.1, 4.9],
+      [8.0, -10.0, 0.1, 3.3]
+    ];
+    for (const [rx, rz, hw, hd] of tyRails) {
+      const rail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(hw * 2, 0.1, hd * 2), woodMat));
+      rail.position.set(rx, 0.85, rz);
+      this.scene.add(rail);
+      this.worldCollision.addBox(rx, rz, hw, hd, 'fence');
+    }
+
+    // 3 Sculpted Wood-and-Straw Combat Training Dummies
+    for (const [dx, dz] of [
+      [10.2, -10.6],
+      [13.2, -10.6],
+      [16.2, -10.6]
+    ] as Array<[number, number]>) {
+      const dummy = new THREE.Group();
+      dummy.position.set(dx, 0, dz);
+      const dBase = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.14, 10), darkWoodMat));
+      dBase.position.y = 0.07;
+      const dPost = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.7, 8), darkWoodMat));
+      dPost.position.y = 0.92;
+      const dTorso = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.68, 10), plasterMat));
+      dTorso.position.y = 1.18;
+      const dArms = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.11, 0.11), darkWoodMat));
+      dArms.position.y = 1.38;
+      const dHead = castShadowMesh(new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), plasterMat));
+      dHead.position.y = 1.78;
+      dummy.add(dBase, dPost, dTorso, dArms, dHead);
+      this.scene.add(dummy);
+      this.worldCollision.addCircle(dx, dz, 0.56, 'training_dummy');
+    }
+    // 2 Archery Targets on east side of Training Yard
+    for (const tz of [-8.8, -5.8]) {
+      const target = new THREE.Group();
+      target.position.set(18.1, 0, tz);
+      target.rotation.y = -Math.PI / 2;
+      const legL = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.4, 6), darkWoodMat));
+      legL.position.set(-0.32, 0.68, -0.15);
+      legL.rotation.z = -0.18;
+      const legR = legL.clone();
+      legR.position.x = 0.32;
+      legR.rotation.z = 0.18;
+      const bullOuter = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.16, 16), plasterMat));
+      bullOuter.rotation.x = Math.PI / 2;
+      bullOuter.position.set(0, 1.18, 0);
+      const bullRed = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.18, 16),
+        new THREE.MeshStandardMaterial({ color: '#b83232', roughness: 0.7 })
+      );
+      bullRed.rotation.x = Math.PI / 2;
+      bullRed.position.set(0, 1.18, 0);
+      const bullGold = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.2, 12), goldMat);
+      bullGold.rotation.x = Math.PI / 2;
+      bullGold.position.set(0, 1.18, 0);
+      target.add(legL, legR, bullOuter, bullRed, bullGold);
+      this.scene.add(target);
+      this.worldCollision.addCircle(18.1, tz, 0.62, 'archery_target');
     }
 
     // 6. Quarry Mining Outcrops (sculpted noise-displaced boulders + crystalline ore veins)
@@ -2648,19 +2784,21 @@ export class SceneShell {
       rockGroup.add(baseRock, v1, v2, v3);
       rockGroup.scale.setScalar(1.06);
       this.scene.add(rockGroup);
+      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', nodeId);
       this.registerInteractive(rockGroup, { type: 'gathering', id: nodeId, name });
     };
-    makeOreRock(5.5, -2.1, '#f59e0b', 'copper_rock', 'Copper Vein');
-    makeOreRock(7.6, -1.1, '#e2e8f0', 'tin_rock', 'Tin Vein');
-    makeOreRock(6.2, -4.4, '#38bdf8', 'iron_rock', 'Iron Vein');
-    makeOreRock(8.9, -4.1, '#334155', 'coal_rock', 'Coal Seam');
-    makeOreRock(9.6, -6.0, '#6366f1', 'mithril_rock', 'Mithril Vein');
+    // Generously spaced starter Mining Outcrop along east side of Smithy Plaza (SE district)
+    makeOreRock(16.2, 4.4, '#f59e0b', 'copper_rock', 'Copper Vein');
+    makeOreRock(18.2, 6.8, '#e2e8f0', 'tin_rock', 'Tin Vein');
+    makeOreRock(16.2, 9.6, '#38bdf8', 'iron_rock', 'Iron Vein');
+    makeOreRock(18.2, 11.8, '#334155', 'coal_rock', 'Coal Seam');
 
     // 7. Blacksmith Forge Pavilion (`smelt_bronze_bar`) + Torin's Armory Rack (`torins_armory`)
-    const smithX = 5.9;
-    const smithZ = 1.45;
+    const smithX = 11.6;
+    const smithZ = 6.2;
     const smithGroup = new THREE.Group();
     smithGroup.position.set(smithX, getTerrainHeight(smithX, smithZ), smithZ);
+    this.worldCollision.addBox(smithX, smithZ, 2.25, 1.75, 'smithy_pavilion', 0, 'smelt_bronze_bar');
 
     const furnace = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.05, 1.5), darkStoneMat));
     furnace.position.set(0.35, 0.92, -0.05);
@@ -2706,9 +2844,9 @@ export class SceneShell {
       name: 'Oakhaven Forge'
     });
 
-    // Torin's Armory Weapon Rack (`torins_armory`)
-    const rackX = 7.9;
-    const rackZ = 3.2;
+    // Torin's Armory Weapon Rack (`torins_armory`) — SE Smithy Plaza
+    const rackX = 14.0;
+    const rackZ = 3.8;
     const rackGroup = new THREE.Group();
     rackGroup.position.set(rackX, getTerrainHeight(rackX, rackZ), rackZ);
     const rFrameL = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.45, 0.12), darkWoodMat));
@@ -2728,6 +2866,7 @@ export class SceneShell {
     }
     rackGroup.add(rFrameL, rFrameR, rBar, rBase, makeHitBox(1.8, 1.65, 0.9, 0.82));
     this.scene.add(rackGroup);
+    this.worldCollision.addBox(rackX, rackZ, 0.82, 0.38, 'weapon_rack', 0, 'torins_armory');
     this.registerInteractive(rackGroup, {
       type: 'shop',
       id: 'torins_armory',
@@ -2739,20 +2878,62 @@ export class SceneShell {
       crate.position.set(x, getTerrainHeight(x, z) + 0.31 * s, z);
       crate.rotation.y = rot;
       this.scene.add(crate);
+      this.worldCollision.addCircle(x, z, 0.44 * s, 'crate');
     };
     const addBarrel = (x: number, z: number) => {
       const barrel = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.72, 8), woodMat));
       barrel.position.set(x, getTerrainHeight(x, z) + 0.34, z);
       this.scene.add(barrel);
+      this.worldCollision.addCircle(x, z, 0.32, 'barrel');
     };
-    addCrate(3.65, -1.65, 1.0, 0.25);
-    addCrate(4.25, -1.25, 0.78, -0.35);
-    addBarrel(3.45, -1.0);
+    // Coal bins, crates & barrels around SE Smithy Plaza
+    addCrate(9.0, 4.8, 1.0, 0.25);
+    addCrate(9.5, 5.5, 0.78, -0.35);
+    addBarrel(9.2, 7.6);
+    addBarrel(13.8, 9.2);
 
-    // 8. Fishing Pond with Normal-Mapped Ripples, Shoreline Details & Higher-Tier Spots
+    // Helper for visible 3D wooden side-railings & posts along boardwalk edges
+    const addRailSegment = (
+      group: THREE.Group,
+      x1: number,
+      z1: number,
+      x2: number,
+      z2: number,
+      deckY: number,
+      tag = 'dock_rail'
+    ) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.2) return;
+      const cx = (x1 + x2) * 0.5;
+      const cz = (z1 + z2) * 0.5;
+      const rotY = Math.atan2(dx, dz);
+
+      const postCount = Math.max(2, Math.round(len / 2.2) + 1);
+      for (let i = 0; i < postCount; i++) {
+        const t = i / (postCount - 1);
+        const px = x1 + dx * t;
+        const pz = z1 + dz * t;
+        const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.96, 0.14), darkWoodMat));
+        post.position.set(px, deckY + 0.48, pz);
+        group.add(post);
+      }
+      // Upper and lower horizontal rail beams
+      for (const ry of [deckY + 0.86, deckY + 0.48]) {
+        const beam = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, len), woodMat));
+        beam.position.set(cx, ry, cz);
+        beam.rotation.y = rotY;
+        group.add(beam);
+      }
+      // Register solid box collider matching rail segment
+      this.worldCollision.addBox(cx, cz, 0.14, len * 0.5, tag, rotY);
+    };
+
+    // 8. SW Courtyard Mill Pond (-13.2, 7.6) with Normal-Mapped Ripples & Railed Pier
     this.waterMesh = createWaterMesh({
-      width: 8.6,
-      depth: 6.5,
+      width: 9.2,
+      depth: 7.0,
       segments: 36,
       deepColor: '#0e4163',
       shallowColor: '#22d3ee',
@@ -2764,18 +2945,18 @@ export class SceneShell {
       sunDirection: SUN_DIR,
       normalMap: this.textures.getWaterNormal(1, 1)
     });
-    this.waterMesh.position.set(POND_CENTER_X, 0.02, POND_CENTER_Z);
+    this.waterMesh.position.set(POND_CENTER_X, POND_WATER_Y, POND_CENTER_Z);
     this.scene.add(this.waterMesh);
 
     const reedMat = new THREE.MeshStandardMaterial({ color: '#4d6f3b', roughness: 0.9 });
     const cattailMat = new THREE.MeshStandardMaterial({ color: '#5c3c24', roughness: 0.85 });
     for (const [bx, bz, bs] of [
-      [-9.5, 4.9, 0.42],
-      [-8.6, 6.7, 0.38],
-      [-3.4, 6.4, 0.35],
-      [-3.2, 2.0, 0.34],
-      [-7.6, 1.9, 0.4],
-      [-9.8, 3.2, 0.32]
+      [-17.2, 7.2, 0.48],
+      [-15.8, 10.2, 0.42],
+      [-10.4, 10.0, 0.4],
+      [-10.0, 5.2, 0.38],
+      [-15.6, 4.8, 0.44],
+      [-17.0, 5.9, 0.36]
     ] as [number, number, number][]) {
       const boulder = castShadowMesh(
         new THREE.Mesh(this.createSculptedRockGeo(bs, 2, bx * 2.1 + bz), stoneMat)
@@ -2783,12 +2964,13 @@ export class SceneShell {
       boulder.scale.set(1.25, 0.72, 1.0);
       boulder.position.set(bx, getTerrainHeight(bx, bz) + bs * 0.25, bz);
       this.scene.add(boulder);
+      this.worldCollision.addCircle(bx, bz, bs * 1.15, 'boulder');
     }
     for (const [rx, rz] of [
-      [-8.9, 2.5],
-      [-9.2, 5.7],
-      [-4.2, 6.9],
-      [-3.6, 2.0]
+      [-16.4, 5.5],
+      [-16.6, 9.2],
+      [-11.2, 10.4],
+      [-10.5, 5.0]
     ] as [number, number][]) {
       const ry = getTerrainHeight(rx, rz);
       for (let i = 0; i < 3; i++) {
@@ -2804,39 +2986,55 @@ export class SceneShell {
       }
     }
 
+    // Railed Wooden Mill Pond Fishing Pier (extending west from shore at x=-9.0 to -12.4)
     const dockGroup = new THREE.Group();
     const deckBaseY = 0.22;
-    for (let i = 0; i < 8; i++) {
-      const plank = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 1.48), woodMat));
-      plank.position.set(-1.95 - i * 0.4, deckBaseY, 3.2);
+    const pondPierCenterZ = POND_CENTER_Z;
+    for (let i = 0; i < 9; i++) {
+      const plank = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 1.56), woodMat));
+      plank.position.set(-8.8 - i * 0.42, deckBaseY, pondPierCenterZ);
       dockGroup.add(plank);
     }
-    for (const bz of [2.66, 3.74]) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.12, 0.14), darkWoodMat);
-      beam.position.set(-3.35, deckBaseY - 0.1, bz);
+    for (const bz of [pondPierCenterZ - 0.56, pondPierCenterZ + 0.56]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.12, 0.14), darkWoodMat);
+      beam.position.set(-10.45, deckBaseY - 0.1, bz);
       dockGroup.add(beam);
     }
     for (const [px, pz] of [
-      [-4.65, 2.52],
-      [-4.65, 3.88],
-      [-2.85, 2.52],
-      [-2.85, 3.88]
+      [-12.1, pondPierCenterZ - 0.7],
+      [-12.1, pondPierCenterZ + 0.7],
+      [-9.8, pondPierCenterZ - 0.7],
+      [-9.8, pondPierCenterZ + 0.7]
     ]) {
       const piling = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.45, 7), darkWoodMat));
       piling.position.set(px, 0.25, pz);
       dockGroup.add(piling);
     }
+    // Side & tip railings leaving east landward end (-8.6) open
+    addRailSegment(dockGroup, -12.2, pondPierCenterZ - 0.74, -8.8, pondPierCenterZ - 0.74, deckBaseY, 'pond_dock_rail');
+    addRailSegment(dockGroup, -12.2, pondPierCenterZ + 0.74, -8.8, pondPierCenterZ + 0.74, deckBaseY, 'pond_dock_rail');
+    addRailSegment(dockGroup, -12.2, pondPierCenterZ - 0.74, -12.2, pondPierCenterZ + 0.74, deckBaseY, 'pond_dock_rail');
+    this.worldCollision.addWalkableDeck({
+      id: 'pond_pier',
+      minX: -12.2,
+      maxX: -8.6,
+      minZ: pondPierCenterZ - 0.78,
+      maxZ: pondPierCenterZ + 0.78,
+      deckY: deckBaseY,
+      entryZones: [{ minX: -9.1, maxX: -8.2, minZ: pondPierCenterZ - 0.85, maxZ: pondPierCenterZ + 0.85 }]
+    });
+
     const dockLanternGroup = new THREE.Group();
     const lanternPost = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.85, 8), darkWoodMat));
-    lanternPost.position.set(-1.7, 0.9, 3.0);
+    lanternPost.position.set(-8.9, 0.9, pondPierCenterZ - 0.85);
     const lanternGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.34, 8), windowGlowMat);
-    lanternGlass.position.set(-1.7, 1.65, 3.0);
+    lanternGlass.position.set(-8.9, 1.65, pondPierCenterZ - 0.85);
     dockLanternGroup.add(lanternPost, lanternGlass);
     dockGroup.add(dockLanternGroup);
     this.lanternGroups.push(dockLanternGroup);
-    this.lanternPositions.push(new THREE.Vector3(-1.7, 1.65, 3.0));
+    this.lanternPositions.push(new THREE.Vector3(-8.9, 1.65, pondPierCenterZ - 0.85));
     this.scene.add(dockGroup);
-    this.addGlowHalo(new THREE.Vector3(-1.7, 1.65, 3.0), '#ffaa42', 1.7, 2.7);
+    this.addGlowHalo(new THREE.Vector3(-8.9, 1.65, pondPierCenterZ - 0.85), '#ffaa42', 1.7, 2.7);
 
     const makeFishingSpot = (x: number, z: number, nodeId: string, name: string, colorHex = '#a5f3fc') => {
       const spotGroup = new THREE.Group();
@@ -2871,16 +3069,18 @@ export class SceneShell {
       this.scene.add(spotGroup);
       this.registerInteractive(spotGroup, { type: 'gathering', id: nodeId, name });
     };
-    makeFishingSpot(-4.9, 3.4, 'shrimp_spot', 'Shrimp Shallows');
-    makeFishingSpot(-7.3, 5.2, 'trout_spot', 'Trout Rapids');
-    makeFishingSpot(-6.4, 2.7, 'salmon_spot', 'Salmon Weir', '#fdba74');
-    makeFishingSpot(-8.4, 4.6, 'lobster_spot', 'Lobster Cove', '#f87171');
+    makeFishingSpot(-12.6, 6.2, 'shrimp_spot', 'Shrimp Shallows');
+    makeFishingSpot(-14.6, 8.8, 'trout_spot', 'Trout Rapids');
+    makeFishingSpot(-13.8, 5.9, 'salmon_spot', 'Salmon Weir', '#fdba74');
+    makeFishingSpot(-15.2, 7.6, 'lobster_spot', 'Lobster Cove', '#f87171');
     this.registerInteractive(dockGroup, { type: 'gathering', id: 'shrimp_spot', name: 'Shrimp Shallows' });
 
-    // 9. Ancient Magic Shrine (South) + Veylan's Arcane Rune Table (`veylans_emporium`)
+    // 9. Ancient Magic Shrine (SW Courtyard at (-6.2, 11.2)) + Veylan's Arcane Rune Table
+    const shrineX = -6.2;
+    const shrineZ = 11.2;
     const shrineGroup = new THREE.Group();
-    const shrineY = getTerrainHeight(0, 6.4);
-    shrineGroup.position.set(0, shrineY, 6.4);
+    const shrineY = getTerrainHeight(shrineX, shrineZ);
+    shrineGroup.position.set(shrineX, shrineY, shrineZ);
     const shrineBase = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.45, 0.36, 10), stoneMat));
     shrineBase.position.y = 0.16;
 
@@ -2917,11 +3117,12 @@ export class SceneShell {
     this.crystalMesh.position.y = 1.75;
     shrineGroup.add(this.crystalMesh);
     this.scene.add(shrineGroup);
-    this.addGlowHalo(new THREE.Vector3(0, shrineY + 1.75, 6.4), '#38bdf8', 2.6, 3.1);
+    this.worldCollision.addCircle(shrineX, shrineZ, 1.9, 'shrine', 'ancient_shrine');
+    this.addGlowHalo(new THREE.Vector3(shrineX, shrineY + 1.75, shrineZ), '#38bdf8', 2.6, 3.1);
 
     // Veylan's Arcane Emporium Rune Table (`veylans_emporium`)
-    const rtX = 2.8;
-    const rtZ = 6.9;
+    const rtX = -3.6;
+    const rtZ = 10.6;
     const rtGroup = new THREE.Group();
     rtGroup.position.set(rtX, getTerrainHeight(rtX, rtZ), rtZ);
     const rtTop = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.56, 0.14, 8), darkStoneMat));
@@ -2932,21 +3133,14 @@ export class SceneShell {
     rtOrb.position.y = 1.08;
     rtGroup.add(rtBase, rtTop, rtOrb, makeHitBox(1.5, 1.45, 1.5, 0.72));
     this.scene.add(rtGroup);
+    this.worldCollision.addCircle(rtX, rtZ, 0.72, 'rune_table', 'veylans_emporium');
     this.registerInteractive(rtGroup, {
       type: 'shop',
       id: 'veylans_emporium',
       name: "Veylan's Arcane Emporium"
     });
 
-    // 10. Market Stall (`oakhaven_general`)
-    const stallX = 4.6;
-    const stallZ = 4.9;
-    const stallGroup = new THREE.Group();
-    stallGroup.position.set(stallX, getTerrainHeight(stallX, stallZ), stallZ);
-    stallGroup.rotation.y = -0.35;
-
-    const stallCounter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.92, 0.95), woodMat));
-    stallCounter.position.y = 0.44;
+    // 10. Northwest Market Square Stalls (`oakhaven_general` + Provisions & Potion stalls)
     const stallFabric = this.textures.get('fabric');
     const clothMaps = {
       ...(stallFabric.map ? { map: stallFabric.map } : {}),
@@ -2956,33 +3150,50 @@ export class SceneShell {
     };
     const clothRed = new THREE.MeshStandardMaterial({ color: '#8a2c2c', roughness: 0.88, ...clothMaps });
     const clothCream = new THREE.MeshStandardMaterial({ color: '#d8c9ae', roughness: 0.9, ...clothMaps });
+    const clothBlue = new THREE.MeshStandardMaterial({ color: '#2b5485', roughness: 0.88, ...clothMaps });
+    const clothGreen = new THREE.MeshStandardMaterial({ color: '#2f6c47', roughness: 0.88, ...clothMaps });
     applyTwilightShader(clothRed, { rimStrength: 0.42, shadowStrength: 0.38 });
     applyTwilightShader(clothCream, { rimStrength: 0.42, shadowStrength: 0.38 });
-    for (let i = 0; i < 5; i++) {
-      const sw = 2.6 / 5;
-      const stripe = castShadowMesh(
-        new THREE.Mesh(new THREE.BoxGeometry(sw, 0.14, 1.48), i % 2 === 0 ? clothRed : clothCream)
-      );
-      stripe.position.set(-1.3 + sw * (i + 0.5), 2.12, 0);
-      stripe.rotation.x = 0.18;
-      stallGroup.add(stripe);
-    }
-    for (const px of [-1.16, 1.16]) {
-      const post = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.15, 6), darkWoodMat));
-      post.position.set(px, 1.05, -0.45);
-      stallGroup.add(post);
-    }
-    stallGroup.add(stallCounter, makeHitBox(2.6, 2.3, 1.6, 1.15));
-    this.scene.add(stallGroup);
-    addCrate(6.05, 4.75, 0.85, 0.4);
-    addBarrel(6.05, 5.45);
+    applyTwilightShader(clothBlue, { rimStrength: 0.42, shadowStrength: 0.38 });
+    applyTwilightShader(clothGreen, { rimStrength: 0.42, shadowStrength: 0.38 });
+
+    const buildMarketStall = (x: number, z: number, rotY: number, stripeMat: THREE.Material, colId?: string): THREE.Group => {
+      const sg = new THREE.Group();
+      sg.position.set(x, getTerrainHeight(x, z), z);
+      sg.rotation.y = rotY;
+      const counter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.92, 0.95), woodMat));
+      counter.position.y = 0.44;
+      for (let i = 0; i < 5; i++) {
+        const sw = 2.6 / 5;
+        const stripe = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(sw, 0.14, 1.48), i % 2 === 0 ? stripeMat : clothCream));
+        stripe.position.set(-1.3 + sw * (i + 0.5), 2.12, 0);
+        stripe.rotation.x = 0.18;
+        sg.add(stripe);
+      }
+      for (const px of [-1.16, 1.16]) {
+        const post = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.15, 6), darkWoodMat));
+        post.position.set(px, 1.05, -0.45);
+        sg.add(post);
+      }
+      sg.add(counter, makeHitBox(2.6, 2.3, 1.6, 1.15));
+      this.scene.add(sg);
+      this.worldCollision.addBox(x, z, 1.25, 0.65, 'market_stall', rotY, colId);
+      return sg;
+    };
+
+    const stallGroup = buildMarketStall(-11.4, -10.8, 0.0, clothRed, 'oakhaven_general');
+    addCrate(-9.6, -10.9, 0.85, 0.35);
+    addBarrel(-9.6, -10.1);
     this.registerInteractive(stallGroup, {
       type: 'shop',
       id: 'oakhaven_general',
       name: 'Oakhaven General Supply'
     });
+    // Additional decorative market stalls framing NW square (Provisions & Rune/Potion)
+    buildMarketStall(-15.6, -4.4, Math.PI * 0.5, clothGreen, 'market_bakery');
+    buildMarketStall(-7.8, -11.4, -0.25, clothBlue, 'market_potions');
 
-    // 11. All 6 Articulated NPCs with Quest Markers
+    // 11. All 6 Articulated NPCs with Quest Markers (spaced cleanly in their home districts)
     const npcSpecs: Array<{
       id: string;
       name: string;
@@ -2992,12 +3203,12 @@ export class SceneShell {
       trim: string;
       questId?: string;
     }> = [
-      { id: 'elara', name: 'Elara', x: -1.6, z: 0.4, robe: '#9f4f2f', trim: '#e7c9a9', questId: 'hearth_of_oakhaven' },
-      { id: 'torin', name: 'Torin', x: 3.9, z: 2.5, robe: '#475569', trim: '#e0b96e', questId: 'blades_for_the_watch' },
-      { id: 'aldric', name: 'Captain Aldric', x: -1.9, z: -4.8, robe: '#1d4ed8', trim: '#eab308', questId: 'shadows_whisperwood' },
-      { id: 'veylan', name: 'Veylan', x: 1.9, z: 5.7, robe: '#155e75', trim: '#67e8f9' },
-      { id: 'mirabel', name: 'Lorekeeper Mirabel', x: -6.8, z: -3.1, robe: '#5b21b6', trim: '#ddd6fe', questId: 'sunken_shrine' },
-      { id: 'garrick', name: 'Garrick', x: 3.1, z: 5.2, robe: '#7c2d12', trim: '#fbbf24', questId: 'kings_road_contraband' }
+      { id: 'elara', name: 'Elara', x: -3.8, z: 4.1, robe: '#9f4f2f', trim: '#e7c9a9', questId: 'hearth_of_oakhaven' },
+      { id: 'torin', name: 'Torin', x: 10.2, z: 4.0, robe: '#475569', trim: '#e0b96e', questId: 'blades_for_the_watch' },
+      { id: 'aldric', name: 'Captain Aldric', x: 4.2, z: -12.8, robe: '#1d4ed8', trim: '#eab308', questId: 'shadows_whisperwood' },
+      { id: 'veylan', name: 'Veylan', x: -4.2, z: 9.2, robe: '#155e75', trim: '#67e8f9' },
+      { id: 'mirabel', name: 'Lorekeeper Mirabel', x: -12.2, z: -6.8, robe: '#5b21b6', trim: '#ddd6fe', questId: 'sunken_shrine' },
+      { id: 'garrick', name: 'Garrick', x: -11.4, z: -9.3, robe: '#7c2d12', trim: '#fbbf24', questId: 'kings_road_contraband' }
     ];
 
     for (const spec of npcSpecs) {
@@ -3088,23 +3299,43 @@ export class SceneShell {
     this.playerGroup.rotation.y = Math.PI;
     this.scene.add(this.playerGroup);
 
-    // 14. South Keep Exit Archway & Saltmere Cove (South Zone, z ∈ [+14, +62])
-    const southRoad = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.06, 22.5), roadMat);
-    southRoad.position.set(0, -0.02, 20.5);
+    // 14. Grand South Gatehouse & Enriched Saltmere Cove (South Zone, z ∈ [+16, +62])
+    const southRoad = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.06, 20.5), roadMat);
+    southRoad.position.set(0, -0.02, 23.0);
     southRoad.receiveShadow = true;
     this.scene.add(southRoad);
 
-    // Flanking stone pillars & low archway framing passable South Keep exit (|x| <= 3.6)
+    // South Curtain Walls connecting corner watchtowers to twin-turret South Gatehouse (|x| <= 3.2)
+    const southWallSegW = KEEP_HALF_X - SOUTH_ARCH_HALF_W;
     for (const side of [-1, 1] as const) {
-      const sWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(8.2, 3.0, 1.3), sideWallStoneMat));
-      sWall.position.set(side * 8.2, 1.4, SOUTH_WALL_Z);
-      const sPillar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.08, 4.1, 14), stoneMat));
-      sPillar.position.set(side * (SOUTH_ARCH_HALF_W + 0.55), 1.95, SOUTH_WALL_Z);
-      const sCap = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.08, 1.45, 14), roofSlateMat));
-      sCap.position.set(side * (SOUTH_ARCH_HALF_W + 0.55), 4.0, SOUTH_WALL_Z);
-      this.scene.add(sWall, sPillar, sCap);
-      this.addStoneBrazier(side * (SOUTH_ARCH_HALF_W - 0.15), SOUTH_WALL_Z + 1.45, stoneMat, ironMat, flameMat);
+      const sWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(southWallSegW, 4.1, 1.5), sideWallStoneMat));
+      const swCx = side * (SOUTH_ARCH_HALF_W + southWallSegW * 0.5);
+      sWall.position.set(swCx, 1.95, SOUTH_WALL_Z);
+      this.scene.add(sWall);
+      this.worldCollision.addBox(swCx, SOUTH_WALL_Z, southWallSegW * 0.5, 0.85, 'keep_wall', 0, `south_wall_${side < 0 ? 'w' : 'e'}`);
+
+      for (let x = SOUTH_ARCH_HALF_W + 1.8; x <= KEEP_HALF_X - 1.6; x += 2.6) {
+        const sMerlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.88, 1.6), stoneMat));
+        sMerlon.position.set(side * x, 4.4, SOUTH_WALL_Z);
+        this.scene.add(sMerlon);
+      }
+
+      const bx = side * (SOUTH_ARCH_HALF_W + 1.25);
+      const sTurret = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.66, 5.8, 16), stoneMat));
+      sTurret.position.set(bx, 2.8, SOUTH_WALL_Z);
+      const sCollar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.68, 1.5, 0.4, 16), darkStoneMat));
+      sCollar.position.set(bx, 5.6, SOUTH_WALL_Z);
+      const sCap = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.78, 2.6, 16), roofSlateMat));
+      sCap.position.set(bx, 5.8, SOUTH_WALL_Z);
+      const sBanner = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 2.2), new THREE.MeshStandardMaterial({ color: '#1e4e7a', side: THREE.DoubleSide, roughness: 0.78 }));
+      sBanner.position.set(bx, 3.65, SOUTH_WALL_Z + 1.66);
+      this.scene.add(sTurret, sCollar, sCap, sBanner);
+      this.worldCollision.addCircle(bx, SOUTH_WALL_Z, 1.6, 'gatehouse_pier', `south_gate_pier_${side < 0 ? 'w' : 'e'}`);
+
+      this.addStoneBrazier(side * (SOUTH_ARCH_HALF_W + 0.1), SOUTH_WALL_Z + 2.2, stoneMat, ironMat, flameMat);
+      this.worldCollision.addCircle(side * (SOUTH_ARCH_HALF_W + 0.1), SOUTH_WALL_Z + 2.2, 0.45, 'brazier');
     }
+    // Open sky archway between the twin South Gatehouse turrets so the south camera sightline stays completely clear
 
     // Saltmere Cove sunlit turquoise-to-sapphire ocean plane
     this.oceanWaterMesh = createWaterMesh({
@@ -3122,17 +3353,113 @@ export class SceneShell {
       normalMap: this.textures.getWaterNormal(1, 1),
       isOcean: true
     });
-    this.oceanWaterMesh.position.set(0, -0.18, 52.5);
+    this.oceanWaterMesh.position.set(0, OCEAN_WATER_Y, 52.5);
     this.scene.add(this.oceanWaterMesh);
 
-    // Warm golden sunlit cove lighting accents
-    const coveSunA = new THREE.PointLight('#ffdca0', 3.4, 34);
+    const coveSunA = new THREE.PointLight('#ffdca0', 3.4, 38);
     coveSunA.position.set(-10, 8.5, 30);
-    const coveSunB = new THREE.PointLight('#ffe5b4', 3.6, 36);
+    const coveSunB = new THREE.PointLight('#ffe5b4', 3.6, 40);
     coveSunB.position.set(12, 9.0, 36);
     this.scene.add(coveSunA, coveSunB);
 
-    // Extended walkable wooden boardwalk piers over Saltmere Cove
+    // Coastal Lighthouse on eastern rocky headland (+24, +33)
+    const lhX = 24.0;
+    const lhZ = 33.0;
+    const lhY = getTerrainHeight(lhX, lhZ);
+    const lhGroup = new THREE.Group();
+    lhGroup.position.set(lhX, lhY, lhZ);
+    const lhRockBase = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(2.8, 2, 7.1), darkStoneMat));
+    lhRockBase.scale.set(1.25, 0.55, 1.25);
+    lhRockBase.position.y = 0.65;
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#ede7dc', roughness: 0.72 });
+    const crimsonMat = new THREE.MeshStandardMaterial({ color: '#a82c2c', roughness: 0.68 });
+    const lhSeg1 = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.2, 3.0, 18), whiteMat));
+    lhSeg1.position.y = 2.6;
+    const lhBand1 = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.75, 2.2, 18), crimsonMat));
+    lhBand1.position.y = 5.2;
+    const lhSeg2 = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.32, 1.52, 2.4, 18), whiteMat));
+    lhSeg2.position.y = 7.5;
+    const lhBalcony = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.45, 0.35, 18), ironMat));
+    lhBalcony.position.y = 8.85;
+    const lhRail = new THREE.Mesh(new THREE.TorusGeometry(1.78, 0.06, 6, 18), ironMat);
+    lhRail.rotation.x = Math.PI / 2;
+    lhRail.position.y = 9.45;
+    const lhGlass = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 0.95, 1.65, 14),
+      new THREE.MeshStandardMaterial({ color: '#fff3c4', emissive: '#ffbe44', emissiveIntensity: 2.2, roughness: 0.18 })
+    );
+    lhGlass.position.y = 9.85;
+    const lhRoof = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.45, 2.0, 16), crimsonMat));
+    lhRoof.position.y = 10.65;
+    const beaconPivot = new THREE.Group();
+    beaconPivot.position.y = 9.85;
+    const beamConeMat = new THREE.MeshBasicMaterial({ color: '#ffe599', transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide });
+    const beamCone = new THREE.Mesh(new THREE.ConeGeometry(2.8, 16.0, 12, 1, true), beamConeMat);
+    beamCone.rotation.z = Math.PI / 2;
+    beamCone.position.x = 8.0;
+    beaconPivot.add(beamCone);
+    this.lighthouseBeacon = beaconPivot;
+    const lhLight = new THREE.PointLight('#ffd275', 4.5, 42);
+    lhLight.position.set(0, 10.0, 0);
+    lhGroup.add(lhRockBase, lhSeg1, lhBand1, lhSeg2, lhBalcony, lhRail, lhGlass, lhRoof, beaconPivot, lhLight);
+    this.scene.add(lhGroup);
+    this.addGlowHalo(new THREE.Vector3(lhX, lhY + 9.85, lhZ), '#ffe08a', 4.8, 1.2);
+    this.worldCollision.addCircle(lhX, lhZ, 2.8, 'lighthouse', 'saltmere_lighthouse');
+
+    // 4 Stylized Timber-and-Thatch Coastal Fishing Village Huts + Drying Racks
+    const thatchMat = new THREE.MeshStandardMaterial({ color: '#a8874b', roughness: 0.94 });
+    const makeFishingHut = (x: number, z: number, rotY: number, id: string) => {
+      const hy = getTerrainHeight(x, z);
+      const hg = new THREE.Group();
+      hg.position.set(x, hy, z);
+      hg.rotation.y = rotY;
+      // Timber stilts
+      for (const sx of [-1.45, 1.45]) {
+        for (const sz of [-1.1, 1.1]) {
+          const stilt = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.1, 7), darkWoodMat));
+          stilt.position.set(sx, 0.35, sz);
+          hg.add(stilt);
+        }
+      }
+      const deck = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.18, 2.8), woodMat));
+      deck.position.y = 0.85;
+      const hutWallMat = new THREE.MeshStandardMaterial({ color: '#d4ba8f', roughness: 0.88, metalness: 0.02 });
+      const body = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.9, 2.2), hutWallMat));
+      body.position.y = 1.88;
+      const roof = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(2.65, 1.75, 4), thatchMat));
+      roof.position.y = 3.6;
+      roof.rotation.y = Math.PI / 4;
+      const win = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.1), windowGlowMat);
+      win.position.set(0.65, 1.95, 1.12);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.25, 0.1), darkWoodMat);
+      door.position.set(-0.55, 1.55, 1.12);
+      hg.add(deck, body, roof, win, door);
+      this.scene.add(hg);
+      this.worldCollision.addBox(x, z, 1.95, 1.5, 'fishing_hut', rotY, id);
+    };
+    makeFishingHut(-9.6, 22.8, 0.18, 'hut_west_1');
+    makeFishingHut(-17.8, 26.8, 0.42, 'hut_west_2');
+    makeFishingHut(9.4, 22.5, -0.2, 'hut_east_1');
+    makeFishingHut(17.6, 26.2, -0.38, 'hut_east_2');
+
+    // Fish-drying racks & supply barrels beside village huts
+    for (const [rx, rz, rrot] of [[-6.5, 24.4, 0.2], [6.4, 24.2, -0.2]] as Array<[number, number, number]>) {
+      const rack = new THREE.Group();
+      rack.position.set(rx, getTerrainHeight(rx, rz), rz);
+      rack.rotation.y = rrot;
+      for (const px of [-0.7, 0.7]) {
+        const post = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.5, 6), darkWoodMat));
+        post.position.set(px, 0.72, 0);
+        rack.add(post);
+      }
+      const bar = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.08, 0.08), woodMat));
+      bar.position.y = 1.32;
+      rack.add(bar);
+      this.scene.add(rack);
+      this.worldCollision.addBox(rx, rz, 0.85, 0.25, 'drying_rack', rrot);
+    }
+
+    // Extended walkable wooden boardwalk piers over Saltmere Cove with SOLID 3D SIDE & TIP RAILINGS
     const coastalPierGroup = new THREE.Group();
     const pierDeckY = 0.24;
     const mainPierDeck = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.2, 22.0), woodMat));
@@ -3145,7 +3472,54 @@ export class SceneShell {
     eastPierWing.position.set(8.2, pierDeckY, 45.65);
     coastalPierGroup.add(westPierWing, eastPierWing);
 
-    // Pier timber pilings & rope bollards
+    // Register WalkableDecks (open landward entrance ONLY at main pier north end z=31; wings connect via T-junction!)
+    this.worldCollision.addWalkableDeck({
+      id: 'cove_main_pier',
+      minX: -2.35,
+      maxX: 2.35,
+      minZ: 31.0,
+      maxZ: 52.5,
+      deckY: pierDeckY,
+      entryZones: [{ minX: -2.4, maxX: 2.4, minZ: 30.2, maxZ: 32.0 }]
+    });
+    this.worldCollision.addWalkableDeck({
+      id: 'cove_west_wing',
+      minX: -14.5,
+      maxX: -2.0,
+      minZ: 41.5,
+      maxZ: 45.8,
+      deckY: pierDeckY,
+      entryZones: [] // internal T-junction only
+    });
+    this.worldCollision.addWalkableDeck({
+      id: 'cove_east_wing',
+      minX: 2.0,
+      maxX: 14.5,
+      minZ: 43.5,
+      maxZ: 47.8,
+      deckY: pierDeckY,
+      entryZones: [] // internal T-junction only
+    });
+
+    // Visible 3D wooden posts + horizontal rail beams + solid rail colliders
+    // Main pier west edge (gap for west wing z ∈ [41.75, 45.55])
+    addRailSegment(coastalPierGroup, -2.18, 31.2, -2.18, 41.75, pierDeckY, 'dock_rail');
+    addRailSegment(coastalPierGroup, -2.18, 45.55, -2.18, 52.5, pierDeckY, 'dock_rail');
+    // Main pier east edge (gap for east wing z ∈ [43.75, 47.55])
+    addRailSegment(coastalPierGroup, 2.18, 31.2, 2.18, 43.75, pierDeckY, 'dock_rail');
+    addRailSegment(coastalPierGroup, 2.18, 47.55, 2.18, 52.5, pierDeckY, 'dock_rail');
+    // Main pier seaward tip dead-end rail
+    addRailSegment(coastalPierGroup, -2.18, 52.5, 2.18, 52.5, pierDeckY, 'dock_rail');
+    // West wing north/south edges + west dead-end tip
+    addRailSegment(coastalPierGroup, -14.35, 41.75, -2.18, 41.75, pierDeckY, 'dock_rail');
+    addRailSegment(coastalPierGroup, -14.35, 45.55, -2.18, 45.55, pierDeckY, 'dock_rail');
+    addRailSegment(coastalPierGroup, -14.35, 41.75, -14.35, 45.55, pierDeckY, 'dock_rail');
+    // East wing north/south edges + east dead-end tip
+    addRailSegment(coastalPierGroup, 2.18, 43.75, 14.35, 43.75, pierDeckY, 'dock_rail');
+    addRailSegment(coastalPierGroup, 2.18, 47.55, 14.35, 47.55, pierDeckY, 'dock_rail');
+    addRailSegment(coastalPierGroup, 14.35, 43.75, 14.35, 47.55, pierDeckY, 'dock_rail');
+
+    // Pier timber pilings
     const pilingCoords: Array<[number, number]> = [
       [-1.9, 34], [1.9, 34], [-1.9, 40], [1.9, 40], [-1.9, 46], [1.9, 46], [-1.9, 51.5], [1.9, 51.5],
       [-6.5, 42.1], [-6.5, 45.2], [-13.4, 42.1], [-13.4, 45.2],
@@ -3160,23 +3534,69 @@ export class SceneShell {
 
     // Coastal pier lanterns with warm golden glow
     for (const [lx, lz] of [
-      [-1.85, 34.5],
-      [1.85, 34.5],
-      [-1.85, 49.5],
-      [1.85, 49.5],
-      [-12.8, 43.6],
-      [12.8, 45.6]
+      [-1.95, 34.5],
+      [1.95, 34.5],
+      [-1.95, 49.5],
+      [1.95, 49.5],
+      [-13.4, 43.6],
+      [13.4, 45.6]
     ] as Array<[number, number]>) {
       this.addLanternPost(lx, lz, darkWoodMat, ironMat, windowGlowMat, '#ffd080');
     }
 
-    // Coastal fishing spots along Saltmere Cove piers
-    makeFishingSpot(-3.4, 40.5, 'shrimp_spot', 'Cove Shrimp Shoals', '#a5f3fc');
-    makeFishingSpot(-11.8, 41.2, 'trout_spot', 'Saltmere Trout Run', '#7dd3fc');
-    makeFishingSpot(11.6, 43.0, 'salmon_spot', 'Harbor Salmon Weir', '#fdba74');
-    makeFishingSpot(0.0, 54.0, 'lobster_spot', 'Deep Bay Lobster Pots', '#f87171');
+    // Shipwreck on western shoal (-22, +32.5)
+    const swX = -22.0;
+    const swZ = 32.5;
+    const wreck = new THREE.Group();
+    wreck.position.set(swX, getTerrainHeight(swX, swZ) + 0.25, swZ);
+    wreck.rotation.set(0.14, 0.42, -0.24);
+    const hull = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.5, 7.6), darkWoodMat));
+    hull.position.y = 0.7;
+    const mast = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 6.2, 8), woodMat));
+    mast.position.set(0.1, 3.6, -0.4);
+    mast.rotation.z = 0.26;
+    const spar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 4.2, 6), woodMat));
+    spar.rotation.z = Math.PI / 2 - 0.15;
+    spar.position.set(0.5, 4.6, -0.4);
+    const tatteredSail = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.1), new THREE.MeshStandardMaterial({ color: '#d8ceb8', side: THREE.DoubleSide, roughness: 0.92 }));
+    tatteredSail.position.set(0.5, 3.6, -0.3);
+    tatteredSail.rotation.y = 0.15;
+    wreck.add(hull, mast, spar, tatteredSail);
+    this.scene.add(wreck);
+    this.worldCollision.addBox(swX, swZ, 2.1, 3.9, 'shipwreck', 0.42, 'cove_shipwreck');
 
-    // Sunlit coastal palm trees & beach rocks
+    // 2 Sculpted Beached Rowboats with oars on sandy shore
+    const makeRowboat = (x: number, z: number, rotY: number, id: string) => {
+      const boat = new THREE.Group();
+      boat.position.set(x, getTerrainHeight(x, z) + 0.12, z);
+      boat.rotation.y = rotY;
+      boat.rotation.x = 0.06;
+      const bHull = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.42, 2.4, 10), woodMat));
+      bHull.rotation.x = Math.PI / 2;
+      bHull.scale.set(1.0, 1.0, 0.45);
+      bHull.position.y = 0.24;
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.08, 0.3), darkWoodMat);
+      bench.position.set(0, 0.44, 0);
+      const oarL = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 1.75, 6), darkWoodMat);
+      oarL.rotation.x = Math.PI / 2;
+      oarL.rotation.z = 0.18;
+      oarL.position.set(0.18, 0.48, 0.1);
+      boat.add(bHull, bench, oarL);
+      this.scene.add(boat);
+      this.worldCollision.addBox(x, z, 0.85, 1.3, 'rowboat', rotY, id);
+    };
+    makeRowboat(-8.8, 30.6, 0.35, 'rowboat_west');
+    makeRowboat(9.6, 30.8, -0.45, 'rowboat_east');
+
+    // 6+ Coastal fishing spots along Saltmere Cove piers & dry shore edge
+    makeFishingSpot(-3.4, 40.5, 'shrimp_spot', 'Cove Shrimp Shoals', '#a5f3fc');
+    makeFishingSpot(-11.8, 41.0, 'trout_spot', 'Saltmere Trout Run', '#7dd3fc');
+    makeFishingSpot(11.6, 42.8, 'salmon_spot', 'Harbor Salmon Weir', '#fdba74');
+    makeFishingSpot(0.0, 54.0, 'lobster_spot', 'Deep Bay Lobster Pots', '#f87171');
+    makeFishingSpot(-6.4, 34.4, 'shrimp_spot', 'West Shore Shallows', '#a5f3fc');
+    makeFishingSpot(6.6, 34.6, 'trout_spot', 'East Shore Shallows', '#7dd3fc');
+
+    // 18+ Sunlit coastal palm trees & tide rock boulder clusters (ALL with solid circle colliders)
     const makePalmTree = (x: number, z: number, scale = 1.0) => {
       const palm = new THREE.Group();
       palm.position.set(x, getTerrainHeight(x, z), z);
@@ -3200,58 +3620,88 @@ export class SceneShell {
         palm.add(frond);
       }
       this.scene.add(palm);
+      this.worldCollision.addCircle(x, z, Math.max(0.38, 0.42 * scale), 'palm_tree');
     };
     for (const [px, pz, ps] of [
-      [-10.5, 25.0, 1.05], [-17.5, 28.5, 1.2], [-24.0, 26.0, 0.95],
-      [9.5, 24.5, 1.1], [16.8, 29.0, 1.15], [25.5, 27.5, 1.0],
-      [-7.5, 31.2, 0.9], [7.8, 30.8, 0.95]
+      [-12.8, 20.6, 1.0], [-19.5, 22.8, 1.15], [-25.0, 26.0, 0.95], [-28.5, 30.2, 1.1],
+      [-14.2, 29.8, 0.92], [-7.2, 28.4, 0.88], [-4.8, 26.2, 0.95], [-22.4, 20.2, 1.05],
+      [12.5, 20.4, 1.08], [19.2, 22.4, 1.12], [25.5, 27.5, 1.0], [28.8, 30.8, 1.15],
+      [15.2, 29.6, 0.95], [7.2, 28.2, 0.9], [4.6, 25.8, 0.96], [22.6, 20.5, 1.04],
+      [-31.2, 26.5, 1.1], [31.5, 26.8, 1.12]
     ] as Array<[number, number, number]>) {
       makePalmTree(px, pz, ps);
     }
     for (const [rx, rz, rs] of [
-      [-19.5, 33.5, 1.35], [20.5, 34.0, 1.45], [-29.0, 31.0, 2.1], [30.5, 30.0, 2.2]
+      [-19.5, 33.5, 1.35], [20.5, 34.0, 1.45], [-29.0, 31.0, 2.1], [30.5, 30.0, 2.2],
+      [-16.2, 31.6, 0.95], [16.8, 31.4, 1.05], [-26.2, 29.2, 1.2], [27.0, 36.2, 1.5]
     ] as Array<[number, number, number]>) {
       const rock = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(rs, 2, rx + rz), stoneMat));
       rock.scale.set(1.4, 0.72, 1.15);
       rock.position.set(rx, getTerrainHeight(rx, rz) + rs * 0.25, rz);
       this.scene.add(rock);
+      this.worldCollision.addCircle(rx, rz, rs * 1.18, 'boulder');
     }
 
-    // 15. Whisperwood & Ironcrag Ridge (North Zone, z ∈ [-62, -14])
-    // Winding mossy flagstone path north from the Gatehouse
-    for (let z = -12.5; z >= -58; z -= 3.0) {
-      const rx = Math.sin((z + 12) * 0.09) * 3.0;
-      const nextRx = Math.sin((z - 3.0 + 12) * 0.09) * 3.0;
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.08, 3.35), roadMat);
+    // 15. Whisperwood & Ironcrag Ridge (North Zone, z ∈ [-62, -17])
+    // Winding mossy flagstone path north from the North Gatehouse
+    for (let z = -17.5; z >= -58; z -= 3.0) {
+      const rx = Math.sin((z + 16) * 0.09) * 3.0;
+      const nextRx = Math.sin((z - 3.0 + 16) * 0.09) * 3.0;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.08, 3.35), roadMat);
       slab.position.set(rx, getTerrainHeight(rx, z) + 0.02, z);
       slab.rotation.y = Math.atan2(nextRx - rx, -3.0);
       slab.receiveShadow = true;
       this.scene.add(slab);
     }
 
-    // Gnarled twilight trees (interactive willow_tree & yew_tree + ambient conifers)
-    const northTreeSpecs: Array<[number, number, number, 'willow' | 'yew' | 'pine', string | null, string]> = [
-      [-7.2, -18.5, 1.25, 'willow', 'willow_tree', 'Twilight Willow'],
-      [7.4, -20.5, 1.3, 'willow', 'willow_tree', 'Whispering Willow'],
-      [-14.5, -26.0, 1.35, 'yew', 'yew_tree', 'Ancient Yew'],
-      [13.8, -29.0, 1.32, 'yew', 'yew_tree', 'Ironcrag Yew'],
-      [-18.0, -36.5, 1.4, 'yew', 'yew_tree', 'Shadowed Yew'],
-      [17.5, -39.5, 1.38, 'willow', 'willow_tree', 'Mossy Willow'],
-      [-11.5, -15.5, 1.2, 'pine', null, 'Pine'],
-      [11.0, -15.8, 1.18, 'pine', null, 'Pine'],
-      [-22.0, -21.0, 1.5, 'pine', null, 'Pine'],
-      [21.5, -22.5, 1.45, 'pine', null, 'Pine'],
-      [-25.0, -33.0, 1.55, 'pine', null, 'Pine'],
-      [24.5, -34.0, 1.6, 'pine', null, 'Pine'],
-      [-24.0, -47.0, 1.55, 'pine', null, 'Pine'],
-      [23.5, -48.0, 1.5, 'pine', null, 'Pine']
+    // Helper for Maple autumn trees
+    const makeMaple = (x: number, z: number, scale: number, nodeId: string, name: string) => {
+      makeAlphaConifer(x, z, scale, mapleLeafMat, nodeId, name, 5);
+    };
+
+    // 28+ Gnarled Oak, Willow, Maple, Yew & Pine trees across Whisperwood
+    const northTreeSpecs: Array<[number, number, number, 'oak' | 'willow' | 'maple' | 'yew' | 'pine', string | null, string]> = [
+      [-7.2, -20.5, 1.2, 'willow', 'willow_tree', 'Twilight Willow'],
+      [7.4, -21.5, 1.25, 'maple', 'maple_tree', 'Autumn Maple'],
+      [-12.8, -23.5, 1.15, 'oak', 'oak_tree', 'Whisperwood Oak'],
+      [12.6, -24.5, 1.28, 'willow', 'willow_tree', 'Whispering Willow'],
+      [-16.2, -28.0, 1.32, 'maple', 'maple_tree', 'Crimson Maple'],
+      [14.2, -29.0, 1.3, 'yew', 'yew_tree', 'Ironcrag Yew'],
+      [-7.8, -27.2, 1.15, 'maple', 'maple_tree', 'Amber Maple'],
+      [8.2, -31.8, 1.18, 'oak', 'oak_tree', 'Gnarled Oak'],
+      [-19.5, -36.5, 1.38, 'yew', 'yew_tree', 'Shadowed Yew'],
+      [17.5, -39.5, 1.35, 'willow', 'willow_tree', 'Mossy Willow'],
+      [-9.2, -38.8, 1.2, 'maple', 'maple_tree', 'Twilight Maple'],
+      [10.4, -36.2, 1.18, 'maple', 'maple_tree', 'Gilded Maple'],
+      [-15.5, -44.2, 1.25, 'yew', 'yew_tree', 'Elder Yew'],
+      [15.2, -45.5, 1.25, 'oak', 'oak_tree', 'Ironcrag Oak'],
+      [-23.5, -21.0, 1.48, 'pine', null, 'Pine'],
+      [23.0, -22.5, 1.45, 'pine', null, 'Pine'],
+      [-26.0, -30.5, 1.52, 'pine', null, 'Pine'],
+      [25.5, -33.0, 1.55, 'pine', null, 'Pine'],
+      [-25.5, -41.5, 1.5, 'pine', null, 'Pine'],
+      [24.8, -42.5, 1.55, 'pine', null, 'Pine'],
+      [-24.0, -50.0, 1.55, 'pine', null, 'Pine'],
+      [23.5, -50.5, 1.5, 'pine', null, 'Pine'],
+      [-18.8, -56.0, 1.4, 'pine', null, 'Pine'],
+      [19.2, -56.5, 1.42, 'pine', null, 'Pine'],
+      [-6.5, -52.5, 1.25, 'yew', 'yew_tree', 'Ridge Yew'],
+      [6.5, -51.5, 1.22, 'maple', 'maple_tree', 'Highland Maple'],
+      [-29.5, -25.0, 1.5, 'pine', null, 'Pine'],
+      [29.5, -26.0, 1.52, 'pine', null, 'Pine'],
+      [-30.0, -38.0, 1.55, 'pine', null, 'Pine'],
+      [30.0, -39.0, 1.55, 'pine', null, 'Pine']
     ];
     for (const [tx, tz, sc, kind, nodeId, name] of northTreeSpecs) {
-      const mat = kind === 'willow' ? willowMat : kind === 'yew' ? yewMat : pineMat;
-      makeAlphaConifer(tx, tz, sc, mat, nodeId, name, kind === 'yew' ? 6 : 5);
+      if (kind === 'maple' && nodeId) {
+        makeMaple(tx, tz, sc, nodeId, name);
+      } else {
+        const mat = kind === 'willow' ? willowMat : kind === 'yew' ? yewMat : kind === 'oak' ? oakLeafMat : pineMat;
+        makeAlphaConifer(tx, tz, sc, mat, nodeId, name, kind === 'yew' ? 6 : 5);
+      }
     }
 
-    // Weathered ancient stone ruins (broken arches, columns, rune plinths)
+    // Weathered ancient stone ruins (broken arches, sunken sanctuary, ruined watchtowers)
     const addRuinArch = (x: number, z: number, rotY = 0) => {
       const ruin = new THREE.Group();
       ruin.position.set(x, getTerrainHeight(x, z), z);
@@ -3265,11 +3715,54 @@ export class SceneShell {
       lintel.rotation.z = -0.07;
       ruin.add(pL, pR, lintel);
       this.scene.add(ruin);
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
+      this.worldCollision.addCircle(x - 2.2 * cosR, z + 2.2 * sinR, 0.68, 'ruin_pillar');
+      this.worldCollision.addCircle(x + 2.2 * cosR, z - 2.2 * sinR, 0.68, 'ruin_pillar');
     };
     addRuinArch(-7.5, -30.5, 0.25);
     addRuinArch(7.0, -43.5, -0.3);
+    addRuinArch(0.0, -35.5, 0.0);
 
-    // Glowing cyan/amber twilight crystals with point lights
+    // Sunken Twilight Ruin Sanctuary (-13, -35) with broken fluted columns & runic flagstones
+    const sancX = -13.0;
+    const sancZ = -35.0;
+    const sancY = getTerrainHeight(sancX, sancZ);
+    const sancFloor = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.5, 0.16, 12), runeStoneMat);
+    sancFloor.position.set(sancX, sancY + 0.05, sancZ);
+    sancFloor.receiveShadow = true;
+    this.scene.add(sancFloor);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3;
+      const cx = sancX + Math.cos(a) * 3.5;
+      const cz = sancZ + Math.sin(a) * 3.5;
+      const ch = 1.6 + (i % 3) * 0.9;
+      const col = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, ch, 10), stoneMat));
+      col.position.set(cx, sancY + ch * 0.5, cz);
+      this.scene.add(col);
+      this.worldCollision.addCircle(cx, cz, 0.48, 'ruin_pillar');
+    }
+
+    // 2 Half-Collapsed Ruined Stone Watchtowers ((+18, -31) and (-20, -47))
+    const addRuinedTower = (x: number, z: number, id: string) => {
+      const ty = getTerrainHeight(x, z);
+      const tGroup = new THREE.Group();
+      tGroup.position.set(x, ty, z);
+      const base = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.35, 3.8, 12, 1, false, 0, Math.PI * 1.45), darkStoneMat));
+      base.position.y = 1.9;
+      const rim = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.4, 0.9), stoneMat));
+      rim.position.set(1.5, 4.2, -0.4);
+      const rubble = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(0.9, 1, x + z), stoneMat));
+      rubble.scale.set(1.3, 0.55, 1.1);
+      rubble.position.set(-1.3, 0.35, 1.5);
+      tGroup.add(base, rim, rubble);
+      this.scene.add(tGroup);
+      this.worldCollision.addCircle(x, z, 2.35, 'ruined_tower', id);
+    };
+    addRuinedTower(18.0, -31.0, 'ruined_tower_e');
+    addRuinedTower(-20.0, -47.0, 'ruined_tower_w');
+
+    // 8+ Glowing cyan/violet/amber twilight crystals with point lights & solid colliders
     const amberCrystalMat = new THREE.MeshStandardMaterial({
       color: '#fcd34d',
       emissive: '#d97706',
@@ -3278,25 +3771,45 @@ export class SceneShell {
       metalness: 0.25,
       flatShading: true
     });
+    const violetCrystalMat = new THREE.MeshStandardMaterial({
+      color: '#c4b5fd',
+      emissive: '#7c3aed',
+      emissiveIntensity: 1.5,
+      roughness: 0.18,
+      metalness: 0.28,
+      flatShading: true
+    });
     const crystalSpecs: Array<[number, number, string, THREE.Material]> = [
       [-9.0, -30.0, '#38bdf8', crystalMat],
       [9.2, -32.5, '#fbbf24', amberCrystalMat],
+      [-13.0, -35.0, '#a78bfa', violetCrystalMat],
       [-10.2, -45.0, '#38bdf8', crystalMat],
-      [8.5, -49.0, '#fbbf24', amberCrystalMat]
+      [8.5, -49.0, '#fbbf24', amberCrystalMat],
+      [-16.2, -22.8, '#a78bfa', violetCrystalMat],
+      [15.4, -38.8, '#38bdf8', crystalMat],
+      [-4.2, -48.5, '#a78bfa', violetCrystalMat]
     ];
     for (const [cx, cz, hex, mat] of crystalSpecs) {
       const cy = getTerrainHeight(cx, cz);
-      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), mat);
-      shard.scale.set(0.65, 2.2, 0.65);
-      shard.position.set(cx, cy + 1.15, cz);
-      this.scene.add(shard);
-      const cLight = new THREE.PointLight(hex, 2.8, 16);
+      const cluster = new THREE.Group();
+      cluster.position.set(cx, cy, cz);
+      const mainShard = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), mat);
+      mainShard.scale.set(0.62, 2.25, 0.62);
+      mainShard.position.y = 1.15;
+      const sideShard = new THREE.Mesh(new THREE.OctahedronGeometry(0.4, 0), mat);
+      sideShard.scale.set(0.55, 1.45, 0.55);
+      sideShard.position.set(0.42, 0.68, 0.25);
+      sideShard.rotation.z = -0.32;
+      cluster.add(mainShard, sideShard);
+      this.scene.add(cluster);
+      this.worldCollision.addCircle(cx, cz, 0.72, 'crystal_formation');
+      const cLight = new THREE.PointLight(hex, 2.6, 15);
       cLight.position.set(cx, cy + 2.0, cz);
       this.scene.add(cLight);
-      this.addGlowHalo(new THREE.Vector3(cx, cy + 1.4, cz), hex, 2.4, cx + cz);
+      this.addGlowHalo(new THREE.Vector3(cx, cy + 1.4, cz), hex, 2.3, cx + cz);
     }
 
-    // Ironcrag Ridge mining rock outcrops (`iron_rock`, `coal_rock`, `mithril_rock`, `adamantite_rock`)
+    // 12+ Ironcrag Ridge mining rock outcrops (ALL with matching visual-radius colliders)
     const makeNorthOreNode = (x: number, z: number, nodeId: string, name: string, veinHex: string) => {
       const node = new THREE.Group();
       node.position.set(x, getTerrainHeight(x, z), z);
@@ -3319,12 +3832,32 @@ export class SceneShell {
       }
       node.add(body, makeHitBox(2.2, 1.6, 2.2, 0.75));
       this.scene.add(node);
+      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', nodeId);
       this.registerInteractive(node, { type: 'gathering', id: nodeId, name });
     };
     makeNorthOreNode(14.5, -36.0, 'iron_rock', 'Ironcrag Iron Vein', '#a8a29e');
     makeNorthOreNode(18.0, -43.5, 'coal_rock', 'Ironcrag Coal Seam', '#27272a');
     makeNorthOreNode(-15.5, -49.0, 'mithril_rock', 'Mithril Outcrop', '#3b82f6');
     makeNorthOreNode(15.5, -53.0, 'adamantite_rock', 'Adamantite Ridge', '#22c55e');
+    makeNorthOreNode(-10.8, -50.2, 'coal_rock', 'Deep Coal Seam', '#27272a');
+    makeNorthOreNode(-18.2, -41.0, 'iron_rock', 'Whisperwood Iron Vein', '#a8a29e');
+    makeNorthOreNode(12.2, -56.2, 'mithril_rock', 'High Ridge Mithril', '#3b82f6');
+    makeNorthOreNode(-8.2, -56.8, 'gold_rock', 'Gilded Vein', '#f59e0b');
+    makeNorthOreNode(10.8, -33.2, 'silver_rock', 'Silver Outcrop', '#e2e8f0');
+    makeNorthOreNode(-17.8, -32.2, 'silver_rock', 'Twilight Silver Vein', '#e2e8f0');
+    makeNorthOreNode(18.6, -49.8, 'gold_rock', 'Crag Gold Vein', '#f59e0b');
+    makeNorthOreNode(-12.4, -56.0, 'adamantite_rock', 'North Adamantite Vein', '#22c55e');
+
+    // Ambient rugged crag boulders flanking Ironcrag Ridge (with colliders)
+    for (const [bx, bz, bs] of [
+      [-21.2, -31.8, 1.5], [21.6, -37.2, 1.6], [-21.5, -53.8, 1.75], [21.2, -54.5, 1.65]
+    ] as Array<[number, number, number]>) {
+      const crag = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(bs, 2, bx * 0.9 + bz), darkStoneMat));
+      crag.scale.set(1.3, 0.9, 1.1);
+      crag.position.set(bx, getTerrainHeight(bx, bz) + bs * 0.35, bz);
+      this.scene.add(crag);
+      this.worldCollision.addCircle(bx, bz, bs * 1.15, 'boulder');
+    }
 
     // 16. Persistent Direct-World Roaming Monsters
     this.buildRoamingMonsters();
@@ -4362,63 +4895,111 @@ export class SceneShell {
     let clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
     let clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
 
-    // Gently keep player out of the deep center of the courtyard pond or deep ocean (except docks!)
-    const onDock = isOnCoastalDock(clampedX, clampedZ);
-    if (!onDock && getTerrainHeight(clampedX, clampedZ) < -0.22) {
-      if (clampedZ > 30) {
-        // Clamp back onto shoreline edge or nearest main pier
+    // Gently keep player out of the deep center of the courtyard pond or ocean (except railed decks!)
+    const destOnDock = isOnCoastalDock(clampedX, clampedZ);
+    if (!destOnDock && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
+      if (clampedZ > 24) {
         if (Math.abs(clampedX) <= 3.0) {
-          clampedZ = Math.min(clampedZ, 52.0);
+          clampedZ = Math.min(clampedZ, 51.8);
         } else {
-          clampedZ = 33.2;
+          // Pull back to dry sandy shoreline above ocean plane
+          while (clampedZ > 24 && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
+            clampedZ -= 0.4;
+          }
         }
       } else {
         const dx = clampedX - POND_CENTER_X;
         const dz = clampedZ - POND_CENTER_Z;
         const len = Math.hypot(dx, dz) || 1;
-        clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, POND_CENTER_X + (dx / len) * 4.05));
-        clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, POND_CENTER_Z + (dz / len) * 2.95));
+        clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, POND_CENTER_X + (dx / len) * 4.5));
+        clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, POND_CENTER_Z + (dz / len) * 3.35));
       }
     }
 
     const waypoints: THREE.Vector3[] = [];
-    const startX = this.playerGroup.position.x;
-    const startZ = this.playerGroup.position.z;
+    let curX = this.playerGroup.position.x;
+    let curZ = this.playerGroup.position.z;
 
-    // Route through North Gatehouse arch (0, -8.6) if crossing north keep wall outside arch gap
+    const pushWp = (wx: number, wz: number) => {
+      const wy = isOnCoastalDock(wx, wz)
+        ? Math.max(0.24, getTerrainHeight(wx, wz))
+        : getTerrainHeight(wx, wz);
+      waypoints.push(new THREE.Vector3(wx, wy, wz));
+      curX = wx;
+      curZ = wz;
+    };
+
+    const startOnWestWing = curX < -2.0 && curZ >= 41.2 && curZ <= 46.1;
+    const startOnEastWing = curX > 2.0 && curZ >= 43.2 && curZ <= 48.1;
+    const startOnMainPier = Math.abs(curX) <= 2.35 && curZ >= 31.0 && curZ <= 52.5;
+    const startOnAnyDock = startOnWestWing || startOnEastWing || startOnMainPier;
+
+    const destOnWestWing = clampedX < -2.0 && clampedZ >= 41.2 && clampedZ <= 46.1;
+    const destOnEastWing = clampedX > 2.0 && clampedZ >= 43.2 && clampedZ <= 48.1;
+    const destOnMainPier = Math.abs(clampedX) <= 2.35 && clampedZ >= 31.0 && clampedZ <= 52.5;
+    const destOnAnyDock = destOnWestWing || destOnEastWing || destOnMainPier;
+
+    // If navigating between wing piers / main pier / land, route via T-junctions & landward entrance
+    if (startOnAnyDock && !destOnAnyDock) {
+      if (startOnWestWing) pushWp(0, 43.65);
+      if (startOnEastWing) pushWp(0, 45.65);
+      pushWp(0, 30.2);
+    } else if (!startOnAnyDock && destOnAnyDock) {
+      pushWp(0, 30.2);
+      if (destOnWestWing) pushWp(0, 43.65);
+      if (destOnEastWing) pushWp(0, 45.65);
+    } else if (startOnAnyDock && destOnAnyDock) {
+      if (startOnWestWing && !destOnWestWing) pushWp(0, 43.65);
+      if (startOnEastWing && !destOnEastWing) pushWp(0, 45.65);
+      if (!startOnWestWing && destOnWestWing) pushWp(0, 43.65);
+      if (!startOnEastWing && destOnEastWing) pushWp(0, 45.65);
+    }
+
+    // Route through North Gatehouse arch (0, NORTH_WALL_Z) if crossing north keep wall outside arch gap
     const crossesNorthWall =
-      (startZ > NORTH_WALL_Z + 0.6 && clampedZ < NORTH_WALL_Z - 0.6) ||
-      (startZ < NORTH_WALL_Z - 0.6 && clampedZ > NORTH_WALL_Z + 0.6);
+      (curZ > NORTH_WALL_Z + 0.6 && clampedZ < NORTH_WALL_Z - 0.6) ||
+      (curZ < NORTH_WALL_Z - 0.6 && clampedZ > NORTH_WALL_Z + 0.6);
     if (crossesNorthWall) {
-      const t = (NORTH_WALL_Z - startZ) / (clampedZ - startZ);
-      const crossX = startX + (clampedX - startX) * t;
-      if (Math.abs(crossX) > GATE_ARCH_HALF_W && Math.abs(crossX) < 13.5) {
-        const approachZ = startZ > NORTH_WALL_Z ? NORTH_WALL_Z + 1.6 : NORTH_WALL_Z - 1.6;
-        const exitZ = startZ > NORTH_WALL_Z ? NORTH_WALL_Z - 1.6 : NORTH_WALL_Z + 1.6;
-        waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, approachZ), approachZ));
-        waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, exitZ), exitZ));
+      const t = (NORTH_WALL_Z - curZ) / (clampedZ - curZ);
+      const crossX = curX + (clampedX - curX) * t;
+      if (Math.abs(crossX) > GATE_ARCH_HALF_W - 0.3 && Math.abs(crossX) < KEEP_HALF_X + 2.0) {
+        const approachZ = curZ > NORTH_WALL_Z ? NORTH_WALL_Z + 1.9 : NORTH_WALL_Z - 1.9;
+        const exitZ = curZ > NORTH_WALL_Z ? NORTH_WALL_Z - 1.9 : NORTH_WALL_Z + 1.9;
+        pushWp(0, approachZ);
+        pushWp(0, exitZ);
       }
     }
 
-    // Route through South Keep exit archway (0, 10.6) if crossing south wall outside arch gap
+    // Route through South Gatehouse arch (0, SOUTH_WALL_Z) if crossing south wall outside arch gap
     const crossesSouthWall =
-      (startZ < SOUTH_WALL_Z - 0.6 && clampedZ > SOUTH_WALL_Z + 0.6) ||
-      (startZ > SOUTH_WALL_Z + 0.6 && clampedZ < SOUTH_WALL_Z - 0.6);
+      (curZ < SOUTH_WALL_Z - 0.6 && clampedZ > SOUTH_WALL_Z + 0.6) ||
+      (curZ > SOUTH_WALL_Z + 0.6 && clampedZ < SOUTH_WALL_Z - 0.6);
     if (crossesSouthWall) {
-      const t = (SOUTH_WALL_Z - startZ) / (clampedZ - startZ);
-      const crossX = startX + (clampedX - startX) * t;
-      if (Math.abs(crossX) > SOUTH_ARCH_HALF_W && Math.abs(crossX) < 13.0) {
-        const approachZ = startZ < SOUTH_WALL_Z ? SOUTH_WALL_Z - 1.6 : SOUTH_WALL_Z + 1.6;
-        const exitZ = startZ < SOUTH_WALL_Z ? SOUTH_WALL_Z + 1.6 : SOUTH_WALL_Z - 1.6;
-        waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, approachZ), approachZ));
-        waypoints.push(new THREE.Vector3(0, getTerrainHeight(0, exitZ), exitZ));
+      const t = (SOUTH_WALL_Z - curZ) / (clampedZ - curZ);
+      const crossX = curX + (clampedX - curX) * t;
+      if (Math.abs(crossX) > SOUTH_ARCH_HALF_W - 0.3 && Math.abs(crossX) < KEEP_HALF_X + 2.0) {
+        const approachZ = curZ < SOUTH_WALL_Z ? SOUTH_WALL_Z - 1.9 : SOUTH_WALL_Z + 1.9;
+        const exitZ = curZ < SOUTH_WALL_Z ? SOUTH_WALL_Z + 1.9 : SOUTH_WALL_Z - 1.9;
+        pushWp(0, approachZ);
+        pushWp(0, exitZ);
       }
     }
 
-    const finalY = isOnCoastalDock(clampedX, clampedZ)
-      ? Math.max(0.24, getTerrainHeight(clampedX, clampedZ))
-      : getTerrainHeight(clampedX, clampedZ);
-    waypoints.push(new THREE.Vector3(clampedX, finalY, clampedZ));
+    // Route smoothly around Central Fountain / Lodestone (0, 0, r=2.22) if path cuts through it
+    const crossesPlazaZ = (curZ > 2.2 && clampedZ < -2.2) || (curZ < -2.2 && clampedZ > 2.2);
+    if (crossesPlazaZ) {
+      const t = (0 - curZ) / (clampedZ - curZ);
+      const crossX = curX + (clampedX - curX) * t;
+      if (Math.abs(crossX) < 2.65) {
+        const side = crossX >= 0 ? 3.15 : -3.15;
+        const appZ = curZ > 0 ? 2.85 : -2.85;
+        const exZ = curZ > 0 ? -2.85 : 2.85;
+        pushWp(side, appZ);
+        pushWp(side, exZ);
+      }
+    }
+
+    pushWp(clampedX, clampedZ);
     return waypoints;
   }
 
@@ -4500,16 +5081,31 @@ export class SceneShell {
       this.playerGroup.position.x - hitPoint.x,
       this.playerGroup.position.z - hitPoint.z
     );
-    const stopDist = interaction.type === 'loot' ? 1.4 : interaction.type === 'npc' ? 1.25 : 2.1;
+    const stopDist = interaction.type === 'loot' ? 1.4 : interaction.type === 'npc' ? 1.25 : 2.35;
     if (dist > stopDist) {
-      const dir = new THREE.Vector3(
-        hitPoint.x - this.playerGroup.position.x,
-        0,
-        hitPoint.z - this.playerGroup.position.z
-      ).normalize();
-      const offsetDist = interaction.type === 'loot' ? 0.5 : interaction.type === 'npc' ? 1.05 : 1.3;
-      const targetX = hitPoint.x - dir.x * offsetDist;
-      const targetZ = hitPoint.z - dir.z * offsetDist;
+      let targetX = hitPoint.x;
+      let targetZ = hitPoint.z;
+      if (interaction.type === 'loot' || interaction.type === 'npc') {
+        const dir = new THREE.Vector3(
+          hitPoint.x - this.playerGroup.position.x,
+          0,
+          hitPoint.z - this.playerGroup.position.z
+        ).normalize();
+        const offsetDist = interaction.type === 'loot' ? 0.5 : 1.05;
+        targetX = hitPoint.x - dir.x * offsetDist;
+        targetZ = hitPoint.z - dir.z * offsetDist;
+      } else {
+        const stand = this.worldCollision.findStandPointOutside(
+          hitPoint.x,
+          hitPoint.z,
+          this.playerGroup.position.x,
+          this.playerGroup.position.z,
+          ACTOR_RADIUS,
+          0.35
+        );
+        targetX = stand.x;
+        targetZ = stand.z;
+      }
       const waypoints = this.buildRouteWaypoints(targetX, targetZ);
       this.moveWaypoints = waypoints.slice(1);
       this.playerTargetPos.copy(waypoints[0]);
@@ -5013,6 +5609,14 @@ export class SceneShell {
       });
   }
 
+  public getWorldCollision(): WorldCollisionSystem {
+    return this.worldCollision;
+  }
+
+  public getColliders(): readonly WorldCollider[] {
+    return this.worldCollision.getColliders();
+  }
+
   public getCameraState(): CameraStateInfo {
     return {
       yaw: this.orbitYaw,
@@ -5045,6 +5649,14 @@ export class SceneShell {
 
     this.waterMesh?.update(dt);
     this.oceanWaterMesh?.update(dt);
+    this.fountainWaterMesh?.update(dt);
+    if (this.lodestoneCrystal) {
+      this.lodestoneCrystal.rotation.y += dt * 0.9;
+      this.lodestoneCrystal.position.y = 2.45 + Math.sin(this.animTime * 2.1) * 0.12;
+    }
+    if (this.lighthouseBeacon) {
+      this.lighthouseBeacon.rotation.y += dt * 0.55;
+    }
     this.hitsplatMgr.update(dt);
 
     // Decay attack pulses
@@ -5090,14 +5702,31 @@ export class SceneShell {
 
         const moveSpeed = this.runEnabled ? RUN_SPEED : WALK_SPEED;
         const step = Math.min(dist, dt * moveSpeed);
-        this.playerGroup.position.x += (dx / dist) * step;
-        this.playerGroup.position.z += (dz / dist) * step;
+        const curX = this.playerGroup.position.x;
+        const curZ = this.playerGroup.position.z;
+        const wantX = curX + (dx / dist) * step;
+        const wantZ = curZ + (dz / dist) * step;
+        const res = this.worldCollision.resolveMovement(curX, curZ, wantX, wantZ, ACTOR_RADIUS);
+        const moved = Math.hypot(res.x - curX, res.z - curZ);
+        this.playerGroup.position.x = res.x;
+        this.playerGroup.position.z = res.z;
         this.walkTime += dt * (this.runEnabled ? 11.5 : 7.0);
-        const px = this.playerGroup.position.x;
-        const pz = this.playerGroup.position.z;
-        this.playerGroup.position.y = isOnCoastalDock(px, pz)
-          ? Math.max(0.24, getTerrainHeight(px, pz))
-          : getTerrainHeight(px, pz);
+        this.playerGroup.position.y = isOnCoastalDock(res.x, res.z)
+          ? Math.max(0.24, getTerrainHeight(res.x, res.z))
+          : getTerrainHeight(res.x, res.z);
+        if (res.blocked && moved < 0.005) {
+          if (this.moveWaypoints.length > 0) {
+            this.playerTargetPos.copy(this.moveWaypoints.shift()!);
+          } else {
+            this.isPlayerWalking = false;
+            if (this.pendingInteraction) {
+              const act = this.pendingInteraction;
+              this.pendingInteraction = null;
+              this.pendingTargetSpawnId = null;
+              this.executeInteraction(act);
+            }
+          }
+        }
       } else if (this.moveWaypoints.length > 0) {
         const nextWp = this.moveWaypoints.shift()!;
         this.playerTargetPos.copy(nextWp);
@@ -5200,31 +5829,16 @@ export class SceneShell {
           if (distToPlayer > 1.45) {
             const chaseSpeed = Math.max(3.4, Math.min(3.9, 3.4 + m.speed * 0.45));
             const step = Math.min(distToPlayer - 1.4, chaseSpeed * dt);
-            let nextX = m.curX + (dx / distToPlayer) * step;
-            let nextZ = m.curZ + (dz / distToPlayer) * step;
+            const wantX = m.curX + (dx / distToPlayer) * step;
+            const wantZ = m.curZ + (dz / distToPlayer) * step;
+            const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
 
-            // Navigable terrain: avoid deep pond basin and deep ocean (unless on dock)
-            if (!isOnCoastalDock(nextX, nextZ) && getTerrainHeight(nextX, nextZ) < -0.22) {
-              if (nextZ > 30) {
-                nextZ = Math.min(nextZ, 33.2);
-              } else {
-                const pdx = nextX - POND_CENTER_X;
-                const pdz = nextZ - POND_CENTER_Z;
-                const plen = Math.hypot(pdx, pdz) || 1;
-                nextX = POND_CENTER_X + (pdx / plen) * 4.1;
-                nextZ = POND_CENTER_Z + (pdz / plen) * 3.0;
-              }
-            }
-
-            nextX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, nextX));
-            nextZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, nextZ));
-
-            m.curX = nextX;
-            m.curZ = nextZ;
-            const my = isOnCoastalDock(nextX, nextZ)
-              ? Math.max(0.24, getTerrainHeight(nextX, nextZ))
-              : getTerrainHeight(nextX, nextZ);
-            m.rig.root.position.set(nextX, my, nextZ);
+            m.curX = res.x;
+            m.curZ = res.z;
+            const my = isOnCoastalDock(res.x, res.z)
+              ? Math.max(0.24, getTerrainHeight(res.x, res.z))
+              : getTerrainHeight(res.x, res.z);
+            m.rig.root.position.set(res.x, my, res.z);
             m.rig.root.rotation.y = Math.atan2(dx, dz);
             m.movePhase += dt * (chaseSpeed * 2.8);
           } else {
@@ -5246,41 +5860,28 @@ export class SceneShell {
         } else {
           const returnSpeed = 2.0;
           const step = Math.min(distToHome, returnSpeed * dt);
-          let nextX = m.curX + (dx / distToHome) * step;
-          let nextZ = m.curZ + (dz / distToHome) * step;
+          const wantX = m.curX + (dx / distToHome) * step;
+          const wantZ = m.curZ + (dz / distToHome) * step;
+          const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
 
-          if (!isOnCoastalDock(nextX, nextZ) && getTerrainHeight(nextX, nextZ) < -0.22) {
-            if (nextZ > 30) {
-              nextZ = Math.min(nextZ, 33.2);
-            } else {
-              const pdx = nextX - POND_CENTER_X;
-              const pdz = nextZ - POND_CENTER_Z;
-              const plen = Math.hypot(pdx, pdz) || 1;
-              nextX = POND_CENTER_X + (pdx / plen) * 4.1;
-              nextZ = POND_CENTER_Z + (pdz / plen) * 3.0;
-            }
-          }
-
-          nextX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, nextX));
-          nextZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, nextZ));
-
-          m.curX = nextX;
-          m.curZ = nextZ;
-          m.rig.root.position.set(nextX, getTerrainHeight(nextX, nextZ), nextZ);
+          m.curX = res.x;
+          m.curZ = res.z;
+          m.rig.root.position.set(res.x, getTerrainHeight(res.x, res.z), res.z);
           m.rig.root.rotation.y = Math.atan2(dx, dz);
           m.movePhase += dt * (returnSpeed * 2.5);
         }
       } else {
-        // Ambient idle patrol wander
+        // Ambient idle patrol wander (constrained by water, rails, boulders, and walls)
         const ang = this.animTime * m.speed + m.phase;
-        const nx = m.homeX + Math.cos(ang) * m.radius;
-        const nz = m.homeZ + Math.sin(ang * 0.9) * (m.radius * 0.72);
-        const nextX = m.homeX + Math.cos(ang + 0.08) * m.radius;
-        const nextZ = m.homeZ + Math.sin((ang + 0.08) * 0.9) * (m.radius * 0.72);
-        m.curX = nx;
-        m.curZ = nz;
-        m.rig.root.position.set(nx, getTerrainHeight(nx, nz), nz);
-        m.rig.root.rotation.y = Math.atan2(nextX - nx, nextZ - nz);
+        const wantX = m.homeX + Math.cos(ang) * m.radius;
+        const wantZ = m.homeZ + Math.sin(ang * 0.9) * (m.radius * 0.72);
+        const lookX = m.homeX + Math.cos(ang + 0.08) * m.radius;
+        const lookZ = m.homeZ + Math.sin((ang + 0.08) * 0.9) * (m.radius * 0.72);
+        const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
+        m.curX = res.x;
+        m.curZ = res.z;
+        m.rig.root.position.set(res.x, getTerrainHeight(res.x, res.z), res.z);
+        m.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
         m.movePhase += dt * (m.speed * 7.5);
       }
 
