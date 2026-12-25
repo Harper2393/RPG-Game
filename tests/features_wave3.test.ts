@@ -306,6 +306,7 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       for (const skill of allSkills) {
         const guide = getSkillGuide(skill);
         expect(guide).toBeDefined();
+        if (!guide) throw new Error(`Missing guide for skill: ${skill}`);
         expect(guide.skillId).toBe(skill);
         expect(guide.skillName.length).toBeGreaterThan(0);
         expect(guide.entries.length).toBeGreaterThanOrEqual(5);
