@@ -3476,7 +3476,7 @@ export class SceneShell {
         else if (node?.skill === 'mining') verb = 'Mine';
         else if (node?.skill === 'fishing') {
           verb =
-            node.requiredTool === 'small_fishing_net' || interaction.id === 'shrimp_spot'
+            node.requiredTool === 'net' || interaction.id === 'shrimp_spot'
               ? 'Net'
               : 'Fish';
         }
@@ -3696,7 +3696,7 @@ export class SceneShell {
     this.onHoverChange?.(label);
   }
 
-  private bindPointerEvents(canvas: HTMLCanvasElement): void {
+  private bindPointerEvents(canvas: HTMLElement): void {
     const getPointerPairDist = (): number => {
       const pts = Array.from(this.activePointers.values());
       if (pts.length < 2) return 0;

@@ -1,25 +1,13 @@
 // @vitest-environment jsdom
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import * as THREE from 'three';
-import { soundEffects } from '../src/audio/SoundEffects';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ENEMIES_DATA, getEnemyDef } from '../src/data/enemiesData';
-import { getSkillGuide, SKILL_GUIDES_DATA } from '../src/data/skillGuidesData';
-import {
-  ENEMY_REGEN_INTERVAL_TICKS,
-  startCombat,
-  stepEnemyRegeneration,
-  stopActiveTask
-} from '../src/engine/combat';
+import { getSkillGuide } from '../src/data/skillGuidesData';
+import { startCombat, stopActiveTask } from '../src/engine/combat';
 import { GameEngine } from '../src/engine/game';
 import { createMemoryStorage, loadGame, saveGame } from '../src/engine/persistence';
 import { createInitialGameState } from '../src/engine/state';
-import { SkillName } from '../src/engine/types';
-import {
-  DEFAULT_STAGE_HEIGHT,
-  DEFAULT_STAGE_WIDTH,
-  SceneInteraction,
-  SceneShell
-} from '../src/renderer/SceneShell';
+import { ALL_SKILLS, SkillId } from '../src/engine/types';
+import { SceneInteraction, SceneShell } from '../src/renderer/SceneShell';
 import { HudController } from '../src/ui/HudController';
 import { getSkillIconSvg, SKILL_ICON_SVGS, SKILL_ICONS } from '../src/ui/skillIcons';
 
@@ -300,20 +288,7 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
   });
 
   describe('Feature 2: Illustrated Skill Icons & Clickable OSRS Skill Guides', () => {
-    const allSkills: SkillName[] = [
-      'attack',
-      'strength',
-      'defence',
-      'hitpoints',
-      'ranged',
-      'magic',
-      'woodcutting',
-      'mining',
-      'fishing',
-      'cooking',
-      'smithing',
-      'crafting'
-    ];
+    const allSkills: readonly SkillId[] = ALL_SKILLS;
 
     it('provides crisp procedural SVG icons for all 12 skills', () => {
       for (const skill of allSkills) {
