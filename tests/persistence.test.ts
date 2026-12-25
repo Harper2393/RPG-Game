@@ -9,7 +9,7 @@ import {
   saveGame,
   validateSaveData
 } from '../src/engine/persistence';
-import { createInitialGameState } from '../src/engine/state';
+import { DEFAULT_CHARACTER_APPEARANCE, createInitialGameState } from '../src/engine/state';
 import { xpForLevel } from '../src/engine/xp';
 
 describe('Versioned localStorage Persistence', () => {
@@ -151,5 +151,38 @@ describe('Versioned localStorage Persistence', () => {
     const loaded = loadGame(storage);
     expect(loaded.ok).toBe(true);
     expect(loaded.state.autoRetaliate).toBe(false);
+  });
+
+  it('round-trips character appearance and defaults legacy v1 saves missing appearance', () => {
+    const storage = createMemoryStorage();
+    const state = createInitialGameState('Seren');
+    state.appearance = {
+      headgear: 'helm',
+      tunicColor: '#244c8a',
+      capeColor: '#262338',
+      skinColor: '#d2aa86'
+    };
+
+    saveGame(state, storage);
+    const loaded = loadGame(storage);
+    expect(loaded.ok).toBe(true);
+    expect(loaded.state.appearance).toEqual({
+      headgear: 'helm',
+      tunicColor: '#244c8a',
+      capeColor: '#262338',
+      skinColor: '#d2aa86'
+    });
+
+    const legacy = JSON.parse(storage.getItem(SAVE_KEY)!);
+    delete legacy.appearance;
+    storage.setItem(SAVE_KEY, JSON.stringify(legacy));
+    const migrated = loadGame(storage);
+    expect(migrated.ok).toBe(true);
+    expect(migrated.state.appearance).toEqual(DEFAULT_CHARACTER_APPEARANCE);
+
+    const badHeadgear = { ...legacy, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, headgear: 'crown' } };
+    expect(validateSaveData(badHeadgear).ok).toBe(false);
+    const badColor = { ...legacy, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, tunicColor: 'green' } };
+    expect(validateSaveData(badColor).ok).toBe(false);
   });
 });

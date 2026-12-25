@@ -173,4 +173,60 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     hud.dispose();
     root.remove();
   });
+
+  it('wires Character Creation modal, appearance swatches, renaming, and NPC dialogue focus mode', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    const focusCalls: Array<{ mode: string; npcId?: string }> = [];
+    const hud = new HudController({
+      root,
+      engine,
+      storage,
+      onCameraFocusChange: (mode, npcId) => {
+        focusCalls.push({ mode, npcId });
+      }
+    });
+
+    // Open Hero Creator from top-left nameplate button
+    const nameBtn = root.querySelector('button[data-role="hero-name-btn"]') as HTMLButtonElement;
+    expect(nameBtn).not.toBeNull();
+    nameBtn.click();
+    expect(root.querySelector('[data-role="char-create-modal"]')).not.toBeNull();
+    expect(focusCalls[focusCalls.length - 1]).toEqual({ mode: 'character_creation', npcId: undefined });
+
+    // Pick headgear, tunic, and cape swatches
+    (root.querySelector('button[data-action="set-headgear"][data-id="helm"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-action="set-tunic"][data-id="#244c8a"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-action="set-cape"][data-id="#26452c"]') as HTMLButtonElement).click();
+    expect(engine.state.appearance.headgear).toBe('helm');
+    expect(engine.state.appearance.tunicColor).toBe('#244c8a');
+    expect(engine.state.appearance.capeColor).toBe('#26452c');
+
+    // Empty name validation shows inline note and keeps modal open
+    const input = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
+    input.value = '   ';
+    (root.querySelector('button[data-action="save-char-create"]') as HTMLButtonElement).click();
+    expect(root.querySelector('[data-role="char-create-note"]')).not.toBeNull();
+    expect(root.querySelector('[data-role="char-create-modal"]')).not.toBeNull();
+
+    // Valid rename saves, updates nameplate, closes modal, returns to gameplay camera
+    const input2 = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
+    input2.value = '  Rowan\tof\nOakhaven  ';
+    (root.querySelector('button[data-action="save-char-create"]') as HTMLButtonElement).click();
+    expect(engine.state.playerName).toBe('Rowan of Oakhaven');
+    expect(root.querySelector('[data-role="char-create-modal"]')).toBeNull();
+    expect(root.querySelector('button[data-role="hero-name-btn"]')?.textContent).toContain('Rowan of Oakhaven');
+    expect(focusCalls[focusCalls.length - 1]).toEqual({ mode: 'gameplay', npcId: undefined });
+
+    // NPC dialogue triggers npc_dialogue focus mode and returns gameplay on close
+    hud.openNpcDialogue('elara');
+    expect(focusCalls[focusCalls.length - 1]).toEqual({ mode: 'npc_dialogue', npcId: 'elara' });
+    (root.querySelector('button[data-action="close-modal"]') as HTMLButtonElement).click();
+    expect(focusCalls[focusCalls.length - 1]).toEqual({ mode: 'gameplay', npcId: undefined });
+
+    hud.dispose();
+    root.remove();
+  });
 });

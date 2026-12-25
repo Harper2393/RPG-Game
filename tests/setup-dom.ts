@@ -16,6 +16,7 @@ export class DOMElement {
   }
   eventListeners: Record<string, Array<(e: any) => void>> = {};
   disabled: boolean = false;
+  value: string = '';
   style: Record<string, string> = {};
 
   constructor(tagName: string) {
@@ -260,6 +261,7 @@ function parseHTMLToDOM(html: string, parent: DOMElement): void {
           const val = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '';
           el.setAttribute(name, val);
           if (name === 'disabled') el.disabled = true;
+          if (name === 'value') el.value = val;
         }
       }
       currentParent.appendChild(el);

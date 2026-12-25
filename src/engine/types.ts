@@ -403,8 +403,18 @@ export interface GameStats {
   totalDamageDealt: number;
 }
 
+export type HeadgearStyle = 'hood' | 'helm' | 'hair';
+
+export interface CharacterAppearance {
+  headgear: HeadgearStyle;
+  tunicColor: string;
+  capeColor: string;
+  skinColor: string;
+}
+
 export interface GameState {
   playerName: string;
+  appearance: CharacterAppearance;
   location: string;
   tickCount: number;
   skills: SkillsMap;

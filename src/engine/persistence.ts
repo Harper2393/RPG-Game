@@ -2,13 +2,15 @@ import { QUESTS_DATA } from '../data/questsData';
 import { SPELLS_DATA } from '../data/skillsData';
 import { createEmptyEquipment } from './equipment';
 import { INVENTORY_SIZE, createEmptyInventory, isValidItemId } from './items';
-import { createInitialGameState, createInitialQuests } from './state';
+import { DEFAULT_CHARACTER_APPEARANCE, createInitialGameState, createInitialQuests } from './state';
 import {
   ALL_SKILLS,
   BOOSTABLE_SKILLS,
+  CharacterAppearance,
   CombatStyle,
   EQUIPMENT_SLOTS,
   GameState,
+  HeadgearStyle,
   InventorySlot,
   QuestProgressState,
   QuestStatus,
@@ -37,11 +39,14 @@ const VALID_QUEST_STATUS: ReadonlySet<string> = new Set<QuestStatus>([
   'in_progress',
   'completed'
 ]);
+const VALID_HEADGEAR: ReadonlySet<string> = new Set<HeadgearStyle>(['hood', 'helm', 'hair']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export interface SavePayloadV1 {
   version: typeof SAVE_VERSION;
   savedAt: number;
   playerName: string;
+  appearance?: CharacterAppearance;
   location: string;
   tickCount: number;
   skills: GameState['skills'];
@@ -97,6 +102,7 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     version: SAVE_VERSION,
     savedAt: now,
     playerName: state.playerName,
+    appearance: { ...state.appearance },
     location: state.location,
     tickCount: state.tickCount,
     skills: structuredClone(state.skills),
@@ -299,12 +305,37 @@ export function validateSaveData(raw: unknown):
 
   base.autoRetaliate = typeof raw.autoRetaliate === 'boolean' ? raw.autoRetaliate : true;
 
+  const appearance: CharacterAppearance = { ...DEFAULT_CHARACTER_APPEARANCE };
+  if (raw.appearance !== undefined) {
+    if (!isPlainObject(raw.appearance)) {
+      return { ok: false, error: 'Invalid appearance object.' };
+    }
+    if (raw.appearance.headgear !== undefined) {
+      if (
+        typeof raw.appearance.headgear !== 'string' ||
+        !VALID_HEADGEAR.has(raw.appearance.headgear)
+      ) {
+        return { ok: false, error: 'Invalid headgear style.' };
+      }
+      appearance.headgear = raw.appearance.headgear as HeadgearStyle;
+    }
+    for (const colorKey of ['tunicColor', 'capeColor', 'skinColor'] as const) {
+      const val = raw.appearance[colorKey];
+      if (val === undefined) continue;
+      if (typeof val !== 'string' || !HEX_COLOR_RE.test(val)) {
+        return { ok: false, error: `Invalid appearance color for "${colorKey}".` };
+      }
+      appearance[colorKey] = val;
+    }
+  }
+
   return {
     ok: true,
     payload: {
       version: SAVE_VERSION,
       savedAt: raw.savedAt,
       playerName: raw.playerName,
+      appearance,
       location: raw.location,
       tickCount: Math.floor(raw.tickCount),
       skills: base.skills,
@@ -380,6 +411,9 @@ export function loadGame(storage: StorageLike): LoadResult {
 
   const p = validation.payload;
   const fresh = createInitialGameState(p.playerName);
+  fresh.appearance = p.appearance
+    ? { ...p.appearance }
+    : { ...DEFAULT_CHARACTER_APPEARANCE };
   fresh.location = p.location;
   fresh.tickCount = p.tickCount;
   fresh.skills = p.skills;

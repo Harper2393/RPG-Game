@@ -3,6 +3,7 @@ import * as THREE from 'three';
 export interface TextureSet {
   map: THREE.CanvasTexture | null;
   bumpMap: THREE.CanvasTexture | null;
+  normalMap: THREE.CanvasTexture | null;
   roughnessMap: THREE.CanvasTexture | null;
 }
 
@@ -12,7 +13,9 @@ export type ProceduralTextureName =
   | 'timber'
   | 'grass'
   | 'bark'
-  | 'slate';
+  | 'slate'
+  | 'runes'
+  | 'fabric';
 
 export interface ProceduralTextureLibrary {
   get(name: ProceduralTextureName): TextureSet;
@@ -22,7 +25,10 @@ export interface ProceduralTextureLibrary {
   dispose(): void;
 }
 
-const TEX_SIZE = 512;
+export const PROCEDURAL_TEX_SIZE = 1024;
+const TEX_SIZE = PROCEDURAL_TEX_SIZE;
+const NORMAL_WORK_SIZE = 128;
+const WATER_NORMAL_WORK_SIZE = 256;
 
 function canUse2DCanvas(): boolean {
   if (typeof document === 'undefined') return false;
@@ -127,17 +133,87 @@ function finalizeTexture(
 }
 
 function emptySet(): TextureSet {
-  return { map: null, bumpMap: null, roughnessMap: null };
+  return { map: null, bumpMap: null, normalMap: null, roughnessMap: null };
 }
 
-function paintWrapped(
-  _ctx: CanvasRenderingContext2D,
+function deriveNormalMapFromBump(
+  bumpCanvas: HTMLCanvasElement,
+  strength = 3.2
+): THREE.CanvasTexture | null {
+  const work = makeCanvas(NORMAL_WORK_SIZE);
+  const target = makeCanvas(TEX_SIZE);
+  if (!work || !target) return null;
+
+  const wSize = NORMAL_WORK_SIZE;
+  work.ctx.drawImage(bumpCanvas, 0, 0, wSize, wSize);
+  const src = work.ctx.getImageData(0, 0, wSize, wSize).data;
+  const out = work.ctx.createImageData(wSize, wSize);
+  const dst = out.data;
+
+  const sample = (x: number, y: number): number => {
+    const wx = wrapInt(x, wSize);
+    const wy = wrapInt(y, wSize);
+    return src[(wy * wSize + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < wSize; y++) {
+    for (let x = 0; x < wSize; x++) {
+      // 3x3 Sobel filter for smooth, tileable tangent-space normals
+      const tl = sample(x - 1, y - 1);
+      const tc = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const ml = sample(x - 1, y);
+      const mr = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const bc = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * mr + br - (tl + 2 * ml + bl)) * (strength * 0.25);
+      const dy = (bl + 2 * bc + br - (tl + 2 * tc + tr)) * (strength * 0.25);
+      const invLen = 1 / Math.hypot(dx, dy, 1);
+      const idx = (y * wSize + x) * 4;
+      dst[idx] = clampByte((-dx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = clampByte((-dy * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = clampByte((invLen * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+
+  work.ctx.putImageData(out, 0, 0);
+  target.ctx.drawImage(work.canvas, 0, 0, TEX_SIZE, TEX_SIZE);
+  return finalizeTexture(target.canvas, false, 1, 1);
+}
+
+function finalizeSet(
+  cMap: { canvas: HTMLCanvasElement },
+  cBump: { canvas: HTMLCanvasElement },
+  cRough: { canvas: HTMLCanvasElement },
+  normalStrength = 3.2
+): TextureSet {
+  return {
+    map: finalizeTexture(cMap.canvas, true),
+    bumpMap: finalizeTexture(cBump.canvas, false),
+    normalMap: deriveNormalMapFromBump(cBump.canvas, normalStrength),
+    roughnessMap: finalizeTexture(cRough.canvas, false)
+  };
+}
+
+function drawWrapped(
+  x: number,
+  y: number,
+  marginX: number,
+  marginY: number,
   size: number,
   drawFn: (ox: number, oy: number) => void
 ): void {
-  for (const ox of [-size, 0, size]) {
-    for (const oy of [-size, 0, size]) {
-      drawFn(ox, oy);
+  const oxList =
+    x < marginX ? [0, size] : x > size - marginX ? [-size, 0] : [0];
+  const oyList =
+    y < marginY ? [0, size] : y > size - marginY ? [-size, 0] : [0];
+  for (let i = 0; i < oxList.length; i++) {
+    const ox = oxList[i];
+    for (let j = 0; j < oyList.length; j++) {
+      drawFn(ox, oyList[j]);
     }
   }
 }
@@ -149,24 +225,29 @@ function buildCobbleSet(): TextureSet {
   if (!cMap || !cBump || !cRough) return emptySet();
 
   const s = TEX_SIZE;
+  const k = s / 512;
   const rng = mulberry32(1013);
 
   // Dark recessed mortar base
-  cMap.ctx.fillStyle = '#2d2823';
+  cMap.ctx.fillStyle = '#26211c';
   cMap.ctx.fillRect(0, 0, s, s);
-  cBump.ctx.fillStyle = '#1d1d1d';
+  cBump.ctx.fillStyle = '#181818';
   cBump.ctx.fillRect(0, 0, s, s);
-  cRough.ctx.fillStyle = '#eaeaea';
+  cRough.ctx.fillStyle = '#efefef';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  // Moss laced along mortar cracks
+  // Lush dark-emerald moss laced along mortar crevices
   for (let i = 0; i < 240; i++) {
     const mx = rng() * s;
     const my = rng() * s;
-    const mr = 8 + rng() * 18;
-    const col = rng() > 0.45 ? 'rgba(63, 99, 49, 0.55)' : 'rgba(87, 125, 62, 0.42)';
-    paintWrapped(cMap.ctx, s, (ox, oy) => {
-      if (mx + ox < -mr || mx + ox > s + mr || my + oy < -mr || my + oy > s + mr) return;
+    const mr = (7 + rng() * 19) * k;
+    const col =
+      rng() > 0.48
+        ? 'rgba(46, 86, 42, 0.58)'
+        : rng() > 0.35
+          ? 'rgba(72, 118, 54, 0.48)'
+          : 'rgba(34, 64, 34, 0.52)';
+    drawWrapped(mx, my, mr + 2, mr + 2, s, (ox, oy) => {
       cMap.ctx.fillStyle = col;
       cMap.ctx.beginPath();
       cMap.ctx.arc(mx + ox, my + oy, mr, 0, Math.PI * 2);
@@ -174,7 +255,7 @@ function buildCobbleSet(): TextureSet {
     });
   }
 
-  const palette = ['#74675b', '#88796a', '#5d534a', '#7c6d5f', '#6b6055', '#8f7f6d'];
+  const palette = ['#7b6e61', '#8e7f6f', '#62584f', '#807264', '#6d6359', '#948370'];
   const rows = 8;
   const cols = 6;
   const rowH = s / rows;
@@ -183,65 +264,82 @@ function buildCobbleSet(): TextureSet {
   for (let r = 0; r < rows; r++) {
     const offset = (r % 2) * (colW * 0.48);
     for (let c = 0; c < cols; c++) {
-      const cx = (c + 0.5) * colW + offset + (rng() - 0.5) * 10;
-      const cy = (r + 0.5) * rowH + (rng() - 0.5) * 6;
+      const cx = (c + 0.5) * colW + offset + (rng() - 0.5) * 10 * k;
+      const cy = (r + 0.5) * rowH + (rng() - 0.5) * 6 * k;
       const w = colW * (0.76 + rng() * 0.14);
       const h = rowH * (0.74 + rng() * 0.15);
-      const rad = 9 + rng() * 7;
+      const rad = (10 + rng() * 7) * k;
       const baseColor = palette[Math.floor(rng() * palette.length)];
-      const shadeShift = (rng() - 0.5) * 20;
-      const bumpVal = clampByte(168 + shadeShift);
-      const roughVal = clampByte(168 + (rng() - 0.5) * 32);
+      const shadeShift = (rng() - 0.5) * 26;
+      const bumpVal = clampByte(174 + shadeShift);
+      // Damp specular cobble centers (lower roughness in middle, rougher near mortar)
+      const roughEdge = clampByte(206 + (rng() - 0.5) * 24);
+      const roughCenter = clampByte(118 + (rng() - 0.5) * 28);
 
-      paintWrapped(cMap.ctx, s, (ox, oy) => {
+      drawWrapped(cx, cy, w * 0.6 + 8 * k, h * 0.6 + 8 * k, s, (ox, oy) => {
         const px = cx + ox;
         const py = cy + oy;
-        if (px + w < 0 || px - w > s || py + h < 0 || py - h > s) return;
         const x0 = px - w / 2;
         const y0 = py - h / 2;
 
         // Ambient shadow rim
-        cMap.ctx.fillStyle = 'rgba(20, 16, 14, 0.55)';
+        cMap.ctx.fillStyle = 'rgba(18, 15, 13, 0.58)';
         cMap.ctx.beginPath();
-        drawRoundRect(cMap.ctx, x0 - 2, y0 - 1, w + 4, h + 4, rad + 2);
+        drawRoundRect(cMap.ctx, x0 - 2.5 * k, y0 - 1.5 * k, w + 5 * k, h + 5 * k, rad + 2 * k);
         cMap.ctx.fill();
 
-        // Main paver body
-        const grad = cMap.ctx.createLinearGradient(x0, y0, x0 + w * 0.4, y0 + h);
-        grad.addColorStop(0, tintHex(baseColor, 18));
-        grad.addColorStop(0.65, baseColor);
-        grad.addColorStop(1, tintHex(baseColor, -22));
+        // Main paver body with warm worn top-left gradient
+        const grad = cMap.ctx.createLinearGradient(x0, y0, x0 + w * 0.42, y0 + h);
+        grad.addColorStop(0, tintHex(baseColor, 24));
+        grad.addColorStop(0.58, baseColor);
+        grad.addColorStop(1, tintHex(baseColor, -26));
         cMap.ctx.fillStyle = grad;
         cMap.ctx.beginPath();
         drawRoundRect(cMap.ctx, x0, y0, w, h, rad);
         cMap.ctx.fill();
 
-        // Warm bevel highlight on top-left lip
-        cMap.ctx.strokeStyle = 'rgba(232, 212, 184, 0.25)';
-        cMap.ctx.lineWidth = 2.2;
+        // Bevel highlight on worn upper rim
+        cMap.ctx.strokeStyle = 'rgba(242, 224, 196, 0.28)';
+        cMap.ctx.lineWidth = 2.2 * k;
         cMap.ctx.beginPath();
-        drawRoundRect(cMap.ctx, x0 + 2, y0 + 2, w - 4, h - 4, Math.max(2, rad - 2));
+        drawRoundRect(cMap.ctx, x0 + 2 * k, y0 + 2 * k, w - 4 * k, h - 4 * k, Math.max(2, rad - 2 * k));
         cMap.ctx.stroke();
 
-        // Occasional tiny moss creep on stone edge
-        if (rng() > 0.62) {
-          cMap.ctx.fillStyle = 'rgba(87, 125, 62, 0.36)';
+        // Fine hairline weathering cracks on flagstones
+        if (rng() > 0.52) {
+          cMap.ctx.strokeStyle = 'rgba(26, 22, 18, 0.34)';
+          cMap.ctx.lineWidth = 1.2 * k;
           cMap.ctx.beginPath();
-          cMap.ctx.arc(x0 + rng() * w, y0 + h - 3, 4 + rng() * 6, 0, Math.PI * 2);
+          const sx = x0 + w * (0.2 + rng() * 0.6);
+          const sy = y0 + h * (0.15 + rng() * 0.35);
+          cMap.ctx.moveTo(sx, sy);
+          cMap.ctx.lineTo(sx + (rng() - 0.5) * 24 * k, sy + (8 + rng() * 22) * k);
+          cMap.ctx.stroke();
+        }
+
+        // Creeping emerald moss flecks along paver border
+        if (rng() > 0.45) {
+          cMap.ctx.fillStyle = 'rgba(62, 108, 48, 0.44)';
+          cMap.ctx.beginPath();
+          cMap.ctx.arc(x0 + rng() * w, y0 + h - 3 * k, (4 + rng() * 7) * k, 0, Math.PI * 2);
           cMap.ctx.fill();
         }
 
-        // Bump
-        cBump.ctx.fillStyle = `rgb(${bumpVal},${bumpVal},${bumpVal})`;
+        // Rounded dome bump profile
+        const bGrad = cBump.ctx.createRadialGradient(px, py, Math.min(w, h) * 0.1, px, py, Math.max(w, h) * 0.58);
+        bGrad.addColorStop(0, `rgb(${clampByte(bumpVal + 36)},${clampByte(bumpVal + 36)},${clampByte(bumpVal + 36)})`);
+        bGrad.addColorStop(0.76, `rgb(${bumpVal},${bumpVal},${bumpVal})`);
+        bGrad.addColorStop(1, 'rgb(88,88,88)');
+        cBump.ctx.fillStyle = bGrad;
         cBump.ctx.beginPath();
         drawRoundRect(cBump.ctx, x0, y0, w, h, rad);
         cBump.ctx.fill();
-        cBump.ctx.strokeStyle = 'rgb(225,225,225)';
-        cBump.ctx.lineWidth = 3;
-        cBump.ctx.stroke();
 
-        // Roughness
-        cRough.ctx.fillStyle = `rgb(${roughVal},${roughVal},${roughVal})`;
+        // Damp center roughness gradient
+        const rGrad = cRough.ctx.createRadialGradient(px, py, Math.min(w, h) * 0.08, px, py, Math.max(w, h) * 0.56);
+        rGrad.addColorStop(0, `rgb(${roughCenter},${roughCenter},${roughCenter})`);
+        rGrad.addColorStop(1, `rgb(${roughEdge},${roughEdge},${roughEdge})`);
+        cRough.ctx.fillStyle = rGrad;
         cRough.ctx.beginPath();
         drawRoundRect(cRough.ctx, x0, y0, w, h, rad);
         cRough.ctx.fill();
@@ -249,20 +347,16 @@ function buildCobbleSet(): TextureSet {
     }
   }
 
-  // Fine mineral speckles
-  for (let i = 0; i < 1600; i++) {
+  // Fine mineral grain speckles
+  for (let i = 0; i < 1800; i++) {
     const sx = rng() * s;
     const sy = rng() * s;
     const a = 0.08 + rng() * 0.14;
-    cMap.ctx.fillStyle = rng() > 0.5 ? `rgba(255,245,225,${a})` : `rgba(25,20,16,${a})`;
+    cMap.ctx.fillStyle = rng() > 0.5 ? `rgba(255,245,225,${a})` : `rgba(24,20,16,${a})`;
     cMap.ctx.fillRect(sx, sy, 2, 2);
   }
 
-  return {
-    map: finalizeTexture(cMap.canvas, true),
-    bumpMap: finalizeTexture(cBump.canvas, false),
-    roughnessMap: finalizeTexture(cRough.canvas, false)
-  };
+  return finalizeSet(cMap, cBump, cRough, 4.6);
 }
 
 function buildMasonrySet(): TextureSet {
@@ -272,21 +366,24 @@ function buildMasonrySet(): TextureSet {
   if (!cMap || !cBump || !cRough) return emptySet();
 
   const s = TEX_SIZE;
+  const k = s / 512;
   const rng = mulberry32(2027);
 
-  cMap.ctx.fillStyle = '#332d2a';
+  // Chiseled dark mortar base
+  cMap.ctx.fillStyle = '#2d2825';
   cMap.ctx.fillRect(0, 0, s, s);
-  cBump.ctx.fillStyle = '#242424';
+  cBump.ctx.fillStyle = '#1c1c1c';
   cBump.ctx.fillRect(0, 0, s, s);
-  cRough.ctx.fillStyle = '#e5e5e5';
+  cRough.ctx.fillStyle = '#ebebeb';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  const ashlarPalette = ['#6f665f', '#7a7067', '#615953', '#81776e', '#58514d', '#68615c'];
+  // Twilight Princess weathered sandstone & slate ashlar variation
+  const ashlarPalette = ['#756960', '#817366', '#615a56', '#8a7b6c', '#575356', '#6d6664'];
   const rows = 8;
   const cols = 4;
   const rowH = s / rows;
   const colW = s / cols;
-  const mortar = 5;
+  const mortar = 5 * k;
 
   for (let r = 0; r < rows; r++) {
     const offset = (r % 2) * (colW * 0.5);
@@ -296,58 +393,80 @@ function buildMasonrySet(): TextureSet {
       const bw = colW - mortar;
       const bh = rowH - mortar;
       const base = ashlarPalette[Math.floor(rng() * ashlarPalette.length)];
-      const bumpV = clampByte(155 + (rng() - 0.5) * 45);
-      const roughV = clampByte(185 + (rng() - 0.5) * 35);
+      const bumpV = clampByte(162 + (rng() - 0.5) * 48);
+      const roughV = clampByte(178 + (rng() - 0.5) * 38);
 
-      const grad = cMap.ctx.createLinearGradient(bx, by, bx, by + bh);
-      grad.addColorStop(0, tintHex(base, 14));
-      grad.addColorStop(0.7, base);
-      grad.addColorStop(1, tintHex(base, -18));
+      const grad = cMap.ctx.createLinearGradient(bx, by, bx + bw * 0.15, by + bh);
+      grad.addColorStop(0, tintHex(base, 18));
+      grad.addColorStop(0.65, base);
+      grad.addColorStop(1, tintHex(base, -22));
 
       cMap.ctx.fillStyle = grad;
       cMap.ctx.fillRect(bx, by, bw, bh);
 
-      // Chipped stone edge highlight + shadow
-      cMap.ctx.fillStyle = 'rgba(235, 224, 206, 0.16)';
-      cMap.ctx.fillRect(bx + 2, by + 2, bw - 4, 3);
-      cMap.ctx.fillStyle = 'rgba(20, 18, 16, 0.25)';
-      cMap.ctx.fillRect(bx, by + bh - 4, bw, 4);
+      // Chipped stone edge bevel & under-cut shadow
+      cMap.ctx.fillStyle = 'rgba(242, 228, 204, 0.2)';
+      cMap.ctx.fillRect(bx + 2 * k, by + 2 * k, bw - 4 * k, 3 * k);
+      cMap.ctx.fillStyle = 'rgba(18, 15, 16, 0.3)';
+      cMap.ctx.fillRect(bx, by + bh - 4 * k, bw, 4 * k);
 
-      // Chisel striations
-      for (let k = 0; k < 10; k++) {
-        const lx = bx + 6 + rng() * (bw - 12);
-        const ly = by + 6 + rng() * (bh - 12);
-        cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(255,248,235,0.06)' : 'rgba(18,16,15,0.08)';
-        cMap.ctx.fillRect(lx, ly, 12 + rng() * 18, 2);
+      // Chipped corner notches
+      if (rng() > 0.4) {
+        const cx = rng() > 0.5 ? bx : bx + bw;
+        const cy = rng() > 0.5 ? by : by + bh;
+        cMap.ctx.fillStyle = 'rgba(38, 33, 30, 0.55)';
+        cMap.ctx.beginPath();
+        cMap.ctx.arc(cx, cy, (4 + rng() * 6) * k, 0, Math.PI * 2);
+        cMap.ctx.fill();
+        cBump.ctx.fillStyle = '#323232';
+        cBump.ctx.beginPath();
+        cBump.ctx.arc(cx, cy, (4 + rng() * 6) * k, 0, Math.PI * 2);
+        cBump.ctx.fill();
+      }
+
+      // Painterly chisel striations & surface pitting
+      for (let st = 0; st < 18; st++) {
+        const lx = bx + 6 * k + rng() * (bw - 14 * k);
+        const ly = by + 6 * k + rng() * (bh - 12 * k);
+        cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(255,248,232,0.08)' : 'rgba(18,16,15,0.10)';
+        cMap.ctx.fillRect(lx, ly, (10 + rng() * 20) * k, 2 * k);
       }
 
       cBump.ctx.fillStyle = `rgb(${bumpV},${bumpV},${bumpV})`;
       cBump.ctx.fillRect(bx, by, bw, bh);
+      cBump.ctx.strokeStyle = 'rgba(235,235,235,0.45)';
+      cBump.ctx.lineWidth = 2 * k;
+      cBump.ctx.strokeRect(bx + k, by + k, bw - 2 * k, bh - 2 * k);
+
       cRough.ctx.fillStyle = `rgb(${roughV},${roughV},${roughV})`;
       cRough.ctx.fillRect(bx, by, bw, bh);
     }
   }
 
-  // Subtle vertical dampness / moss weathering streaks
-  for (let i = 0; i < 42; i++) {
+  // Creeping dark-emerald moss veins & vertical dampness streaks
+  for (let i = 0; i < 72; i++) {
     const sx = rng() * s;
     const sy = rng() * s;
-    const sh = 40 + rng() * 120;
-    const sw = 6 + rng() * 18;
-    const isMoss = rng() > 0.6;
+    const sh = (44 + rng() * 140) * k;
+    const sw = (5 + rng() * 18) * k;
+    const isMoss = rng() > 0.44;
     const g = cMap.ctx.createLinearGradient(sx, sy, sx, sy + sh);
-    g.addColorStop(0, isMoss ? 'rgba(63,99,49,0)' : 'rgba(25,22,20,0)');
-    g.addColorStop(0.5, isMoss ? 'rgba(63,99,49,0.22)' : 'rgba(25,22,20,0.18)');
-    g.addColorStop(1, isMoss ? 'rgba(63,99,49,0)' : 'rgba(25,22,20,0)');
+    g.addColorStop(0, isMoss ? 'rgba(42,82,40,0)' : 'rgba(24,20,22,0)');
+    g.addColorStop(0.5, isMoss ? 'rgba(54,96,46,0.34)' : 'rgba(24,20,22,0.22)');
+    g.addColorStop(1, isMoss ? 'rgba(42,82,40,0)' : 'rgba(24,20,22,0)');
     cMap.ctx.fillStyle = g;
     cMap.ctx.fillRect(sx, sy, sw, sh);
   }
 
-  return {
-    map: finalizeTexture(cMap.canvas, true),
-    bumpMap: finalizeTexture(cBump.canvas, false),
-    roughnessMap: finalizeTexture(cRough.canvas, false)
-  };
+  // Fine stone speckles
+  for (let i = 0; i < 1600; i++) {
+    const sx = rng() * s;
+    const sy = rng() * s;
+    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(255,244,228,0.08)' : 'rgba(20,18,16,0.1)';
+    cMap.ctx.fillRect(sx, sy, 2, 2);
+  }
+
+  return finalizeSet(cMap, cBump, cRough, 4.4);
 }
 
 function buildTimberSet(): TextureSet {
@@ -357,6 +476,7 @@ function buildTimberSet(): TextureSet {
   if (!cMap || !cBump || !cRough) return emptySet();
 
   const s = TEX_SIZE;
+  const k = s / 512;
   const rng = mulberry32(3037);
   const planks = 6;
   const plankH = s / planks;
@@ -370,18 +490,19 @@ function buildTimberSet(): TextureSet {
     const bBase = clampByte(150 + (rng() - 0.5) * 28);
     cBump.ctx.fillStyle = `rgb(${bBase},${bBase},${bBase})`;
     cBump.ctx.fillRect(0, y0, s, plankH);
-    const rBase = clampByte(192 + (rng() - 0.5) * 25);
+    const rBase = clampByte(188 + (rng() - 0.5) * 26);
     cRough.ctx.fillStyle = `rgb(${rBase},${rBase},${rBase})`;
     cRough.ctx.fillRect(0, y0, s, plankH);
 
-    // Flowing horizontal wood grain fibers
-    for (let g = 0; g < 26; g++) {
-      const gy = y0 + (g / 26) * plankH;
+    // Dense flowing horizontal wood grain striations
+    for (let g = 0; g < 38; g++) {
+      const gy = y0 + (g / 38) * plankH;
       const freq = (1 + Math.floor(rng() * 3)) * Math.PI * 2;
-      const amp = 1.5 + rng() * 3.8;
+      const amp = (1.5 + rng() * 4.2) * k;
       const phase = rng() * Math.PI * 2;
-      cMap.ctx.strokeStyle = g % 3 === 0 ? 'rgba(42, 24, 12, 0.28)' : 'rgba(176, 128, 78, 0.16)';
-      cMap.ctx.lineWidth = 1.2 + rng() * 1.6;
+      cMap.ctx.strokeStyle =
+        g % 3 === 0 ? 'rgba(38, 22, 10, 0.30)' : 'rgba(182, 134, 82, 0.18)';
+      cMap.ctx.lineWidth = (1.0 + rng() * 1.4) * k;
       cMap.ctx.beginPath();
       cBump.ctx.beginPath();
       for (let x = 0; x <= s; x += 16) {
@@ -396,59 +517,64 @@ function buildTimberSet(): TextureSet {
       }
       cMap.ctx.stroke();
 
-      cBump.ctx.strokeStyle = g % 3 === 0 ? 'rgba(95,95,95,0.45)' : 'rgba(190,190,190,0.28)';
-      cBump.ctx.lineWidth = 1.2;
+      cBump.ctx.strokeStyle = g % 3 === 0 ? 'rgba(85,85,85,0.48)' : 'rgba(200,200,200,0.3)';
+      cBump.ctx.lineWidth = 1.2 * k;
       cBump.ctx.stroke();
     }
 
-    // Occasional knot
-    if (rng() > 0.35) {
-      const kx = 60 + rng() * (s - 120);
-      const ky = y0 + 22 + rng() * (plankH - 44);
-      cMap.ctx.strokeStyle = 'rgba(38, 22, 10, 0.45)';
-      cMap.ctx.lineWidth = 2;
-      for (let r = 3; r <= 12; r += 3.5) {
+    // Wood knots with concentric grain rings
+    if (rng() > 0.3) {
+      const kx = (60 + rng() * 390) * k;
+      const ky = y0 + (22 + rng() * 42) * k;
+      cMap.ctx.strokeStyle = 'rgba(36, 20, 9, 0.5)';
+      cMap.ctx.lineWidth = 1.8 * k;
+      for (let r = 3; r <= 13; r += 3.2) {
         cMap.ctx.beginPath();
-        cMap.ctx.ellipse(kx, ky, r * 1.7, r * 0.85, 0, 0, Math.PI * 2);
+        cMap.ctx.ellipse(kx, ky, r * 1.7 * k, r * 0.85 * k, 0, 0, Math.PI * 2);
         cMap.ctx.stroke();
       }
+      cBump.ctx.strokeStyle = 'rgba(40,40,40,0.5)';
+      cBump.ctx.lineWidth = 2 * k;
+      cBump.ctx.beginPath();
+      cBump.ctx.ellipse(kx, ky, 14 * k, 7 * k, 0, 0, Math.PI * 2);
+      cBump.ctx.stroke();
     }
 
-    // Plank seam + bevel
-    cMap.ctx.fillStyle = '#26170d';
-    cMap.ctx.fillRect(0, y0, s, 3);
-    cMap.ctx.fillStyle = 'rgba(220, 178, 126, 0.18)';
-    cMap.ctx.fillRect(0, y0 + 3, s, 2);
-    cBump.ctx.fillStyle = '#181818';
-    cBump.ctx.fillRect(0, y0, s, 4);
+    // Plank seam + bevel lip
+    cMap.ctx.fillStyle = '#24150b';
+    cMap.ctx.fillRect(0, y0, s, 3 * k);
+    cMap.ctx.fillStyle = 'rgba(226, 184, 132, 0.22)';
+    cMap.ctx.fillRect(0, y0 + 3 * k, s, 2 * k);
+    cBump.ctx.fillStyle = '#141414';
+    cBump.ctx.fillRect(0, y0, s, 4 * k);
 
-    // Wrought-iron nails near cross-joint
-    const seamX = Math.floor(((p * 173 + 90) % (s - 80)) + 40);
-    cMap.ctx.fillStyle = '#2b1a0f';
-    cMap.ctx.fillRect(seamX, y0 + 3, 2, plankH - 3);
-    for (const nx of [seamX - 10, seamX + 12]) {
-      for (const ny of [y0 + 18, y0 + plankH - 18]) {
-        cMap.ctx.fillStyle = '#1e2026';
+    // Wrought-iron studs near cross-joint
+    const seamX = Math.floor((((p * 173 + 90) % 432) + 40) * k);
+    cMap.ctx.fillStyle = '#26170d';
+    cMap.ctx.fillRect(seamX, y0 + 3 * k, 2.5 * k, plankH - 3 * k);
+    for (const nx of [seamX - 11 * k, seamX + 13 * k]) {
+      for (const ny of [y0 + 18 * k, y0 + plankH - 18 * k]) {
+        cMap.ctx.fillStyle = '#1c1f26';
         cMap.ctx.beginPath();
-        cMap.ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
+        cMap.ctx.arc(nx, ny, 3.6 * k, 0, Math.PI * 2);
         cMap.ctx.fill();
-        cMap.ctx.fillStyle = '#6c727d';
+        cMap.ctx.fillStyle = '#7c8391';
         cMap.ctx.beginPath();
-        cMap.ctx.arc(nx - 0.8, ny - 0.8, 1.1, 0, Math.PI * 2);
+        cMap.ctx.arc(nx - 0.9 * k, ny - 0.9 * k, 1.3 * k, 0, Math.PI * 2);
         cMap.ctx.fill();
-        cBump.ctx.fillStyle = '#ececec';
+        cBump.ctx.fillStyle = '#f2f2f2';
         cBump.ctx.beginPath();
-        cBump.ctx.arc(nx, ny, 3.4, 0, Math.PI * 2);
+        cBump.ctx.arc(nx, ny, 3.8 * k, 0, Math.PI * 2);
         cBump.ctx.fill();
+        cRough.ctx.fillStyle = '#5a5a5a';
+        cRough.ctx.beginPath();
+        cRough.ctx.arc(nx, ny, 3.8 * k, 0, Math.PI * 2);
+        cRough.ctx.fill();
       }
     }
   }
 
-  return {
-    map: finalizeTexture(cMap.canvas, true),
-    bumpMap: finalizeTexture(cBump.canvas, false),
-    roughnessMap: finalizeTexture(cRough.canvas, false)
-  };
+  return finalizeSet(cMap, cBump, cRough, 3.8);
 }
 
 function buildGrassSet(): TextureSet {
@@ -458,24 +584,29 @@ function buildGrassSet(): TextureSet {
   if (!cMap || !cBump || !cRough) return emptySet();
 
   const s = TEX_SIZE;
+  const k = s / 512;
   const rng = mulberry32(4099);
 
-  // Neutral-bright stylized turf base so vertexColors multiply cleanly without turning dark!
-  cMap.ctx.fillStyle = '#9aa883';
+  // Bright emerald-olive base so terrain vertex colors multiply richly without muddying
+  cMap.ctx.fillStyle = '#92a67a';
   cMap.ctx.fillRect(0, 0, s, s);
-  cBump.ctx.fillStyle = '#7c7c7c';
+  cBump.ctx.fillStyle = '#7a7a7a';
   cBump.ctx.fillRect(0, 0, s, s);
-  cRough.ctx.fillStyle = '#d8d8d8';
+  cRough.ctx.fillStyle = '#dcdcdc';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  // Soft painterly patches (cool twilight shadow pockets & warm olive-gold sunlit patches)
+  // Soft clover shadows & sunlit golden-olive patches
   for (let i = 0; i < 160; i++) {
     const px = rng() * s;
     const py = rng() * s;
-    const pr = 22 + rng() * 44;
-    const tone = i % 3 === 0 ? 'rgba(62, 92, 62, 0.22)' : i % 3 === 1 ? 'rgba(138, 174, 92, 0.24)' : 'rgba(92, 130, 72, 0.20)';
-    paintWrapped(cMap.ctx, s, (ox, oy) => {
-      if (px + ox < -pr || px + ox > s + pr || py + oy < -pr || py + oy > s + pr) return;
+    const pr = (20 + rng() * 46) * k;
+    const tone =
+      i % 3 === 0
+        ? 'rgba(42, 78, 48, 0.25)'
+        : i % 3 === 1
+          ? 'rgba(154, 184, 88, 0.26)'
+          : 'rgba(72, 118, 62, 0.22)';
+    drawWrapped(px, py, pr + 2, pr + 2, s, (ox, oy) => {
       cMap.ctx.fillStyle = tone;
       cMap.ctx.beginPath();
       cMap.ctx.arc(px + ox, py + oy, pr, 0, Math.PI * 2);
@@ -483,21 +614,21 @@ function buildGrassSet(): TextureSet {
     });
   }
 
-  // Stylized painterly grass blade strokes (tiled seamlessly)
-  const strokePalette = ['#5e8a45', '#78a653', '#496e3c', '#98b962', '#3d5a3b', '#b2c872'];
-  for (let i = 0; i < 2400; i++) {
+  // Painterly blade tuft strokes
+  const strokePalette = ['#4b7a3d', '#679c4a', '#355c33', '#a6c466', '#2e4e34', '#c2d274'];
+  const bladeMargin = 28 * k;
+  for (let i = 0; i < 1900; i++) {
     const bx = rng() * s;
     const by = rng() * s;
-    const len = 10 + rng() * 18;
-    const sway = (rng() - 0.5) * 9;
+    const len = (9 + rng() * 19) * k;
+    const sway = (rng() - 0.5) * 9 * k;
     const col = strokePalette[Math.floor(rng() * strokePalette.length)];
-    const w = 1.6 + rng() * 2.2;
-    const bumpShade = clampByte(120 + rng() * 115);
+    const w = (1.4 + rng() * 2.1) * k;
+    const bumpShade = clampByte(115 + rng() * 125);
 
-    paintWrapped(cMap.ctx, s, (ox, oy) => {
+    drawWrapped(bx, by, bladeMargin, bladeMargin, s, (ox, oy) => {
       const px = bx + ox;
       const py = by + oy;
-      if (px < -24 || px > s + 24 || py < -24 || py > s + 24) return;
       cMap.ctx.strokeStyle = col;
       cMap.ctx.lineWidth = w;
       cMap.ctx.lineCap = 'round';
@@ -515,11 +646,7 @@ function buildGrassSet(): TextureSet {
     });
   }
 
-  return {
-    map: finalizeTexture(cMap.canvas, true),
-    bumpMap: finalizeTexture(cBump.canvas, false),
-    roughnessMap: finalizeTexture(cRough.canvas, false)
-  };
+  return finalizeSet(cMap, cBump, cRough, 3.0);
 }
 
 function buildBarkSet(): TextureSet {
@@ -529,22 +656,23 @@ function buildBarkSet(): TextureSet {
   if (!cMap || !cBump || !cRough) return emptySet();
 
   const s = TEX_SIZE;
+  const k = s / 512;
   const rng = mulberry32(5107);
 
-  cMap.ctx.fillStyle = '#4a3322';
+  cMap.ctx.fillStyle = '#473020';
   cMap.ctx.fillRect(0, 0, s, s);
-  cBump.ctx.fillStyle = '#606060';
+  cBump.ctx.fillStyle = '#5c5c5c';
   cBump.ctx.fillRect(0, 0, s, s);
-  cRough.ctx.fillStyle = '#e8e8e8';
+  cRough.ctx.fillStyle = '#eaeaea';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  // Vertical gnarled furrows
-  for (let i = 0; i < 120; i++) {
-    const x0 = (i / 120) * s + (rng() - 0.5) * 6;
-    const width = 4 + rng() * 10;
+  // Deep twisted vertical bark ridges
+  for (let i = 0; i < 150; i++) {
+    const x0 = (i / 150) * s + (rng() - 0.5) * 6 * k;
+    const width = (3.8 + rng() * 9.5) * k;
     const isRidge = i % 2 === 0;
-    const col = isRidge ? (rng() > 0.5 ? '#61452f' : '#583f2b') : '#2e1f14';
-    const bCol = isRidge ? 'rgb(198,198,198)' : 'rgb(42,42,42)';
+    const col = isRidge ? (rng() > 0.5 ? '#644730' : '#583e2a') : '#291b11';
+    const bCol = isRidge ? 'rgb(208,208,208)' : 'rgb(34,34,34)';
     const phase = rng() * Math.PI * 2;
     const freq = (1 + Math.floor(rng() * 2)) * Math.PI * 2;
 
@@ -555,7 +683,7 @@ function buildBarkSet(): TextureSet {
     cBump.ctx.lineWidth = width;
     cBump.ctx.beginPath();
     for (let y = 0; y <= s; y += 16) {
-      const x = x0 + Math.sin((y / s) * freq + phase) * 5.5;
+      const x = x0 + Math.sin((y / s) * freq + phase) * 6.5 * k;
       if (y === 0) {
         cMap.ctx.moveTo(x, y);
         cBump.ctx.moveTo(x, y);
@@ -568,22 +696,18 @@ function buildBarkSet(): TextureSet {
     cBump.ctx.stroke();
   }
 
-  // Mossy flecks nestled in bark ridges
-  for (let i = 0; i < 85; i++) {
+  // Mossy crevice flecks
+  for (let i = 0; i < 140; i++) {
     const mx = rng() * s;
     const my = rng() * s;
-    const r = 4 + rng() * 10;
-    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(67, 102, 52, 0.48)' : 'rgba(96, 128, 66, 0.34)';
+    const r = (4 + rng() * 10) * k;
+    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(58, 98, 48, 0.52)' : 'rgba(92, 128, 62, 0.36)';
     cMap.ctx.beginPath();
-    cMap.ctx.ellipse(mx, my, r * 0.65, r * 1.35, 0, 0, Math.PI * 2);
+    cMap.ctx.ellipse(mx, my, r * 0.65, r * 1.4, 0, 0, Math.PI * 2);
     cMap.ctx.fill();
   }
 
-  return {
-    map: finalizeTexture(cMap.canvas, true),
-    bumpMap: finalizeTexture(cBump.canvas, false),
-    roughnessMap: finalizeTexture(cRough.canvas, false)
-  };
+  return finalizeSet(cMap, cBump, cRough, 5.2);
 }
 
 function buildSlateSet(): TextureSet {
@@ -593,31 +717,32 @@ function buildSlateSet(): TextureSet {
   if (!cMap || !cBump || !cRough) return emptySet();
 
   const s = TEX_SIZE;
+  const k = s / 512;
   const rng = mulberry32(6133);
 
-  cMap.ctx.fillStyle = '#252134';
+  cMap.ctx.fillStyle = '#221e31';
   cMap.ctx.fillRect(0, 0, s, s);
-  cBump.ctx.fillStyle = '#282828';
+  cBump.ctx.fillStyle = '#242424';
   cBump.ctx.fillRect(0, 0, s, s);
   cRough.ctx.fillStyle = '#c8c8c8';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  const slatePalette = ['#423b56', '#534b68', '#2f2a40', '#4b4360', '#39334d'];
+  const slatePalette = ['#423b58', '#544c6a', '#2e2940', '#4d4464', '#39334f'];
   const rows = 10;
   const cols = 8;
   const rowH = s / rows;
   const colW = s / cols;
 
   for (let r = rows; r >= -1; r--) {
-    const offset = (wrapInt(r, 2)) * (colW * 0.5);
+    const offset = wrapInt(r, 2) * (colW * 0.5);
     for (let c = -1; c <= cols; c++) {
       const cx = c * colW + offset + colW * 0.5;
       const ty = r * rowH;
       const w = colW * 1.04;
       const h = rowH * 1.24;
       const base = slatePalette[Math.floor(rng() * slatePalette.length)];
-      const bumpV = clampByte(150 + (rng() - 0.5) * 35);
-      const roughV = clampByte(142 + (rng() - 0.5) * 32);
+      const bumpV = clampByte(156 + (rng() - 0.5) * 38);
+      const roughV = clampByte(138 + (rng() - 0.5) * 34);
 
       const drawScallop = (ctx: CanvasRenderingContext2D) => {
         ctx.beginPath();
@@ -628,31 +753,39 @@ function buildSlateSet(): TextureSet {
         ctx.closePath();
       };
 
-      // Shadow under scallop lip
+      // Shadow under shingle lip
       cMap.ctx.save();
-      cMap.ctx.translate(0, 4);
+      cMap.ctx.translate(0, 4 * k);
       drawScallop(cMap.ctx);
-      cMap.ctx.fillStyle = 'rgba(12, 10, 20, 0.52)';
+      cMap.ctx.fillStyle = 'rgba(12, 10, 20, 0.56)';
       cMap.ctx.fill();
       cMap.ctx.restore();
 
       const grad = cMap.ctx.createLinearGradient(cx, ty, cx, ty + h);
-      grad.addColorStop(0, tintHex(base, -12));
-      grad.addColorStop(0.55, base);
-      grad.addColorStop(1, tintHex(base, 22));
+      grad.addColorStop(0, tintHex(base, -14));
+      grad.addColorStop(0.52, base);
+      grad.addColorStop(1, tintHex(base, 26));
       drawScallop(cMap.ctx);
       cMap.ctx.fillStyle = grad;
       cMap.ctx.fill();
 
-      cMap.ctx.strokeStyle = 'rgba(168, 160, 204, 0.25)';
-      cMap.ctx.lineWidth = 1.6;
+      cMap.ctx.strokeStyle = 'rgba(176, 168, 214, 0.28)';
+      cMap.ctx.lineWidth = 1.6 * k;
       cMap.ctx.stroke();
+
+      // Occasional weathered lichen edge
+      if (rng() > 0.68) {
+        cMap.ctx.fillStyle = 'rgba(116, 148, 92, 0.34)';
+        cMap.ctx.beginPath();
+        cMap.ctx.arc(cx + (rng() - 0.5) * w * 0.45, ty + h * 0.72, (4 + rng() * 6) * k, 0, Math.PI * 2);
+        cMap.ctx.fill();
+      }
 
       drawScallop(cBump.ctx);
       cBump.ctx.fillStyle = `rgb(${bumpV},${bumpV},${bumpV})`;
       cBump.ctx.fill();
-      cBump.ctx.strokeStyle = '#ececec';
-      cBump.ctx.lineWidth = 1.6;
+      cBump.ctx.strokeStyle = '#efefef';
+      cBump.ctx.lineWidth = 1.8 * k;
       cBump.ctx.stroke();
 
       drawScallop(cRough.ctx);
@@ -661,16 +794,243 @@ function buildSlateSet(): TextureSet {
     }
   }
 
-  return {
-    map: finalizeTexture(cMap.canvas, true),
-    bumpMap: finalizeTexture(cBump.canvas, false),
-    roughnessMap: finalizeTexture(cRough.canvas, false)
+  return finalizeSet(cMap, cBump, cRough, 4.2);
+}
+
+function buildRunesSet(): TextureSet {
+  const cMap = makeCanvas();
+  const cBump = makeCanvas();
+  const cRough = makeCanvas();
+  if (!cMap || !cBump || !cRough) return emptySet();
+
+  const s = TEX_SIZE;
+  const k = s / 512;
+  const rng = mulberry32(7331);
+
+  // Dark carved monolith basalt
+  cMap.ctx.fillStyle = '#252630';
+  cMap.ctx.fillRect(0, 0, s, s);
+  cBump.ctx.fillStyle = '#9c9c9c';
+  cBump.ctx.fillRect(0, 0, s, s);
+  cRough.ctx.fillStyle = '#cbcbcb';
+  cRough.ctx.fillRect(0, 0, s, s);
+
+  // Stone grain & strata
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * s;
+    const y = rng() * s;
+    const w = (16 + rng() * 90) * k;
+    const h = (3 + rng() * 14) * k;
+    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(66, 68, 86, 0.22)' : 'rgba(18, 18, 26, 0.28)';
+    cMap.ctx.fillRect(x, y, w, h);
+    cBump.ctx.fillStyle = rng() > 0.5 ? 'rgba(195,195,195,0.18)' : 'rgba(92,92,92,0.22)';
+    cBump.ctx.fillRect(x, y, w, h);
+  }
+
+  // Carved horizontal seam frames
+  for (const fy of [64 * k, 192 * k, 320 * k, 448 * k]) {
+    cMap.ctx.fillStyle = 'rgba(12, 12, 18, 0.72)';
+    cMap.ctx.fillRect(0, fy - 4 * k, s, 8 * k);
+    cBump.ctx.fillStyle = '#222222';
+    cBump.ctx.fillRect(0, fy - 4 * k, s, 8 * k);
+  }
+
+  // Glowing angular Twilight-style arcane rune circuitry (#38bdf8 cyan & #f5b952 gold accents)
+  const drawCircuit = (
+    pts: Array<[number, number]>,
+    color: string,
+    glow: string,
+    width: number
+  ) => {
+    const strokePts = (ctx: CanvasRenderingContext2D) => {
+      ctx.beginPath();
+      pts.forEach(([px, py], i) => {
+        if (i === 0) ctx.moveTo(px * k, py * k);
+        else ctx.lineTo(px * k, py * k);
+      });
+      ctx.stroke();
+    };
+
+    cMap.ctx.save();
+    cMap.ctx.lineCap = 'round';
+    cMap.ctx.lineJoin = 'miter';
+    cMap.ctx.strokeStyle = glow;
+    cMap.ctx.lineWidth = (width + 6) * k;
+    strokePts(cMap.ctx);
+    cMap.ctx.strokeStyle = color;
+    cMap.ctx.lineWidth = width * k;
+    strokePts(cMap.ctx);
+    cMap.ctx.restore();
+
+    // Deeply carved channel in bump map & smooth glossy channel in roughness map
+    cBump.ctx.save();
+    cBump.ctx.strokeStyle = '#181818';
+    cBump.ctx.lineWidth = (width + 4) * k;
+    cBump.ctx.lineCap = 'round';
+    strokePts(cBump.ctx);
+    cBump.ctx.restore();
+
+    cRough.ctx.save();
+    cRough.ctx.strokeStyle = '#383838';
+    cRough.ctx.lineWidth = (width + 2) * k;
+    strokePts(cRough.ctx);
+    cRough.ctx.restore();
   };
+
+  const cyanCircuits: Array<Array<[number, number]>> = [
+    [
+      [48, 96],
+      [112, 96],
+      [144, 128],
+      [256, 128],
+      [288, 96],
+      [352, 96],
+      [384, 128],
+      [464, 128]
+    ],
+    [
+      [96, 128],
+      [96, 224],
+      [160, 288],
+      [160, 416]
+    ],
+    [
+      [256, 128],
+      [256, 208],
+      [208, 256],
+      [256, 304],
+      [304, 256],
+      [256, 208]
+    ],
+    [
+      [256, 304],
+      [256, 400],
+      [208, 432],
+      [112, 432]
+    ],
+    [
+      [368, 128],
+      [368, 256],
+      [424, 312],
+      [424, 416]
+    ],
+    [
+      [36, 368],
+      [96, 368],
+      [128, 336],
+      [160, 336]
+    ]
+  ];
+  for (const pts of cyanCircuits) {
+    drawCircuit(pts, '#38bdf8', 'rgba(56, 189, 248, 0.28)', 4.2);
+  }
+
+  const goldCircuits: Array<Array<[number, number]>> = [
+    [
+      [184, 80],
+      [256, 80],
+      [280, 104]
+    ],
+    [
+      [256, 232],
+      [280, 256],
+      [256, 280],
+      [232, 256],
+      [256, 232]
+    ],
+    [
+      [304, 368],
+      [368, 368],
+      [392, 344]
+    ]
+  ];
+  for (const pts of goldCircuits) {
+    drawCircuit(pts, '#f5b952', 'rgba(245, 185, 82, 0.24)', 3.2);
+  }
+
+  // Carved corner sigil squares
+  for (const [gx, gy] of [
+    [64, 256],
+    [448, 256],
+    [256, 48],
+    [256, 464]
+  ]) {
+    cMap.ctx.fillStyle = '#38bdf8';
+    cMap.ctx.fillRect((gx - 6) * k, (gy - 6) * k, 12 * k, 12 * k);
+    cBump.ctx.fillStyle = '#e6e6e6';
+    cBump.ctx.fillRect((gx - 10) * k, (gy - 10) * k, 20 * k, 20 * k);
+  }
+
+  return finalizeSet(cMap, cBump, cRough, 5.4);
+}
+
+function buildFabricSet(): TextureSet {
+  const cMap = makeCanvas();
+  const cBump = makeCanvas();
+  const cRough = makeCanvas();
+  if (!cMap || !cBump || !cRough) return emptySet();
+
+  const s = TEX_SIZE;
+  const rng = mulberry32(8423);
+
+  // Near-neutral bright twill base so tunic/cape hex colors tint faithfully
+  cMap.ctx.fillStyle = '#d9d5cc';
+  cMap.ctx.fillRect(0, 0, s, s);
+  cBump.ctx.fillStyle = '#808080';
+  cBump.ctx.fillRect(0, 0, s, s);
+  cRough.ctx.fillStyle = '#d2d2d2';
+  cRough.ctx.fillRect(0, 0, s, s);
+
+  const step = 8;
+  // Soft fine linen/wool twill warp & weft woven threads (avoid coarse burlap look up close)
+  for (let y = 0; y < s; y += step) {
+    const shade = (y / step) % 2 === 0 ? 'rgba(255,252,246,0.10)' : 'rgba(62,56,48,0.08)';
+    cMap.ctx.fillStyle = shade;
+    cMap.ctx.fillRect(0, y, s, 4);
+    cBump.ctx.fillStyle = (y / step) % 2 === 0 ? '#929292' : '#707070';
+    cBump.ctx.fillRect(0, y, s, 4);
+  }
+  for (let x = 0; x < s; x += step) {
+    const shade = (x / step) % 2 === 0 ? 'rgba(255,252,246,0.08)' : 'rgba(54,48,42,0.08)';
+    cMap.ctx.fillStyle = shade;
+    cMap.ctx.fillRect(x, 0, 4, s);
+    cBump.ctx.fillStyle = (x / step) % 2 === 0 ? 'rgba(170,170,170,0.32)' : 'rgba(104,104,104,0.32)';
+    cBump.ctx.fillRect(x, 0, 4, s);
+  }
+
+  // Gentle diagonal twill weave sheen
+  cMap.ctx.strokeStyle = 'rgba(72, 66, 58, 0.055)';
+  cMap.ctx.lineWidth = 2;
+  cBump.ctx.strokeStyle = 'rgba(195, 195, 195, 0.16)';
+  cBump.ctx.lineWidth = 2;
+  for (let d = -s; d < s * 2; d += 16) {
+    cMap.ctx.beginPath();
+    cMap.ctx.moveTo(d, 0);
+    cMap.ctx.lineTo(d + s, s);
+    cMap.ctx.stroke();
+
+    cBump.ctx.beginPath();
+    cBump.ctx.moveTo(d, 0);
+    cBump.ctx.lineTo(d + s, s);
+    cBump.ctx.stroke();
+  }
+
+  // Subtle fiber slub speckles
+  for (let i = 0; i < 1600; i++) {
+    const fx = rng() * s;
+    const fy = rng() * s;
+    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,250,0.06)' : 'rgba(38,34,30,0.06)';
+    cMap.ctx.fillRect(fx, fy, 3, 2);
+    cRough.ctx.fillStyle = rng() > 0.5 ? 'rgba(225,225,225,0.18)' : 'rgba(182,182,182,0.18)';
+    cRough.ctx.fillRect(fx, fy, 4, 4);
+  }
+
+  return finalizeSet(cMap, cBump, cRough, 1.5);
 }
 
 function buildWaterNormalMap(): THREE.CanvasTexture | null {
-  // 256px heightfield upscaled smoothly into 512px normal canvas is crisp and very fast at boot
-  const size = 256;
+  // 256px heightfield -> Sobel normal -> upscaled cleanly onto 1024px canvas
+  const size = WATER_NORMAL_WORK_SIZE;
   const target = makeCanvas(TEX_SIZE);
   if (!target) return null;
 
@@ -690,7 +1050,7 @@ function buildWaterNormalMap(): THREE.CanvasTexture | null {
   }
 
   const img = work.ctx.createImageData(size, size);
-  const strength = 5.4;
+  const strength = 5.8;
   for (let y = 0; y < size; y++) {
     const ym = (y - 1 + size) % size;
     const yp = (y + 1) % size;
@@ -747,6 +1107,7 @@ function tintHex(hex: string, delta: number): string {
 export function createProceduralTextures(): ProceduralTextureLibrary {
   const available = canUse2DCanvas();
   const cache = new Map<ProceduralTextureName, TextureSet>();
+  const repeatCache = new Map<string, TextureSet>();
   const extraDisposables: THREE.Texture[] = [];
   let waterNormal: THREE.CanvasTexture | null = null;
   let waterBuilt = false;
@@ -757,7 +1118,9 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     timber: buildTimberSet,
     grass: buildGrassSet,
     bark: buildBarkSet,
-    slate: buildSlateSet
+    slate: buildSlateSet,
+    runes: buildRunesSet,
+    fabric: buildFabricSet
   };
 
   const get = (name: ProceduralTextureName): TextureSet => {
@@ -776,7 +1139,9 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     ry: number
   ): THREE.CanvasTexture | null => {
     if (!tex) return null;
+    if (rx === 1 && ry === 1) return tex;
     const cloned = tex.clone();
+    cloned.source = tex.source;
     cloned.wrapS = THREE.RepeatWrapping;
     cloned.wrapT = THREE.RepeatWrapping;
     cloned.repeat.set(rx, ry);
@@ -791,13 +1156,20 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     repeatX: number,
     repeatY: number
   ): TextureSet => {
+    if (repeatX === 1 && repeatY === 1) return get(name);
+    const key = `${name}:${repeatX}:${repeatY}`;
+    const cached = repeatCache.get(key);
+    if (cached) return cached;
     const base = get(name);
     if (!base.map) return emptySet();
-    return {
+    const set: TextureSet = {
       map: cloneWithRepeat(base.map, repeatX, repeatY),
       bumpMap: cloneWithRepeat(base.bumpMap, repeatX, repeatY),
+      normalMap: cloneWithRepeat(base.normalMap, repeatX, repeatY),
       roughnessMap: cloneWithRepeat(base.roughnessMap, repeatX, repeatY)
     };
+    repeatCache.set(key, set);
+    return set;
   };
 
   const getWaterNormal = (repeatX = 1, repeatY = 1): THREE.CanvasTexture | null => {
@@ -815,9 +1187,11 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     for (const set of cache.values()) {
       set.map?.dispose();
       set.bumpMap?.dispose();
+      set.normalMap?.dispose();
       set.roughnessMap?.dispose();
     }
     cache.clear();
+    repeatCache.clear();
     for (const tex of extraDisposables) {
       tex.dispose();
     }

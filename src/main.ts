@@ -11,7 +11,7 @@ import { countItem, hasItems } from './engine/items';
 import { createMemoryStorage, loadGame } from './engine/persistence';
 import { GameState, StorageLike } from './engine/types';
 import { lockLandscapeOrientation, watchOrientation } from './platform/orientation';
-import { SceneInteraction, SceneShell } from './renderer/SceneShell';
+import { CameraFocusMode, SceneInteraction, SceneShell } from './renderer/SceneShell';
 import { HudController } from './ui/HudController';
 
 declare global {
@@ -25,6 +25,9 @@ declare global {
       getGroundLoot: () => GameState['groundLoot'];
       isDrawerOpen: () => boolean;
       getTargetState: () => ReturnType<SceneShell['getTargetState']> | undefined;
+      setZoom: (d: number, immediate?: boolean) => void;
+      pinchZoom: (scale: number) => void;
+      setFocusMode: (mode: CameraFocusMode, npcId?: string) => void;
     };
   }
 }
@@ -171,19 +174,34 @@ function bootstrap(): void {
     },
     onRunToggle: (enabled) => {
       sceneShell?.setRunEnabled(enabled);
+    },
+    onCameraFocusChange: (mode, npcId) => {
+      sceneShell?.setCameraFocusMode(mode, npcId);
     }
   });
 
   window.__ELDORIA_DEBUG__ = {
     getTargets: () => sceneShell?.getInteractiveScreenTargets() ?? [],
     getCameraState: () =>
-      sceneShell?.getCameraState() ?? { yaw: 0, pitch: 0, distance: 0, playerX: 0, playerZ: 0 },
+      sceneShell?.getCameraState() ?? {
+        yaw: 0,
+        pitch: 0,
+        distance: 0,
+        targetDistance: 0,
+        focusMode: 'gameplay',
+        lookAtY: 0,
+        playerX: 0,
+        playerZ: 0
+      },
     getActiveTask: () => engine.state.activeTask,
     getEventsCount: () => engine.state.events.length,
     getLocation: () => engine.state.location,
     getGroundLoot: () => engine.state.groundLoot,
     isDrawerOpen: () => hud.isDrawerOpenState(),
-    getTargetState: () => sceneShell?.getTargetState()
+    getTargetState: () => sceneShell?.getTargetState(),
+    setZoom: (d, immediate) => sceneShell?.setZoomDistance(d, immediate),
+    pinchZoom: (scale) => sceneShell?.applyPinchScale(scale),
+    setFocusMode: (mode, npcId) => sceneShell?.setCameraFocusMode(mode, npcId)
   };
 
   if (loaded.recoveredFromError) {

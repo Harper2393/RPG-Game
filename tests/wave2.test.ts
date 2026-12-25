@@ -18,13 +18,26 @@ import {
   animateMonster,
   animateNpc,
   animatePlayer,
+  applyPlayerAppearance,
   createArticulatedMonster,
   createArticulatedNpc,
   createArticulatedPlayer
 } from '../src/renderer/ActorModels';
 import { HitsplatManager } from '../src/renderer/HitsplatManager';
-import { createProceduralTextures } from '../src/renderer/ProceduralTextures';
-import { SceneShell, getTerrainHeight, getWeaponRangeForStyle } from '../src/renderer/SceneShell';
+import {
+  PROCEDURAL_TEX_SIZE,
+  createProceduralTextures
+} from '../src/renderer/ProceduralTextures';
+import {
+  HERO_CLOSEUP_DISTANCE,
+  MAX_CAMERA_DISTANCE,
+  MIN_CAMERA_DISTANCE,
+  NPC_DIALOGUE_DISTANCE,
+  SceneShell,
+  getTerrainHeight,
+  getWeaponRangeForStyle
+} from '../src/renderer/SceneShell';
+import { TWILIGHT_SUN_DIR, applyTwilightShader } from '../src/renderer/TwilightShader';
 import { WaterMesh, createWaterMesh } from '../src/renderer/WaterShader';
 import { HudController } from '../src/ui/HudController';
 
@@ -239,13 +252,61 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
     container.remove();
   });
 
-  it('degrades ProceduralTextures cleanly with null 2D canvas and builds articulated rigs', () => {
+  it('degrades ProceduralTextures cleanly with null 2D canvas and builds sculpted articulated rigs', () => {
+    expect(PROCEDURAL_TEX_SIZE).toBe(1024);
+    expect(MIN_CAMERA_DISTANCE).toBe(2.2);
+    expect(MAX_CAMERA_DISTANCE).toBe(14.0);
+    expect(TWILIGHT_SUN_DIR.length()).toBeCloseTo(1, 4);
+
     const textures = createProceduralTextures();
     expect(textures.available).toBe(false);
     expect(textures.get('cobble').map).toBeNull();
+    expect(textures.get('cobble').normalMap).toBeNull();
+    expect(textures.get('runes').map).toBeNull();
+    expect(textures.get('runes').normalMap).toBeNull();
+    expect(textures.get('fabric').map).toBeNull();
+    expect(textures.get('fabric').normalMap).toBeNull();
     expect(textures.getWaterNormal()).toBeNull();
 
+    // Verify TwilightShader guards null/incomplete shaders cleanly
+    const testMat = new THREE.MeshStandardMaterial({ color: '#ffffff' });
+    applyTwilightShader(testMat, { rimStrength: 0.5, shadowStrength: 0.4 });
+    expect(() => testMat.onBeforeCompile(null as any, null as any)).not.toThrow();
+    expect(() =>
+      testMat.onBeforeCompile({ uniforms: {}, vertexShader: '', fragmentShader: '' } as any, null as any)
+    ).not.toThrow();
+    testMat.dispose();
+
     const playerRig = createArticulatedPlayer(textures);
+    let vertexTotal = 0;
+    playerRig.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.geometry.attributes.position) {
+        vertexTotal += obj.geometry.attributes.position.count;
+      }
+    });
+    expect(vertexTotal).toBeGreaterThan(1500);
+
+    // Appearance switching across hood, helm, and hair + color tinting
+    expect(playerRig.hoodGroup.visible).toBe(true);
+    applyPlayerAppearance(playerRig, {
+      headgear: 'helm',
+      tunicColor: '#244c8a',
+      capeColor: '#26452c',
+      skinColor: '#d2aa86'
+    });
+    expect(playerRig.hoodGroup.visible).toBe(false);
+    expect(playerRig.helmGroup.visible).toBe(true);
+    expect(playerRig.hairGroup.visible).toBe(false);
+    expect(playerRig.tunicMat.color.getHexString()).toBe('244c8a');
+    applyPlayerAppearance(playerRig, {
+      headgear: 'hair',
+      tunicColor: '#2d5a36',
+      capeColor: '#7c1d26',
+      skinColor: '#e2c2a3'
+    });
+    expect(playerRig.hairGroup.visible).toBe(true);
+    expect(playerRig.helmGroup.visible).toBe(false);
+
     expect(() =>
       animatePlayer(playerRig, {
         dt: 0.016,
@@ -270,6 +331,47 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
     ).not.toThrow();
 
     expect(() => textures.dispose()).not.toThrow();
+  });
+
+  it('enforces zoom bounds, pitch leveling, lookAtY rising, pinch scale, and focus modes', () => {
+    const container = document.createElement('div');
+    Object.defineProperty(container, 'clientWidth', { value: 844, configurable: true });
+    Object.defineProperty(container, 'clientHeight', { value: 390, configurable: true });
+    document.body.appendChild(container);
+    const shell = new SceneShell(container);
+
+    // Wide max clamp
+    shell.setZoomDistance(99, true);
+    const wide = shell.getCameraState();
+    expect(wide.distance).toBeCloseTo(MAX_CAMERA_DISTANCE, 4);
+    expect(wide.targetDistance).toBeCloseTo(MAX_CAMERA_DISTANCE, 4);
+
+    // Close min clamp with pitch leveling & raised lookAtY on hero
+    shell.setZoomDistance(0.5, true);
+    const close = shell.getCameraState();
+    expect(close.distance).toBeCloseTo(MIN_CAMERA_DISTANCE, 4);
+    expect(close.pitch).toBeLessThan(wide.pitch);
+    expect(close.lookAtY).toBeGreaterThan(1.3);
+
+    // Pinch zoom out & focus modes
+    shell.setZoomDistance(8.0, true);
+    shell.applyPinchScale(2.0);
+    expect(shell.getCameraState().targetDistance).toBeCloseTo(4.0, 3);
+
+    shell.setCameraFocusMode('character_creation');
+    expect(shell.getCameraState().focusMode).toBe('character_creation');
+    expect(shell.getCameraState().targetDistance).toBeCloseTo(HERO_CLOSEUP_DISTANCE, 3);
+
+    shell.setCameraFocusMode('npc_dialogue', 'elara');
+    expect(shell.getCameraState().focusMode).toBe('npc_dialogue');
+    expect(shell.getCameraState().targetDistance).toBeCloseTo(NPC_DIALOGUE_DISTANCE, 3);
+
+    shell.setCameraFocusMode('gameplay');
+    expect(shell.getCameraState().focusMode).toBe('gameplay');
+    expect(shell.getCameraState().targetDistance).toBeCloseTo(4.0, 3);
+
+    shell.dispose();
+    container.remove();
   });
 });
 

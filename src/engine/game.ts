@@ -33,12 +33,17 @@ import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests
 import { buyFromShop, sellToShop } from './shop';
 import { createInitialGameState } from './state';
 import {
+  CharacterAppearance,
   CombatStyle,
   EquipmentSlot,
   GameState,
+  HeadgearStyle,
   RngFn,
   SpellId
 } from './types';
+
+const VALID_HEADGEAR_STYLES: ReadonlySet<string> = new Set<HeadgearStyle>(['hood', 'helm', 'hair']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export type EngineListener = (state: GameState) => void;
 
@@ -246,6 +251,41 @@ export class GameEngine {
 
   setAutoRetaliate(enabled: boolean): void {
     setAutoRetaliate(this.state, enabled);
+    this.emit();
+  }
+
+  setPlayerName(name: string): { ok: boolean; playerName: string; reason?: string } {
+    const cleaned = name
+      .replace(/\s+/g, ' ')
+      .replace(/[\x00-\x1f\x7f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 20)
+      .trim();
+    if (!cleaned) {
+      return { ok: false, playerName: this.state.playerName, reason: 'Enter a valid name.' };
+    }
+    this.state.playerName = cleaned;
+    logEvent(this.state, 'info', `Hero known across Eldoria as ${cleaned}.`);
+    this.emit();
+    return { ok: true, playerName: cleaned };
+  }
+
+  setAppearance(patch: Partial<CharacterAppearance>): void {
+    const next: CharacterAppearance = { ...this.state.appearance };
+    if (patch.headgear !== undefined && VALID_HEADGEAR_STYLES.has(patch.headgear)) {
+      next.headgear = patch.headgear;
+    }
+    if (patch.tunicColor !== undefined && HEX_COLOR_RE.test(patch.tunicColor)) {
+      next.tunicColor = patch.tunicColor;
+    }
+    if (patch.capeColor !== undefined && HEX_COLOR_RE.test(patch.capeColor)) {
+      next.capeColor = patch.capeColor;
+    }
+    if (patch.skinColor !== undefined && HEX_COLOR_RE.test(patch.skinColor)) {
+      next.skinColor = patch.skinColor;
+    }
+    this.state.appearance = next;
     this.emit();
   }
 

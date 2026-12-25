@@ -19,27 +19,36 @@ import {
   animateMonster,
   animateNpc,
   animatePlayer,
+  applyPlayerAppearance,
   createArticulatedMonster,
   createArticulatedNpc,
   createArticulatedPlayer
 } from './ActorModels';
 import { HitsplatManager } from './HitsplatManager';
 import { ProceduralTextureLibrary, createProceduralTextures } from './ProceduralTextures';
+import { TWILIGHT_SUN_DIR, applyTwilightShader } from './TwilightShader';
 import { WaterMesh, createWaterMesh } from './WaterShader';
 
 export const DEFAULT_STAGE_WIDTH = 844;
 export const DEFAULT_STAGE_HEIGHT = 390;
 export const DEFAULT_ASPECT = DEFAULT_STAGE_WIDTH / DEFAULT_STAGE_HEIGHT;
 
-const FOG_COLOR_HEX = '#261d30';
-const FOG_DENSITY = 0.019;
+export const MIN_CAMERA_DISTANCE = 2.2;
+export const MAX_CAMERA_DISTANCE = 14.0;
+export const HERO_CLOSEUP_DISTANCE = 2.35;
+export const NPC_DIALOGUE_DISTANCE = 2.55;
+export const DEFAULT_CAMERA_DISTANCE = 12.2;
+export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
+
+const FOG_COLOR_HEX = '#382733';
+const FOG_DENSITY = 0.0175;
 const POND_CENTER_X = -6.2;
 const POND_CENTER_Z = 4.4;
 const NORTH_WALL_Z = -8.6;
 const GATE_ARCH_HALF_W = 1.4;
 const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
-const SUN_DIR = new THREE.Vector3(14, 9.5, -14).normalize();
+const SUN_DIR = TWILIGHT_SUN_DIR;
 const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
 
 export interface SceneInteraction {
@@ -79,6 +88,9 @@ export interface CameraStateInfo {
   yaw: number;
   pitch: number;
   distance: number;
+  targetDistance: number;
+  focusMode: CameraFocusMode;
+  lookAtY: number;
   playerX: number;
   playerZ: number;
 }
@@ -336,7 +348,7 @@ const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
   { spawnId: 'skeleton_1', enemyId: 'skeleton_archer', x: 4.8, z: -10.4, radius: 0.75, speed: 0.55, phase: 2.6 },
   { spawnId: 'bandit_1', enemyId: 'highway_bandit', x: 9.6, z: 2.2, radius: 0.7, speed: 0.68, phase: 4.0 },
   { spawnId: 'cultist_1', enemyId: 'dark_cultist', x: -8.8, z: 9.2, radius: 0.65, speed: 0.5, phase: 1.7 },
-  { spawnId: 'wraith_1', enemyId: 'frost_wraith', x: 9.2, z: 9.0, radius: 0.72, speed: 0.6, phase: 5.1 }
+  { spawnId: 'wraith_1', enemyId: 'frost_wraith', x: 13.4, z: 8.8, radius: 0.72, speed: 0.6, phase: 5.1 }
 ];
 
 interface WorldMonsterInstance {
@@ -451,6 +463,8 @@ export class SceneShell {
   private shrineCrystalLight!: THREE.PointLight;
   private hearthFlames: THREE.Mesh[] = [];
   private torchFlames: THREE.Object3D[] = [];
+  private lanternGroups: THREE.Object3D[] = [];
+  private lanternPositions: THREE.Vector3[] = [];
   private glowHalos: HaloEntry[] = [];
   private crystalMesh!: THREE.Mesh;
   private shrineAuraRing!: THREE.Mesh;
@@ -476,12 +490,23 @@ export class SceneShell {
   private destRingTimer = 999;
   private targetRing!: THREE.Group;
 
-  // Orbital Follow Camera State (heroic full-screen 844x390 framing)
+  // Smooth Damped Spherical Follow Camera State (2.2 - 14.0 zoom range)
   private orbitYaw = 0.08;
-  private orbitPitch = 0.28;
-  private orbitDistance = 17.4;
+  private orbitPitch = 0.34;
+  private orbitDistance = DEFAULT_CAMERA_DISTANCE;
+  private targetYaw = 0.08;
+  private targetPitch = 0.34;
+  private targetDistance = DEFAULT_CAMERA_DISTANCE;
+  private focusMode: CameraFocusMode = 'gameplay';
+  private focusNpcId: string | null = null;
+  private savedGameplayCamera: { yaw: number; pitch: number; distance: number } | null = null;
   private currentLookAt = DEFAULT_IDLE_LOOK.clone();
   private targetLookAt = DEFAULT_IDLE_LOOK.clone();
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private isPinching = false;
+  private lastPinchDist = 0;
+  private touchPinchActive = false;
+  private lastTouchPinchDist = 0;
   private isPointerDown = false;
   private isDragging = false;
   private pointerStartX = 0;
@@ -523,42 +548,32 @@ export class SceneShell {
     const aspect = height > 0 ? width / height : DEFAULT_ASPECT;
 
     this.camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 150);
-    const initialCam = this.computeOrbitCameraPos(
+    const initialCam = this.computeSafeCameraPos(
       DEFAULT_IDLE_LOOK,
       this.orbitYaw,
       this.orbitPitch,
       this.orbitDistance
     );
-    initialCam.y = Math.max(initialCam.y, getTerrainHeight(initialCam.x, initialCam.z) + 2.2);
-    for (const frac of [0.25, 0.5, 0.75]) {
-      const sx = DEFAULT_IDLE_LOOK.x + (initialCam.x - DEFAULT_IDLE_LOOK.x) * frac;
-      const sz = DEFAULT_IDLE_LOOK.z + (initialCam.z - DEFAULT_IDLE_LOOK.z) * frac;
-      const sy = DEFAULT_IDLE_LOOK.y + (initialCam.y - DEFAULT_IDLE_LOOK.y) * frac;
-      const minClear = getTerrainHeight(sx, sz) + 1.6;
-      if (sy < minClear) {
-        initialCam.y += (minClear - sy) / frac;
-      }
-    }
     this.camera.position.copy(initialCam);
     this.camera.lookAt(DEFAULT_IDLE_LOOK);
 
-    // Lifted cool-twilight hemisphere vs warm golden sunset key & courtyard fill
-    const hemi = new THREE.HemisphereLight('#9db8f2', '#54446b', 1.65);
+    // Lifted cool-twilight hemisphere vs warm golden-hour sunset key & courtyard fill
+    const hemi = new THREE.HemisphereLight('#a2bdf5', '#58446f', 1.62);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#ffd79c', 2.2);
-    sun.position.copy(SUN_DIR).multiplyScalar(28);
+    const sun = new THREE.DirectionalLight('#ffd28c', 2.45);
+    sun.position.copy(SUN_DIR).multiplyScalar(30);
     sun.castShadow = true;
-    sun.shadow.mapSize.width = 1024;
-    sun.shadow.mapSize.height = 1024;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.radius = 2.4;
     sun.shadow.camera.left = -22;
     sun.shadow.camera.right = 22;
     sun.shadow.camera.top = 22;
     sun.shadow.camera.bottom = -22;
     sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 70;
-    sun.shadow.bias = -0.0008;
-    sun.shadow.normalBias = 0.025;
+    sun.shadow.camera.far = 72;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.024;
     this.scene.add(sun);
 
     const rimLight = new THREE.DirectionalLight('#7ca4ff', 0.85);
@@ -614,9 +629,11 @@ export class SceneShell {
         this.renderer.setSize(width, height, false);
         try {
           this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-          this.renderer.toneMappingExposure = 1.26;
+          this.renderer.toneMappingExposure = 1.24;
           this.renderer.shadowMap.enabled = true;
-          this.renderer.shadowMap.type = THREE.PCFShadowMap;
+          const rev = Number.parseInt(THREE.REVISION, 10) || 174;
+          this.renderer.shadowMap.type =
+            rev >= 182 ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
         } catch {
           // Safe fallback if mock renderer omits properties
         }
@@ -648,18 +665,18 @@ export class SceneShell {
       composer.addPass(new RenderPass(this.scene, this.camera));
       const bloom = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
-        0.26,
-        0.48,
-        0.86
+        0.3,
+        0.52,
+        0.82
       );
       composer.addPass(bloom);
       composer.addPass(new OutputPass());
       const vignette = new ShaderPass(VignetteShader);
       if (vignette.uniforms && vignette.uniforms.offset) {
-        vignette.uniforms.offset.value = 0.86;
+        vignette.uniforms.offset.value = 0.85;
       }
       if (vignette.uniforms && vignette.uniforms.darkness) {
-        vignette.uniforms.darkness.value = 0.42;
+        vignette.uniforms.darkness.value = 0.4;
       }
       composer.addPass(vignette);
       this.composer = composer;
@@ -760,22 +777,119 @@ export class SceneShell {
     this.tagTexture.needsUpdate = true;
   }
 
-  private applyWindSway(mat: THREE.MeshStandardMaterial, amplitude: number, speed = 1.6): void {
-    const prev = mat.onBeforeCompile;
-    mat.onBeforeCompile = (shader, renderer) => {
-      if (typeof prev === 'function') prev(shader, renderer);
-      if (!shader || !shader.uniforms || !shader.vertexShader) return;
-      shader.uniforms.uWindTime = this.windTimeUniform;
-      shader.vertexShader = `uniform float uWindTime;\n${shader.vertexShader}`.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-         float _wh = max(0.0, transformed.y + 0.4);
-         float _wp = position.x * 1.1 + position.z * 0.9;
-         transformed.x += sin(uWindTime * ${speed.toFixed(2)} + _wp) * ${amplitude.toFixed(3)} * _wh;
-         transformed.z += cos(uWindTime * ${(speed * 0.82).toFixed(2)} + _wp * 1.3) * ${(amplitude * 0.65).toFixed(3)} * _wh;`
-      );
-    };
-    mat.customProgramCacheKey = () => `wind_${amplitude}_${speed}`;
+  private createSculptedRockGeo(radius: number, detail = 2, seed = 1): THREE.BufferGeometry {
+    const geo = new THREE.IcosahedronGeometry(radius, detail);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const n =
+        0.84 +
+        0.16 * Math.sin(x * 3.1 + seed * 1.7) * Math.cos(z * 2.9 - seed * 0.8) +
+        0.1 * Math.cos(y * 3.8 + x * 1.9 + seed);
+      pos.setXYZ(i, x * n, y * n, z * n);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private createGothicButtressGeo(width: number, height: number, depth: number): THREE.ExtrudeGeometry {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.lineTo(depth, 0);
+    shape.lineTo(depth, height * 0.34);
+    shape.lineTo(depth * 0.68, height * 0.44);
+    shape.lineTo(depth * 0.62, height * 0.72);
+    shape.lineTo(depth * 0.36, height * 0.82);
+    shape.lineTo(depth * 0.3, height);
+    shape.lineTo(0, height);
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: width,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.03,
+      bevelThickness: 0.03
+    });
+    geo.translate(0, 0, -width / 2);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private createGothicArchFacadeGeo(
+    totalW: number,
+    totalH: number,
+    archHalfW: number,
+    springY: number,
+    apexY: number,
+    depth: number
+  ): THREE.ExtrudeGeometry {
+    const shape = new THREE.Shape();
+    shape.moveTo(-totalW / 2, 0);
+    shape.lineTo(totalW / 2, 0);
+    shape.lineTo(totalW / 2, totalH);
+    shape.lineTo(-totalW / 2, totalH);
+    shape.closePath();
+
+    const hole = new THREE.Path();
+    hole.moveTo(-archHalfW, 0);
+    hole.lineTo(archHalfW, 0);
+    hole.lineTo(archHalfW, springY);
+    hole.quadraticCurveTo(archHalfW * 0.88, (springY + apexY) * 0.68, 0, apexY);
+    hole.quadraticCurveTo(-archHalfW * 0.88, (springY + apexY) * 0.68, -archHalfW, springY);
+    hole.closePath();
+    shape.holes.push(hole);
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      curveSegments: 16,
+      bevelSize: 0.05,
+      bevelThickness: 0.05
+    });
+    geo.translate(0, 0, -depth / 2);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private createConcaveGableRoofGeo(spanW: number, ridgeH: number, lengthZ: number): THREE.ExtrudeGeometry {
+    const hw = spanW * 0.5;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw - 0.35, -0.14);
+    shape.quadraticCurveTo(-hw * 0.52, ridgeH * 0.24, 0, ridgeH);
+    shape.quadraticCurveTo(hw * 0.52, ridgeH * 0.24, hw + 0.35, -0.14);
+    shape.lineTo(hw + 0.16, -0.26);
+    shape.quadraticCurveTo(hw * 0.48, ridgeH * 0.08, 0, ridgeH - 0.22);
+    shape.quadraticCurveTo(-hw * 0.48, ridgeH * 0.08, -hw - 0.16, -0.26);
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: lengthZ,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      curveSegments: 14,
+      bevelSize: 0.04,
+      bevelThickness: 0.04
+    });
+    geo.translate(0, 0, -lengthZ / 2);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private createFlaredSpireGeo(baseRadius: number, height: number, radialSegs = 20): THREE.LatheGeometry {
+    const pts = [
+      new THREE.Vector2(baseRadius * 1.18, 0.0),
+      new THREE.Vector2(baseRadius * 0.9, height * 0.14),
+      new THREE.Vector2(baseRadius * 0.62, height * 0.36),
+      new THREE.Vector2(baseRadius * 0.36, height * 0.64),
+      new THREE.Vector2(baseRadius * 0.15, height * 0.86),
+      new THREE.Vector2(0.0, height)
+    ];
+    const geo = new THREE.LatheGeometry(pts, radialSegs);
+    geo.computeVertexNormals();
+    return geo;
   }
 
   private addGlowHalo(pos: THREE.Vector3, colorHex: string, baseScale = 1.5, phase = 0): void {
@@ -827,19 +941,41 @@ export class SceneShell {
     const group = new THREE.Group();
     group.position.set(x, y, z);
 
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 2.0, 6), woodMat);
-    post.position.y = 1.0;
+    const base = new THREE.Mesh(new THREE.LatheGeometry([
+      new THREE.Vector2(0.18, 0),
+      new THREE.Vector2(0.14, 0.14),
+      new THREE.Vector2(0.085, 0.24),
+      new THREE.Vector2(0.068, 0.45)
+    ], 14), ironMat);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.072, 1.98, 12), woodMat);
+    post.position.y = 1.05;
     post.castShadow = true;
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.07, 0.07), ironMat);
-    arm.position.set(0.18, 1.92, 0);
-    const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.34, 6), glowMat);
-    cage.position.set(0.34, 1.72, 0);
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.16, 6), ironMat);
-    cap.position.set(0.34, 1.95, 0);
-    group.add(post, arm, cage, cap);
-    this.scene.add(group);
 
-    this.addGlowHalo(new THREE.Vector3(x + 0.34, y + 1.72, z), lightColor, 1.5, x * 0.7 + z * 0.5);
+    // Wrought-iron S-scroll bracket arm
+    const scrollCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.0, 1.56, 0),
+      new THREE.Vector3(0.14, 1.66, 0),
+      new THREE.Vector3(0.12, 1.92, 0),
+      new THREE.Vector3(0.28, 2.02, 0),
+      new THREE.Vector3(0.38, 1.92, 0)
+    ]);
+    const arm = new THREE.Mesh(new THREE.TubeGeometry(scrollCurve, 18, 0.022, 8, false), ironMat);
+    const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.34, 8), glowMat);
+    cage.position.set(0.38, 1.72, 0);
+    const capPts = [
+      new THREE.Vector2(0.22, 1.88),
+      new THREE.Vector2(0.14, 1.96),
+      new THREE.Vector2(0.05, 2.06),
+      new THREE.Vector2(0.0, 2.13)
+    ];
+    const cap = new THREE.Mesh(new THREE.LatheGeometry(capPts, 14), ironMat);
+    cap.position.x = 0.38;
+    group.add(base, post, arm, cage, cap);
+    this.scene.add(group);
+    this.lanternGroups.push(group);
+    this.lanternPositions.push(new THREE.Vector3(x + 0.38, y + 1.72, z));
+
+    this.addGlowHalo(new THREE.Vector3(x + 0.38, y + 1.72, z), lightColor, 1.55, x * 0.7 + z * 0.5);
   }
 
   private addStoneBrazier(x: number, z: number, stoneMat: THREE.Material, ironMat: THREE.Material, _flameMat: THREE.Material): void {
@@ -847,24 +983,80 @@ export class SceneShell {
     const group = new THREE.Group();
     group.position.set(x, y, z);
 
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 0.72, 8), stoneMat);
-    ped.position.y = 0.36;
+    // Turned stone pedestal urn
+    const urnPts = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.46, 0.0),
+      new THREE.Vector2(0.44, 0.12),
+      new THREE.Vector2(0.28, 0.24),
+      new THREE.Vector2(0.22, 0.5),
+      new THREE.Vector2(0.34, 0.66),
+      new THREE.Vector2(0.38, 0.74),
+      new THREE.Vector2(0.0, 0.74)
+    ];
+    const ped = new THREE.Mesh(new THREE.LatheGeometry(urnPts, 18), stoneMat);
     ped.castShadow = true;
     ped.receiveShadow = true;
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.24, 0.26, 8), ironMat);
-    bowl.position.y = 0.8;
+
+    const bowlPts = [
+      new THREE.Vector2(0.0, 0.72),
+      new THREE.Vector2(0.24, 0.74),
+      new THREE.Vector2(0.42, 0.88),
+      new THREE.Vector2(0.46, 0.96),
+      new THREE.Vector2(0.38, 0.96),
+      new THREE.Vector2(0.22, 0.8)
+    ];
+    const bowl = new THREE.Mesh(new THREE.LatheGeometry(bowlPts, 18), ironMat);
     bowl.castShadow = true;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const legCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(Math.cos(a) * 0.34, 0.72, Math.sin(a) * 0.34),
+        new THREE.Vector3(Math.cos(a) * 0.48, 0.82, Math.sin(a) * 0.48),
+        new THREE.Vector3(Math.cos(a) * 0.45, 0.96, Math.sin(a) * 0.45)
+      ]);
+      group.add(new THREE.Mesh(new THREE.TubeGeometry(legCurve, 10, 0.022, 8, false), ironMat));
+    }
     const flm = this.createLayeredFlame(1.25);
-    flm.position.y = 0.9;
+    flm.position.y = 0.94;
     this.torchFlames.push(flm);
     group.add(ped, bowl, flm);
     this.scene.add(group);
 
-    this.addGlowHalo(new THREE.Vector3(x, y + 1.15, z), '#ff9b3d', 1.8, x + z);
+    this.addGlowHalo(new THREE.Vector3(x, y + 1.18, z), '#ff9b3d', 1.85, x + z);
   }
 
   public getTerrainHeight(x: number, z: number): number {
     return getTerrainHeight(x, z);
+  }
+
+  private getZoomInFactor(distance: number): number {
+    return THREE.MathUtils.clamp(
+      1 - (distance - MIN_CAMERA_DISTANCE) / (MAX_CAMERA_DISTANCE - MIN_CAMERA_DISTANCE),
+      0,
+      1
+    );
+  }
+
+  private getPitchBounds(distance: number): { minPitch: number; maxPitch: number } {
+    const zf = this.getZoomInFactor(distance);
+    return {
+      minPitch: THREE.MathUtils.lerp(0.16, 0.05, zf),
+      maxPitch: THREE.MathUtils.lerp(1.12, 0.3, zf)
+    };
+  }
+
+  private setTargetZoomDistance(newDist: number, autoAdjustPitch = true): void {
+    const clamped = Math.max(MIN_CAMERA_DISTANCE, Math.min(MAX_CAMERA_DISTANCE, newDist));
+    this.targetDistance = clamped;
+    const bounds = this.getPitchBounds(clamped);
+    if (autoAdjustPitch) {
+      const zf = this.getZoomInFactor(clamped);
+      const autoPitch = THREE.MathUtils.lerp(0.35, 0.11, zf);
+      this.targetPitch = Math.max(bounds.minPitch, Math.min(bounds.maxPitch, autoPitch));
+    } else {
+      this.targetPitch = Math.max(bounds.minPitch, Math.min(bounds.maxPitch, this.targetPitch));
+    }
   }
 
   private computeOrbitCameraPos(
@@ -878,6 +1070,225 @@ export class SceneShell {
       lookAt.y + Math.sin(pitch) * distance,
       lookAt.z + Math.cos(yaw) * Math.cos(pitch) * distance
     );
+  }
+
+  private computeSafeCameraPos(
+    lookAt: THREE.Vector3,
+    yaw: number,
+    pitch: number,
+    distance: number
+  ): THREE.Vector3 {
+    const pos = this.computeOrbitCameraPos(lookAt, yaw, pitch, distance);
+    const zf = this.getZoomInFactor(distance);
+    const minCamClear = THREE.MathUtils.lerp(2.0, 0.65, zf);
+    const rayClear = THREE.MathUtils.lerp(1.45, 0.45, zf);
+    pos.y = Math.max(pos.y, getTerrainHeight(pos.x, pos.z) + minCamClear);
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const sx = lookAt.x + (pos.x - lookAt.x) * frac;
+      const sz = lookAt.z + (pos.z - lookAt.z) * frac;
+      const sy = lookAt.y + (pos.y - lookAt.y) * frac;
+      const minClear = getTerrainHeight(sx, sz) + rayClear;
+      if (sy < minClear) {
+        pos.y += (minClear - sy) / frac;
+      }
+    }
+    return pos;
+  }
+
+  private computeDesiredLookAt(distForBlend = this.orbitDistance): THREE.Vector3 {
+    const px = this.playerGroup ? this.playerGroup.position.x : DEFAULT_IDLE_PLAYER_POS.x;
+    const pz = this.playerGroup ? this.playerGroup.position.z : DEFAULT_IDLE_PLAYER_POS.z;
+    const py = getTerrainHeight(px, pz);
+
+    if (this.focusMode === 'character_creation') {
+      return new THREE.Vector3(px, py + 1.4, pz);
+    }
+
+    if (this.focusMode === 'npc_dialogue' && this.focusNpcId) {
+      const npc = this.npcRigs.find((r) => r.id === this.focusNpcId);
+      if (npc) {
+        const nx = npc.root.position.x;
+        const nz = npc.root.position.z;
+        const ny = getTerrainHeight(nx, nz);
+        return new THREE.Vector3(
+          THREE.MathUtils.lerp(px, nx, 0.5),
+          THREE.MathUtils.lerp(py, ny, 0.5) + 1.38,
+          THREE.MathUtils.lerp(pz, nz, 0.5)
+        );
+      }
+    }
+
+    if (
+      this.focusMode === 'gameplay' &&
+      !this.isPlayerWalking &&
+      !this.targetedSpawnId &&
+      distForBlend >= 10.5
+    ) {
+      return DEFAULT_IDLE_LOOK.clone();
+    }
+
+    const zf = this.getZoomInFactor(distForBlend);
+    const lookY = py + THREE.MathUtils.lerp(1.05, 1.4, zf);
+    const lateral = this.focusMode === 'gameplay' ? 0.14 * zf : 0;
+    const rightX = Math.cos(this.orbitYaw);
+    const rightZ = -Math.sin(this.orbitYaw);
+    return new THREE.Vector3(px + rightX * lateral, lookY, pz + rightZ * lateral);
+  }
+
+  public setZoomDistance(dist: number, immediate = false): void {
+    this.setTargetZoomDistance(dist, true);
+    if (immediate) {
+      this.orbitDistance = this.targetDistance;
+      this.orbitPitch = this.targetPitch;
+      this.orbitYaw = this.targetYaw;
+      const center = this.computeDesiredLookAt(this.orbitDistance);
+      this.targetLookAt.copy(center);
+      this.currentLookAt.copy(center);
+      const camPos = this.computeSafeCameraPos(
+        center,
+        this.orbitYaw,
+        this.orbitPitch,
+        this.orbitDistance
+      );
+      this.camera.position.copy(camPos);
+      this.camera.lookAt(center);
+    }
+  }
+
+  public applyPinchScale(scale: number): void {
+    const safeScale = Math.max(0.25, Math.min(4, scale));
+    this.setTargetZoomDistance(this.targetDistance / safeScale, true);
+  }
+
+  public setCameraFocusMode(mode: CameraFocusMode, npcId?: string): void {
+    if (mode === 'character_creation') {
+      if (this.focusMode === 'gameplay') {
+        this.savedGameplayCamera = {
+          yaw: this.targetYaw,
+          pitch: this.targetPitch,
+          distance: this.targetDistance
+        };
+      }
+      this.focusMode = 'character_creation';
+      this.focusNpcId = null;
+      this.targetDistance = HERO_CLOSEUP_DISTANCE;
+      this.targetPitch = 0.1;
+      this.targetYaw = (this.playerGroup?.rotation.y ?? 0) + 0.24;
+      return;
+    }
+
+    if (mode === 'npc_dialogue') {
+      if (this.focusMode === 'gameplay') {
+        this.savedGameplayCamera = {
+          yaw: this.targetYaw,
+          pitch: this.targetPitch,
+          distance: this.targetDistance
+        };
+      }
+      this.focusMode = 'npc_dialogue';
+      this.focusNpcId = npcId ?? null;
+      const npc = npcId ? this.npcRigs.find((r) => r.id === npcId) : undefined;
+      if (npc && this.playerGroup) {
+        const nx = npc.root.position.x;
+        const nz = npc.root.position.z;
+        let px = this.playerGroup.position.x;
+        let pz = this.playerGroup.position.z;
+        const pairDist = Math.hypot(px - nx, pz - nz);
+        const hearthClear = Math.hypot(px, pz);
+
+        // Step hero close (~1.25m) on open side away from Hearth (0, 0) if too far or blocked
+        if (pairDist > 1.45 || pairDist < 0.75 || hearthClear < 1.6) {
+          let dirX = pairDist > 0.01 ? (px - nx) / pairDist : 0.7;
+          let dirZ = pairDist > 0.01 ? (pz - nz) / pairDist : 0.7;
+          let tx = nx + dirX * 1.25;
+          let tz = nz + dirZ * 1.25;
+          if (Math.hypot(tx, tz) < 1.9) {
+            // Bias direction away from Hearth (0, 0)
+            const awayLen = Math.hypot(nx, nz) || 1;
+            dirX = nx / awayLen;
+            dirZ = nz / awayLen;
+            tx = nx + dirX * 1.25;
+            tz = nz + dirZ * 1.25;
+          }
+          px = tx;
+          pz = tz;
+          this.playerGroup.position.set(px, getTerrainHeight(px, pz), pz);
+        }
+
+        const dx = nx - px;
+        const dz = nz - pz;
+        const faceAngle = Math.atan2(dx, dz);
+        this.playerGroup.rotation.y = faceAngle;
+        npc.root.rotation.y = faceAngle + Math.PI;
+
+        // Score perpendicular 3/4 azimuths around the pair midpoint clear of Hearth & lanterns
+        const lookX = THREE.MathUtils.lerp(px, nx, 0.5);
+        const lookZ = THREE.MathUtils.lerp(pz, nz, 0.5);
+        const candidates = [
+          faceAngle + Math.PI * 0.42,
+          faceAngle - Math.PI * 0.42,
+          faceAngle + Math.PI * 0.58,
+          faceAngle - Math.PI * 0.58
+        ];
+        const pointToSegDist = (
+          qx: number,
+          qz: number,
+          ax: number,
+          az: number,
+          bx: number,
+          bz: number
+        ): number => {
+          const abx = bx - ax;
+          const abz = bz - az;
+          const lenSq = abx * abx + abz * abz;
+          if (lenSq < 0.0001) return Math.hypot(qx - ax, qz - az);
+          const t = Math.max(0, Math.min(1, ((qx - ax) * abx + (qz - az) * abz) / lenSq));
+          return Math.hypot(qx - (ax + abx * t), qz - (az + abz * t));
+        };
+
+        let bestYaw = candidates[0];
+        let bestScore = -Infinity;
+        for (const yaw of candidates) {
+          const cx = lookX + Math.sin(yaw) * NPC_DIALOGUE_DISTANCE;
+          const cz = lookZ + Math.cos(yaw) * NPC_DIALOGUE_DISTANCE;
+          const bgX = lookX - Math.sin(yaw) * 2.2;
+          const bgZ = lookZ - Math.cos(yaw) * 2.2;
+          let minLanternDist = 12;
+          for (const lp of this.lanternPositions) {
+            const dCam = Math.hypot(cx - lp.x, cz - lp.z);
+            const dSeg = pointToSegDist(lp.x, lp.z, cx, cz, lookX, lookZ);
+            minLanternDist = Math.min(minLanternDist, dCam, dSeg * 1.4);
+          }
+          // Keep Hearth (0, 0) away from both the camera lens and the backdrop directly behind midpoint
+          const hearthCamDist = Math.hypot(cx, cz);
+          const hearthRayDist = pointToSegDist(0, 0, cx, cz, bgX, bgZ);
+          const score =
+            Math.min(minLanternDist, 4.0) * 2.2 +
+            Math.min(hearthCamDist, 4.5) * 1.3 +
+            Math.min(hearthRayDist, 3.5) * 1.5;
+          if (score > bestScore) {
+            bestScore = score;
+            bestYaw = yaw;
+          }
+        }
+        this.targetYaw = bestYaw;
+      }
+      this.targetDistance = NPC_DIALOGUE_DISTANCE;
+      this.targetPitch = 0.13;
+      return;
+    }
+
+    this.focusMode = 'gameplay';
+    this.focusNpcId = null;
+    if (this.savedGameplayCamera) {
+      this.targetYaw = this.savedGameplayCamera.yaw;
+      this.targetPitch = this.savedGameplayCamera.pitch;
+      this.targetDistance = Math.max(
+        MIN_CAMERA_DISTANCE,
+        Math.min(MAX_CAMERA_DISTANCE, this.savedGameplayCamera.distance)
+      );
+      this.savedGameplayCamera = null;
+    }
   }
 
   private mountFallback(): void {
@@ -952,7 +1363,7 @@ export class SceneShell {
   }
 
   private buildSculptedTerrain(): THREE.Mesh {
-    const geo = new THREE.PlaneGeometry(50, 44, 56, 48);
+    const geo = new THREE.PlaneGeometry(64, 58, 96, 88);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1011,15 +1422,18 @@ export class SceneShell {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const grassTex = this.textures.getRepeat('grass', 9, 8);
+    const grassTex = this.textures.getRepeat('grass', 11, 10);
     const terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.9,
-      metalness: 0.04,
+      metalness: 0.03,
+      flatShading: false,
       ...(grassTex.map ? { map: grassTex.map } : {}),
-      ...(grassTex.bumpMap ? { bumpMap: grassTex.bumpMap, bumpScale: 0.08 } : {}),
+      ...(grassTex.normalMap ? { normalMap: grassTex.normalMap, normalScale: new THREE.Vector2(0.75, 0.75) } : {}),
+      ...(grassTex.bumpMap ? { bumpMap: grassTex.bumpMap, bumpScale: 0.06 } : {}),
       ...(grassTex.roughnessMap ? { roughnessMap: grassTex.roughnessMap } : {})
     });
+    applyTwilightShader(terrainMat, { rimStrength: 0.22, shadowStrength: 0.36 });
     const mesh = new THREE.Mesh(geo, terrainMat);
     mesh.receiveShadow = true;
     mesh.name = 'terrain';
@@ -1046,7 +1460,11 @@ export class SceneShell {
       roughness: 0.86,
       side: THREE.DoubleSide
     });
-    this.applyWindSway(bladeMat, 0.12, 2.1);
+    applyTwilightShader(bladeMat, {
+      rimStrength: 0.48,
+      shadowStrength: 0.34,
+      windSway: { amplitude: 0.12, speed: 2.1, timeUniform: this.windTimeUniform }
+    });
 
     const inst = new THREE.InstancedMesh(bladeGeo, bladeMat, tuftCount);
     const dummy = new THREE.Object3D();
@@ -1101,75 +1519,123 @@ export class SceneShell {
     const timberDock = this.textures.getRepeat('timber', 1, 2);
     const barkTex = this.textures.getRepeat('bark', 1, 2);
     const slateRoof = this.textures.getRepeat('slate', 2.4, 1.6);
+    const runesTex = this.textures.getRepeat('runes', 1, 1.6);
+
+    const nScale = (sx: number, sy = sx) => new THREE.Vector2(sx, sy);
 
     const stoneMat = new THREE.MeshStandardMaterial({
-      color: '#b0a599',
-      roughness: 0.86,
+      color: '#b4a99d',
+      roughness: 0.85,
       ...(masonryBlock.map ? { map: masonryBlock.map } : {}),
-      ...(masonryBlock.bumpMap ? { bumpMap: masonryBlock.bumpMap, bumpScale: 0.08 } : {}),
+      ...(masonryBlock.normalMap ? { normalMap: masonryBlock.normalMap, normalScale: nScale(1.0) } : {}),
+      ...(masonryBlock.bumpMap ? { bumpMap: masonryBlock.bumpMap, bumpScale: 0.06 } : {}),
       ...(masonryBlock.roughnessMap ? { roughnessMap: masonryBlock.roughnessMap } : {})
     });
     const darkStoneMat = new THREE.MeshStandardMaterial({
-      color: '#8c8279',
-      roughness: 0.9,
+      color: '#8f847c',
+      roughness: 0.88,
       ...(masonryLong.map ? { map: masonryLong.map } : {}),
-      ...(masonryLong.bumpMap ? { bumpMap: masonryLong.bumpMap, bumpScale: 0.1 } : {}),
+      ...(masonryLong.normalMap ? { normalMap: masonryLong.normalMap, normalScale: nScale(1.05) } : {}),
+      ...(masonryLong.bumpMap ? { bumpMap: masonryLong.bumpMap, bumpScale: 0.07 } : {}),
       ...(masonryLong.roughnessMap ? { roughnessMap: masonryLong.roughnessMap } : {})
     });
     const sideWallStoneMat = new THREE.MeshStandardMaterial({
-      color: '#8e847b',
-      roughness: 0.9,
+      color: '#91877e',
+      roughness: 0.88,
       ...(masonrySide.map ? { map: masonrySide.map } : {}),
-      ...(masonrySide.bumpMap ? { bumpMap: masonrySide.bumpMap, bumpScale: 0.09 } : {})
+      ...(masonrySide.normalMap ? { normalMap: masonrySide.normalMap, normalScale: nScale(0.95) } : {}),
+      ...(masonrySide.bumpMap ? { bumpMap: masonrySide.bumpMap, bumpScale: 0.06 } : {}),
+      ...(masonrySide.roughnessMap ? { roughnessMap: masonrySide.roughnessMap } : {})
     });
     const cobbleMat = new THREE.MeshStandardMaterial({
-      color: '#d4c5b0',
-      roughness: 0.82,
+      color: '#d8c9b4',
+      roughness: 0.78,
       ...(cobblePlaza.map ? { map: cobblePlaza.map } : {}),
-      ...(cobblePlaza.bumpMap ? { bumpMap: cobblePlaza.bumpMap, bumpScale: 0.1 } : {}),
+      ...(cobblePlaza.normalMap ? { normalMap: cobblePlaza.normalMap, normalScale: nScale(1.1) } : {}),
+      ...(cobblePlaza.bumpMap ? { bumpMap: cobblePlaza.bumpMap, bumpScale: 0.08 } : {}),
       ...(cobblePlaza.roughnessMap ? { roughnessMap: cobblePlaza.roughnessMap } : {})
     });
     const roadMat = new THREE.MeshStandardMaterial({
-      color: '#c9b9a3',
-      roughness: 0.84,
+      color: '#cdbea8',
+      roughness: 0.8,
       ...(cobbleRoad.map ? { map: cobbleRoad.map } : {}),
-      ...(cobbleRoad.bumpMap ? { bumpMap: cobbleRoad.bumpMap, bumpScale: 0.09 } : {})
+      ...(cobbleRoad.normalMap ? { normalMap: cobbleRoad.normalMap, normalScale: nScale(1.05) } : {}),
+      ...(cobbleRoad.bumpMap ? { bumpMap: cobbleRoad.bumpMap, bumpScale: 0.07 } : {}),
+      ...(cobbleRoad.roughnessMap ? { roughnessMap: cobbleRoad.roughnessMap } : {})
     });
     const plasterMat = new THREE.MeshStandardMaterial({ color: '#ece0c9', roughness: 0.86 });
     const woodMat = new THREE.MeshStandardMaterial({
-      color: '#a17045',
+      color: '#a37247',
       roughness: 0.8,
       ...(timberPlank.map ? { map: timberPlank.map } : {}),
-      ...(timberPlank.bumpMap ? { bumpMap: timberPlank.bumpMap, bumpScale: 0.07 } : {})
+      ...(timberPlank.normalMap ? { normalMap: timberPlank.normalMap, normalScale: nScale(0.9) } : {}),
+      ...(timberPlank.bumpMap ? { bumpMap: timberPlank.bumpMap, bumpScale: 0.06 } : {}),
+      ...(timberPlank.roughnessMap ? { roughnessMap: timberPlank.roughnessMap } : {})
     });
     const darkWoodMat = new THREE.MeshStandardMaterial({
       color: '#63442a',
-      roughness: 0.86,
+      roughness: 0.85,
       ...(timberDock.map ? { map: timberDock.map } : {}),
-      ...(timberDock.bumpMap ? { bumpMap: timberDock.bumpMap, bumpScale: 0.06 } : {})
+      ...(timberDock.normalMap ? { normalMap: timberDock.normalMap, normalScale: nScale(0.9) } : {}),
+      ...(timberDock.bumpMap ? { bumpMap: timberDock.bumpMap, bumpScale: 0.05 } : {}),
+      ...(timberDock.roughnessMap ? { roughnessMap: timberDock.roughnessMap } : {})
     });
     const barkMat = new THREE.MeshStandardMaterial({
-      color: '#6b4f3a',
+      color: '#6f523c',
       roughness: 0.92,
       ...(barkTex.map ? { map: barkTex.map } : {}),
-      ...(barkTex.bumpMap ? { bumpMap: barkTex.bumpMap, bumpScale: 0.11 } : {})
+      ...(barkTex.normalMap ? { normalMap: barkTex.normalMap, normalScale: nScale(1.15) } : {}),
+      ...(barkTex.bumpMap ? { bumpMap: barkTex.bumpMap, bumpScale: 0.09 } : {}),
+      ...(barkTex.roughnessMap ? { roughnessMap: barkTex.roughnessMap } : {})
     });
     const roofSlateMat = new THREE.MeshStandardMaterial({
-      color: '#887ea3',
-      roughness: 0.78,
+      color: '#8e84ab',
+      roughness: 0.76,
       ...(slateRoof.map ? { map: slateRoof.map } : {}),
-      ...(slateRoof.bumpMap ? { bumpMap: slateRoof.bumpMap, bumpScale: 0.08 } : {}),
+      ...(slateRoof.normalMap ? { normalMap: slateRoof.normalMap, normalScale: nScale(1.0) } : {}),
+      ...(slateRoof.bumpMap ? { bumpMap: slateRoof.bumpMap, bumpScale: 0.06 } : {}),
       ...(slateRoof.roughnessMap ? { roughnessMap: slateRoof.roughnessMap } : {})
     });
+    const runeStoneMat = new THREE.MeshStandardMaterial({
+      color: '#b8c4d8',
+      roughness: 0.62,
+      metalness: 0.14,
+      emissive: '#0c4a6e',
+      emissiveIntensity: 0.65,
+      ...(runesTex.map ? { map: runesTex.map, emissiveMap: runesTex.map } : {}),
+      ...(runesTex.normalMap ? { normalMap: runesTex.normalMap, normalScale: nScale(1.2) } : {}),
+      ...(runesTex.bumpMap ? { bumpMap: runesTex.bumpMap, bumpScale: 0.08 } : {}),
+      ...(runesTex.roughnessMap ? { roughnessMap: runesTex.roughnessMap } : {})
+    });
 
-    const pineMat = new THREE.MeshStandardMaterial({ color: '#335f31', roughness: 0.84, flatShading: true });
-    const oakLeafMat = new THREE.MeshStandardMaterial({ color: '#5c883c', roughness: 0.82, flatShading: true });
-    const willowMat = new THREE.MeshStandardMaterial({ color: '#6b8c4e', roughness: 0.85, flatShading: true });
-    const yewMat = new THREE.MeshStandardMaterial({ color: '#274734', roughness: 0.84, flatShading: true });
-    this.applyWindSway(pineMat, 0.045, 1.35);
-    this.applyWindSway(oakLeafMat, 0.05, 1.5);
-    this.applyWindSway(willowMat, 0.065, 1.85);
-    this.applyWindSway(yewMat, 0.04, 1.25);
+    for (const m of [stoneMat, darkStoneMat, sideWallStoneMat, cobbleMat, roadMat, plasterMat, woodMat, darkWoodMat, barkMat, roofSlateMat, runeStoneMat]) {
+      applyTwilightShader(m, { rimStrength: 0.38, shadowStrength: 0.42 });
+    }
+
+    const pineMat = new THREE.MeshStandardMaterial({ color: '#315e32', roughness: 0.84, flatShading: false });
+    const oakLeafMat = new THREE.MeshStandardMaterial({ color: '#5c8a3d', roughness: 0.82, flatShading: false });
+    const willowMat = new THREE.MeshStandardMaterial({ color: '#6b8e50', roughness: 0.84, flatShading: false });
+    const yewMat = new THREE.MeshStandardMaterial({ color: '#274734', roughness: 0.84, flatShading: false });
+    applyTwilightShader(pineMat, {
+      rimStrength: 0.5,
+      shadowStrength: 0.4,
+      windSway: { amplitude: 0.045, speed: 1.35, timeUniform: this.windTimeUniform }
+    });
+    applyTwilightShader(oakLeafMat, {
+      rimStrength: 0.5,
+      shadowStrength: 0.4,
+      windSway: { amplitude: 0.05, speed: 1.5, timeUniform: this.windTimeUniform }
+    });
+    applyTwilightShader(willowMat, {
+      rimStrength: 0.5,
+      shadowStrength: 0.4,
+      windSway: { amplitude: 0.065, speed: 1.85, timeUniform: this.windTimeUniform }
+    });
+    applyTwilightShader(yewMat, {
+      rimStrength: 0.48,
+      shadowStrength: 0.42,
+      windSway: { amplitude: 0.04, speed: 1.25, timeUniform: this.windTimeUniform }
+    });
 
     const goldMat = new THREE.MeshStandardMaterial({ color: '#e5b84c', metalness: 0.74, roughness: 0.32 });
     const steelMat = new THREE.MeshStandardMaterial({ color: '#b4bcc8', metalness: 0.82, roughness: 0.26 });
@@ -1249,21 +1715,27 @@ export class SceneShell {
         sMerlon.position.set(wx, 3.55, wz);
         this.scene.add(sMerlon);
       }
+      const buttressGeo = this.createGothicButtressGeo(0.85, 3.1, 1.05);
       for (const bz of [-4.2, 0.4, 4.8]) {
-        const buttress = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.0, 0.9), stoneMat));
-        buttress.position.set(wx - side * 0.85, 1.4, bz);
+        const buttress = castShadowMesh(new THREE.Mesh(buttressGeo, stoneMat));
+        buttress.position.set(wx - side * 0.65, -0.1, bz);
+        if (side === 1) buttress.rotation.y = Math.PI;
         this.scene.add(buttress);
       }
-      const pillar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.2, 4.4, 10), stoneMat));
+      const pillar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.22, 4.4, 18), stoneMat));
       pillar.position.set(wx, 2.1, 8.4);
-      const pCap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.32, 1.55, 10), roofSlateMat));
-      pCap.position.set(wx, 5.05, 8.4);
+      const pCap = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.22, 1.75, 18), roofSlateMat));
+      pCap.position.set(wx, 4.28, 8.4);
       this.scene.add(pillar, pCap);
 
       for (const tz of [-3.6, 1.6]) {
-        const brk = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.12), ironMat);
-        brk.position.set(wx - side * 0.88, 2.25, tz);
-        const hdl = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.5, 6), darkWoodMat);
+        const sCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(wx - side * 0.68, 2.15, tz),
+          new THREE.Vector3(wx - side * 0.88, 2.25, tz),
+          new THREE.Vector3(wx - side * 1.02, 2.38, tz)
+        ]);
+        const brk = new THREE.Mesh(new THREE.TubeGeometry(sCurve, 12, 0.026, 8, false), ironMat);
+        const hdl = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.5, 10), darkWoodMat);
         hdl.position.set(wx - side * 1.02, 2.4, tz);
         const flm = this.createLayeredFlame(0.95);
         flm.position.set(wx - side * 1.02, 2.58, tz);
@@ -1278,14 +1750,22 @@ export class SceneShell {
     }
 
     const makeTower = (x: number, z: number) => {
-      const base = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.92, 6.2, 12), stoneMat));
+      const base = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.94, 6.2, 20), stoneMat));
       base.position.set(x, 2.9, z);
-      const collar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.88, 1.72, 0.48, 12), darkStoneMat));
+      const collar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.7, 0.48, 20), darkStoneMat));
       collar.position.set(x, 5.95, z);
-      const roof = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(2.22, 3.0, 12), roofSlateMat));
-      roof.position.set(x, 7.65, z);
-      const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.9, 6), goldMat);
-      finial.position.set(x, 9.35, z);
+      const roof = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(2.05, 3.35, 22), roofSlateMat));
+      roof.position.set(x, 6.18, z);
+      const finialPts = [
+        new THREE.Vector2(0.0, 0),
+        new THREE.Vector2(0.11, 0.14),
+        new THREE.Vector2(0.05, 0.35),
+        new THREE.Vector2(0.09, 0.56),
+        new THREE.Vector2(0.02, 1.05),
+        new THREE.Vector2(0.0, 1.1)
+      ];
+      const finial = new THREE.Mesh(new THREE.LatheGeometry(finialPts, 12), goldMat);
+      finial.position.set(x, 9.42, z);
       const slit = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.78, 0.16), windowGlowMat);
       slit.position.set(x, 4.1, z + 1.66);
       this.scene.add(base, collar, roof, finial, slit);
@@ -1294,27 +1774,40 @@ export class SceneShell {
     makeTower(-12.2, NORTH_WALL_Z);
     makeTower(12.2, NORTH_WALL_Z);
 
-    // Arched Stone Gatehouse with RAISED iron portcullis so players can physically walk right through!
-    const gateL = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.8, 5.2, 2.5), stoneMat));
-    gateL.position.set(-2.3, 2.5, NORTH_WALL_Z + 0.35);
-    const gateR = gateL.clone();
-    gateR.position.x = 2.3;
-    const gateTop = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.45, 2.65), stoneMat));
-    gateTop.position.set(0, 5.2, NORTH_WALL_Z + 0.35);
-    const gateArchTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(1.5, 0.22, 8, 16, Math.PI),
-      darkStoneMat
-    );
-    gateArchTrim.position.set(0, 3.0, NORTH_WALL_Z + 1.6);
-    const gateArchTrimBack = gateArchTrim.clone();
-    gateArchTrimBack.position.z = NORTH_WALL_Z - 0.9;
-    this.scene.add(gateL, gateR, gateTop, gateArchTrim, gateArchTrimBack);
+    // Pointed Gothic Stone Gatehouse with beveled voussoir trim & RAISED wrought-iron portcullis
+    const gateFacadeGeo = this.createGothicArchFacadeGeo(6.4, 5.95, 1.46, 2.45, 4.25, 2.5);
+    const gateFacade = castShadowMesh(new THREE.Mesh(gateFacadeGeo, stoneMat));
+    gateFacade.position.set(0, -0.05, NORTH_WALL_Z + 0.35);
+    this.scene.add(gateFacade);
 
-    // Raised Iron Portcullis (bottom spikes sit at y = 3.25 leaving wide open arch below!)
+    const gateCornice = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.75, 0.38, 2.85), darkStoneMat));
+    gateCornice.position.set(0, 6.02, NORTH_WALL_Z + 0.35);
+    this.scene.add(gateCornice);
+
+    // Pointed Gothic voussoir arch trim front & back
+    const archTrimL = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.54, 2.35, 0),
+      new THREE.Vector3(-1.38, 3.35, 0),
+      new THREE.Vector3(0, 4.38, 0)
+    ]);
+    const archTrimR = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(1.54, 2.35, 0),
+      new THREE.Vector3(1.38, 3.35, 0),
+      new THREE.Vector3(0, 4.38, 0)
+    ]);
+    for (const tz of [NORTH_WALL_Z + 1.62, NORTH_WALL_Z - 0.92]) {
+      const mL = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(archTrimL, 14, 0.17, 10, false), darkStoneMat));
+      mL.position.z = tz;
+      const mR = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(archTrimR, 14, 0.17, 10, false), darkStoneMat));
+      mR.position.z = tz;
+      this.scene.add(mL, mR);
+    }
+
+    // Raised Iron Portcullis (bottom spikes sit above y = 3.16 leaving open walkable Gothic archway)
     for (let px = -1.15; px <= 1.16; px += 0.46) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.35, 6), ironMat);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 1.35, 10), ironMat);
       bar.position.set(px, 3.92, NORTH_WALL_Z + 0.72);
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.22, 4), ironMat);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.24, 6), ironMat);
       spike.rotation.x = Math.PI;
       spike.position.set(px, 3.16, NORTH_WALL_Z + 0.72);
       this.scene.add(bar, spike);
@@ -1325,11 +1818,18 @@ export class SceneShell {
       this.scene.add(hBar);
     }
 
-    // Open double oak gate doors swung inward flanking the passageway
-    for (const side of [-1, 1]) {
+    // Open double oak gate doors with wrought-iron S-scroll hinges flanking the passageway
+    for (const side of [-1, 1] as const) {
       const door = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.1, 1.25), darkWoodMat));
-      door.position.set(side * 1.32, 1.55, NORTH_WALL_Z - 0.35);
-      this.scene.add(door);
+      door.position.set(side * 1.34, 1.55, NORTH_WALL_Z - 0.35);
+      const scroll = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 1.22, 1.1, NORTH_WALL_Z + 0.12),
+        new THREE.Vector3(side * 1.22, 1.55, NORTH_WALL_Z - 0.22),
+        new THREE.Vector3(side * 1.22, 1.98, NORTH_WALL_Z - 0.62),
+        new THREE.Vector3(side * 1.22, 2.24, NORTH_WALL_Z - 0.42)
+      ]);
+      const ironScroll = new THREE.Mesh(new THREE.TubeGeometry(scroll, 16, 0.025, 8, false), ironMat);
+      this.scene.add(door, ironScroll);
     }
 
     // Twin flickering Gatehouse braziers framing the road
@@ -1376,15 +1876,31 @@ export class SceneShell {
       guildGroup.add(sidePost);
     }
 
-    const roofGeo = new THREE.ConeGeometry(3.28, 2.28, 4);
-    roofGeo.rotateY(Math.PI / 4);
-    const ghRoof = castShadowMesh(new THREE.Mesh(roofGeo, roofSlateMat));
-    ghRoof.scale.set(1.06, 1.0, 0.78);
-    ghRoof.position.y = 3.82;
-    const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(4.35, 0.16, 0.16), darkWoodMat);
-    ridgeBeam.position.y = 4.86;
-    const ghChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.75, 0.58), darkStoneMat));
-    ghChimney.position.set(-1.35, 4.3, -0.55);
+    const ghRoof = castShadowMesh(
+      new THREE.Mesh(this.createConcaveGableRoofGeo(3.2, 2.15, 4.5), roofSlateMat)
+    );
+    ghRoof.rotation.y = Math.PI / 2;
+    ghRoof.position.y = 2.95;
+    const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.16, 0.18), darkWoodMat);
+    ridgeBeam.position.y = 4.92;
+    for (const rx of [-2.22, 2.22]) {
+      const bargeL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.7), darkWoodMat);
+      bargeL.position.set(rx, 3.92, 0.85);
+      bargeL.rotation.x = 0.82;
+      const bargeR = bargeL.clone();
+      bargeR.position.z = -0.85;
+      bargeR.rotation.x = -0.82;
+      guildGroup.add(bargeL, bargeR);
+    }
+    const ghButtressGeo = this.createGothicButtressGeo(0.45, 2.2, 0.55);
+    for (const bx of [-1.85, 1.85]) {
+      const gb = castShadowMesh(new THREE.Mesh(ghButtressGeo, stoneMat));
+      gb.position.set(bx, 0.05, 1.35);
+      gb.rotation.y = -Math.PI / 2;
+      guildGroup.add(gb);
+    }
+    const ghChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.95, 0.58), darkStoneMat));
+    ghChimney.position.set(-1.35, 4.45, -0.55);
 
     const winPositions: [number, number, number, number][] = [
       [-1.3, 1.25, 1.45, 0],
@@ -1416,9 +1932,9 @@ export class SceneShell {
     guildGroup.add(awningRoof, awnPost1, awnPost2);
     this.scene.add(guildGroup);
 
-    // Artisan Crafting Workbench (`craft_arrow_shafts`)
-    const wbX = -5.6;
-    const wbZ = -4.1;
+    // Artisan Crafting Workbench (`craft_arrow_shafts`) — clear of Guildhall awning & Courtyard Pine
+    const wbX = -3.7;
+    const wbZ = -3.7;
     const benchGroup = new THREE.Group();
     benchGroup.position.set(wbX, getTerrainHeight(wbX, wbZ), wbZ);
     const benchTop = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.16, 0.85), woodMat));
@@ -1430,13 +1946,25 @@ export class SceneShell {
         benchGroup.add(leg);
       }
     }
+    const makeHitBox = (w: number, h: number, d: number, yCenter = h * 0.5): THREE.Mesh => {
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      );
+      box.position.y = yCenter;
+      box.userData.isHitVolume = true;
+      box.castShadow = false;
+      box.receiveShadow = false;
+      return box;
+    };
+
     const benchLogs = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.55, 6), barkMat);
     benchLogs.rotation.z = Math.PI / 2;
     benchLogs.position.set(-0.32, 0.94, 0.05);
     const benchTool = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 0.1), steelMat);
     benchTool.position.set(0.35, 0.89, -0.05);
     benchTool.rotation.y = 0.4;
-    benchGroup.add(benchTop, benchLogs, benchTool);
+    benchGroup.add(benchTop, benchLogs, benchTool, makeHitBox(1.85, 1.2, 1.15, 0.6));
     this.scene.add(benchGroup);
     this.registerInteractive(benchGroup, {
       type: 'crafting',
@@ -1501,19 +2029,109 @@ export class SceneShell {
       name: 'Courtyard Hearth'
     });
 
-    // 5. Whisperwood Grove Trees (textured bark + wind-swaying canopies)
+    // 5. Whisperwood Grove Organic Trees (TubeGeometry trunks/roots/boughs + scalloped/clustered canopies)
+    const addTreeRoots = (group: THREE.Group, scale: number, seed: number) => {
+      for (let i = 0; i < 5; i++) {
+        const ang = (i / 5) * Math.PI * 2 + seed * 0.4;
+        const rCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(Math.cos(ang) * 0.16 * scale, 0.42 * scale, Math.sin(ang) * 0.16 * scale),
+          new THREE.Vector3(Math.cos(ang + 0.14) * 0.42 * scale, 0.12 * scale, Math.sin(ang + 0.14) * 0.42 * scale),
+          new THREE.Vector3(Math.cos(ang + 0.25) * 0.68 * scale, -0.06 * scale, Math.sin(ang + 0.25) * 0.68 * scale)
+        ]);
+        const root = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(rCurve, 10, 0.085 * scale, 8, false), barkMat));
+        group.add(root);
+      }
+    };
+
+    const oakLeafAltMat = new THREE.MeshStandardMaterial({ color: '#477333', roughness: 0.84, flatShading: false });
+    const willowAltMat = new THREE.MeshStandardMaterial({ color: '#557840', roughness: 0.85, flatShading: false });
+    applyTwilightShader(oakLeafAltMat, {
+      rimStrength: 0.48,
+      shadowStrength: 0.42,
+      windSway: { amplitude: 0.05, speed: 1.46, timeUniform: this.windTimeUniform }
+    });
+    applyTwilightShader(willowAltMat, {
+      rimStrength: 0.48,
+      shadowStrength: 0.42,
+      windSway: { amplitude: 0.068, speed: 1.9, timeUniform: this.windTimeUniform }
+    });
+
+    const createTaperedTubeGeo = (
+      curve: THREE.CatmullRomCurve3,
+      tubularSegs: number,
+      rStart: number,
+      rEnd: number,
+      radialSegs: number
+    ): THREE.TubeGeometry => {
+      const geo = new THREE.TubeGeometry(curve, tubularSegs, rStart, radialSegs, false);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const ringSize = radialSegs + 1;
+      for (let i = 0; i <= tubularSegs; i++) {
+        const t = i / tubularSegs;
+        const center = curve.getPointAt(t);
+        const rScale = THREE.MathUtils.lerp(1, rEnd / Math.max(0.001, rStart), t);
+        for (let j = 0; j < ringSize; j++) {
+          const idx = i * ringSize + j;
+          pos.setXYZ(
+            idx,
+            center.x + (pos.getX(idx) - center.x) * rScale,
+            center.y + (pos.getY(idx) - center.y) * rScale,
+            center.z + (pos.getZ(idx) - center.z) * rScale
+          );
+        }
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+
     const makePine = (x: number, z: number, scale: number, mat: THREE.Material, nodeId: string, name: string) => {
       const treeGroup = new THREE.Group();
       treeGroup.position.set(x, getTerrainHeight(x, z), z);
-      const trunk = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.23 * scale, 0.34 * scale, 1.85 * scale, 8), barkMat));
-      trunk.position.y = 0.82 * scale;
-      const c1 = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.32 * scale, 1.55 * scale, 8), mat));
-      c1.position.y = 2.05 * scale;
-      const c2 = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.0 * scale, 1.38 * scale, 8), mat));
-      c2.position.y = 2.95 * scale;
-      const c3 = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(0.68 * scale, 1.2 * scale, 8), mat));
-      c3.position.y = 3.75 * scale;
-      treeGroup.add(trunk, c1, c2, c3);
+      const tCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.08, 0),
+        new THREE.Vector3(0.05 * scale, 0.85 * scale, 0.03 * scale),
+        new THREE.Vector3(-0.03 * scale, 1.85 * scale, -0.02 * scale),
+        new THREE.Vector3(0, 3.35 * scale, 0)
+      ]);
+      const trunk = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 14, 0.2 * scale, 10, false), barkMat));
+      addTreeRoots(treeGroup, scale, x + z);
+      const boughTier = (rad: number, h: number, yPos: number, tierIdx: number) => {
+        const pts = [
+          new THREE.Vector2(0.0, h),
+          new THREE.Vector2(rad * 0.34, h * 0.66),
+          new THREE.Vector2(rad * 0.68, h * 0.34),
+          new THREE.Vector2(rad * 0.94, h * 0.08),
+          new THREE.Vector2(rad, -0.06 * scale),
+          new THREE.Vector2(rad * 0.74, -0.14 * scale),
+          new THREE.Vector2(0.0, 0.08 * scale)
+        ];
+        const geo = new THREE.LatheGeometry(pts, 24);
+        const pos = geo.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i++) {
+          const px = pos.getX(i);
+          const py = pos.getY(i);
+          const pz = pos.getZ(i);
+          const rr = Math.hypot(px, pz);
+          if (rr > 0.05) {
+            const ang = Math.atan2(pz, px);
+            const scallop = 1 + 0.14 * Math.sin(ang * 7 + tierIdx * 1.6) + 0.07 * Math.cos(ang * 11 - tierIdx);
+            const droop = -0.08 * scale * Math.max(0, Math.sin(ang * 7 + tierIdx * 1.6)) * (rr / rad);
+            pos.setXYZ(i, px * scallop, py + droop, pz * scallop);
+          }
+        }
+        geo.computeVertexNormals();
+        const tier = castShadowMesh(new THREE.Mesh(geo, mat));
+        tier.position.y = yPos;
+        return tier;
+      };
+      // 4 fuller overlapping scalloped bough tiers so zero bare trunk gaps show
+      treeGroup.add(
+        trunk,
+        boughTier(1.44 * scale, 1.38 * scale, 1.05 * scale, 0),
+        boughTier(1.22 * scale, 1.32 * scale, 1.82 * scale, 1),
+        boughTier(0.96 * scale, 1.24 * scale, 2.58 * scale, 2),
+        boughTier(0.66 * scale, 1.16 * scale, 3.28 * scale, 3)
+      );
       this.scene.add(treeGroup);
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
@@ -1521,15 +2139,40 @@ export class SceneShell {
     const makeOak = (x: number, z: number, scale: number, nodeId: string, name: string) => {
       const treeGroup = new THREE.Group();
       treeGroup.position.set(x, getTerrainHeight(x, z), z);
-      const trunk = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28 * scale, 0.42 * scale, 2.0 * scale, 8), barkMat));
-      trunk.position.y = 0.85 * scale;
-      const crown1 = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(1.15 * scale, 0), oakLeafMat));
-      crown1.position.set(0, 2.55 * scale, 0);
-      const crown2 = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.85 * scale, 0), oakLeafMat));
-      crown2.position.set(-0.65 * scale, 2.25 * scale, 0.3 * scale);
-      const crown3 = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.78 * scale, 0), oakLeafMat));
-      crown3.position.set(0.62 * scale, 2.35 * scale, -0.25 * scale);
-      treeGroup.add(trunk, crown1, crown2, crown3);
+      const tCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.08, 0),
+        new THREE.Vector3(-0.08 * scale, 0.85 * scale, 0.06 * scale),
+        new THREE.Vector3(0.08 * scale, 1.78 * scale, -0.04 * scale),
+        new THREE.Vector3(0, 2.35 * scale, 0)
+      ]);
+      const trunk = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 14, 0.27 * scale, 10, false), barkMat));
+      addTreeRoots(treeGroup, scale * 1.15, x - z);
+      for (const [bx, bz] of [[-0.7, 0.35], [0.68, -0.25], [0.1, 0.65]]) {
+        const bCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 1.55 * scale, 0),
+          new THREE.Vector3(bx * 0.55 * scale, 2.0 * scale, bz * 0.55 * scale),
+          new THREE.Vector3(bx * scale, 2.35 * scale, bz * scale)
+        ]);
+        treeGroup.add(castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(bCurve, 10, 0.1 * scale, 8, false), barkMat)));
+      }
+      const clusters: Array<[number, number, number, number, boolean]> = [
+        [0, 2.75, 0, 1.12, false],
+        [-0.72, 2.38, 0.32, 0.82, true],
+        [0.68, 2.42, -0.24, 0.78, false],
+        [0.12, 2.58, 0.66, 0.74, true],
+        [-0.18, 2.55, -0.6, 0.74, true],
+        [0.42, 3.05, 0.28, 0.62, false],
+        [-0.44, 2.96, -0.22, 0.62, true]
+      ];
+      for (let ci = 0; ci < clusters.length; ci++) {
+        const [cx, cy, cz, cr, isAlt] = clusters[ci];
+        const puffGeo = this.createSculptedRockGeo(cr * scale, 2, ci * 2.3 + x);
+        const puff = castShadowMesh(new THREE.Mesh(puffGeo, isAlt ? oakLeafAltMat : oakLeafMat));
+        puff.position.set(cx * scale, cy * scale, cz * scale);
+        puff.scale.set(1.08, 0.84, 1.04);
+        treeGroup.add(puff);
+      }
+      treeGroup.add(trunk);
       this.scene.add(treeGroup);
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
@@ -1537,21 +2180,35 @@ export class SceneShell {
     const makeWillow = (x: number, z: number, scale: number, nodeId: string, name: string) => {
       const treeGroup = new THREE.Group();
       treeGroup.position.set(x, getTerrainHeight(x, z), z);
-      const trunk = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.22 * scale, 0.38 * scale, 2.2 * scale, 8), barkMat));
-      trunk.position.y = 0.95 * scale;
-      trunk.rotation.z = -0.14;
-      const canopyTop = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(1.05 * scale, 0), willowMat));
+      const tCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.08, 0),
+        new THREE.Vector3(0.1 * scale, 0.9 * scale, -0.05 * scale),
+        new THREE.Vector3(0.28 * scale, 1.95 * scale, 0.04 * scale),
+        new THREE.Vector3(0.22 * scale, 2.45 * scale, 0)
+      ]);
+      const trunk = castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 14, 0.24 * scale, 10, false), barkMat));
+      addTreeRoots(treeGroup, scale * 1.1, z);
+      const canopyTop = castShadowMesh(
+        new THREE.Mesh(this.createSculptedRockGeo(1.16 * scale, 2, z * 1.7), willowMat)
+      );
       canopyTop.position.set(0.2 * scale, 2.55 * scale, 0);
-      canopyTop.scale.set(1.2, 0.72, 1.15);
-      for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * Math.PI * 2;
-        const frond = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(0.32 * scale, 1.75 * scale, 5), willowMat));
-        frond.position.set(
-          0.2 * scale + Math.cos(ang) * 0.85 * scale,
-          1.62 * scale,
-          Math.sin(ang) * 0.85 * scale
+      canopyTop.scale.set(1.24, 0.68, 1.2);
+      // 15 tapered drooping willow fronds in two layered shades wrapping the full canopy rim
+      for (let i = 0; i < 15; i++) {
+        const ang = (i / 15) * Math.PI * 2 + (i % 2) * 0.09;
+        const r = (0.78 + (i % 3) * 0.16) * scale;
+        const dropY = (0.72 + (i % 3) * 0.22) * scale;
+        const frondCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0.2 * scale + Math.cos(ang) * r * 0.56, 2.56 * scale, Math.sin(ang) * r * 0.56),
+          new THREE.Vector3(0.2 * scale + Math.cos(ang) * (r * 1.04), 1.78 * scale, Math.sin(ang) * (r * 1.04)),
+          new THREE.Vector3(0.2 * scale + Math.cos(ang + 0.08) * (r * 0.96), dropY, Math.sin(ang + 0.08) * (r * 0.96))
+        ]);
+        const frond = castShadowMesh(
+          new THREE.Mesh(
+            createTaperedTubeGeo(frondCurve, 10, 0.072 * scale, 0.018 * scale, 7),
+            i % 2 === 0 ? willowMat : willowAltMat
+          )
         );
-        frond.rotation.x = Math.PI;
         treeGroup.add(frond);
       }
       treeGroup.add(trunk, canopyTop);
@@ -1559,7 +2216,7 @@ export class SceneShell {
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
 
-    makePine(-5.6, -0.3, 1.05, pineMat, 'normal_tree', 'Courtyard Pine');
+    makePine(-6.4, -0.3, 1.05, pineMat, 'normal_tree', 'Courtyard Pine');
     makeOak(-9.5, -1.2, 1.0, 'oak_tree', 'Oak Tree');
     makeWillow(-9.7, 2.5, 1.0, 'willow_tree', 'Willow Tree');
     makePine(-3.8, -6.5, 1.2, yewMat, 'yew_tree', 'Ancient Yew');
@@ -1575,29 +2232,35 @@ export class SceneShell {
     ];
     for (const [rx, rz, rs] of ridgePines) {
       const ry = getTerrainHeight(rx, rz);
-      const tMesh = new THREE.Mesh(new THREE.ConeGeometry(0.95 * rs, 3.1 * rs, 6), yewMat);
-      tMesh.position.set(rx, ry + 1.3 * rs, rz);
+      const tMesh = new THREE.Mesh(new THREE.LatheGeometry([
+        new THREE.Vector2(0, 3.1 * rs),
+        new THREE.Vector2(0.55 * rs, 1.7 * rs),
+        new THREE.Vector2(1.0 * rs, 0),
+        new THREE.Vector2(0, 0)
+      ], 14), yewMat);
+      tMesh.position.set(rx, ry - 0.1, rz);
       this.scene.add(tMesh);
     }
 
-    // 6. Quarry Mining Outcrops (including Coal & Mithril veins!)
+    // 6. Quarry Mining Outcrops (sculpted noise-displaced boulders + crystalline ore veins)
     const makeOreRock = (x: number, z: number, color: string, nodeId: string, name: string) => {
       const rockGroup = new THREE.Group();
       rockGroup.position.set(x, getTerrainHeight(x, z), z);
-      const baseRock = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.92, 0), stoneMat));
-      baseRock.position.y = 0.56;
+      const baseRock = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(0.95, 2, x * 1.3 + z), stoneMat));
+      baseRock.position.y = 0.54;
       baseRock.scale.set(1.22, 0.85, 1.08);
       const oreMat = new THREE.MeshStandardMaterial({
         color,
-        roughness: 0.3,
-        metalness: 0.72,
-        flatShading: true
+        roughness: 0.28,
+        metalness: 0.74,
+        flatShading: false
       });
-      const v1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), oreMat);
+      applyTwilightShader(oreMat, { rimStrength: 0.55, shadowStrength: 0.3 });
+      const v1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 1), oreMat);
       v1.position.set(0.26, 0.86, 0.24);
-      const v2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), oreMat);
+      const v2 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 1), oreMat);
       v2.position.set(-0.28, 0.72, -0.22);
-      const v3 = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), oreMat);
+      const v3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 1), oreMat);
       v3.position.set(0.05, 1.02, -0.18);
       rockGroup.add(baseRock, v1, v2, v3);
       rockGroup.scale.setScalar(1.06);
@@ -1636,9 +2299,14 @@ export class SceneShell {
       post.position.set(px, ph / 2 - 0.1, pz);
       smithGroup.add(post);
     }
-    const smithRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.15, 2.45), roofSlateMat));
-    smithRoof.position.set(-0.36, 2.75, 0.02);
-    smithRoof.rotation.z = -0.22;
+    const smithRoof = castShadowMesh(
+      new THREE.Mesh(this.createConcaveGableRoofGeo(2.8, 1.05, 3.2), roofSlateMat)
+    );
+    smithRoof.rotation.y = Math.PI / 2;
+    smithRoof.position.set(-0.36, 2.7, 0.02);
+    const smithRidge = new THREE.Mesh(new THREE.BoxGeometry(3.38, 0.14, 0.14), darkWoodMat);
+    smithRidge.position.set(-0.36, 3.68, 0.02);
+    smithGroup.add(smithRidge);
 
     const stump = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.46, 0.54, 8), barkMat));
     stump.position.set(-1.32, 0.24, 0.58);
@@ -1675,7 +2343,7 @@ export class SceneShell {
       guard.position.set(sx, 1.05, 0.12);
       rackGroup.add(blade, guard);
     }
-    rackGroup.add(rFrameL, rFrameR, rBar, rBase);
+    rackGroup.add(rFrameL, rFrameR, rBar, rBase, makeHitBox(1.8, 1.65, 0.9, 0.82));
     this.scene.add(rackGroup);
     this.registerInteractive(rackGroup, {
       type: 'shop',
@@ -1726,7 +2394,9 @@ export class SceneShell {
       [-7.6, 1.9, 0.4],
       [-9.8, 3.2, 0.32]
     ] as [number, number, number][]) {
-      const boulder = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(bs, 0), stoneMat));
+      const boulder = castShadowMesh(
+        new THREE.Mesh(this.createSculptedRockGeo(bs, 2, bx * 2.1 + bz), stoneMat)
+      );
       boulder.scale.set(1.25, 0.72, 1.0);
       boulder.position.set(bx, getTerrainHeight(bx, bz) + bs * 0.25, bz);
       this.scene.add(boulder);
@@ -1773,11 +2443,15 @@ export class SceneShell {
       piling.position.set(px, 0.25, pz);
       dockGroup.add(piling);
     }
-    const lanternPost = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.85, 6), darkWoodMat));
+    const dockLanternGroup = new THREE.Group();
+    const lanternPost = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.85, 8), darkWoodMat));
     lanternPost.position.set(-1.7, 0.9, 3.0);
-    const lanternGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.34, 6), windowGlowMat);
+    const lanternGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.34, 8), windowGlowMat);
     lanternGlass.position.set(-1.7, 1.65, 3.0);
-    dockGroup.add(lanternPost, lanternGlass);
+    dockLanternGroup.add(lanternPost, lanternGlass);
+    dockGroup.add(dockLanternGroup);
+    this.lanternGroups.push(dockLanternGroup);
+    this.lanternPositions.push(new THREE.Vector3(-1.7, 1.65, 3.0));
     this.scene.add(dockGroup);
     this.addGlowHalo(new THREE.Vector3(-1.7, 1.65, 3.0), '#ffaa42', 1.7, 2.7);
 
@@ -1846,13 +2520,13 @@ export class SceneShell {
       const angle = (i * Math.PI) / 2 + Math.PI / 4;
       const ox = Math.cos(angle) * 1.55;
       const oz = Math.sin(angle) * 1.55;
-      const pillar = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.48, 0.32), darkStoneMat));
-      pillar.position.set(ox, 0.9, oz);
-      const cap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.32, 4), darkStoneMat));
-      cap.position.set(ox, 1.78, oz);
+      const pillar = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.56, 0.34), runeStoneMat));
+      pillar.position.set(ox, 0.94, oz);
+      const cap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.36, 4), darkStoneMat));
+      cap.position.set(ox, 1.88, oz);
       cap.rotation.y = Math.PI / 4;
-      const band = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.12, 0.35), runeMat);
-      band.position.set(ox, 1.12, oz);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.38), runeMat);
+      band.position.set(ox, 1.18, oz);
       shrineGroup.add(pillar, cap, band);
     }
 
@@ -1873,7 +2547,7 @@ export class SceneShell {
     rtBase.position.y = 0.35;
     const rtOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), crystalMat);
     rtOrb.position.y = 1.08;
-    rtGroup.add(rtBase, rtTop, rtOrb);
+    rtGroup.add(rtBase, rtTop, rtOrb, makeHitBox(1.5, 1.45, 1.5, 0.72));
     this.scene.add(rtGroup);
     this.registerInteractive(rtGroup, {
       type: 'shop',
@@ -1890,8 +2564,17 @@ export class SceneShell {
 
     const stallCounter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.92, 0.95), woodMat));
     stallCounter.position.y = 0.44;
-    const clothRed = new THREE.MeshStandardMaterial({ color: '#8a2c2c', roughness: 0.88 });
-    const clothCream = new THREE.MeshStandardMaterial({ color: '#d8c9ae', roughness: 0.9 });
+    const stallFabric = this.textures.get('fabric');
+    const clothMaps = {
+      ...(stallFabric.map ? { map: stallFabric.map } : {}),
+      ...(stallFabric.normalMap ? { normalMap: stallFabric.normalMap, normalScale: nScale(0.18) } : {}),
+      ...(stallFabric.bumpMap ? { bumpMap: stallFabric.bumpMap, bumpScale: 0.015 } : {}),
+      ...(stallFabric.roughnessMap ? { roughnessMap: stallFabric.roughnessMap } : {})
+    };
+    const clothRed = new THREE.MeshStandardMaterial({ color: '#8a2c2c', roughness: 0.88, ...clothMaps });
+    const clothCream = new THREE.MeshStandardMaterial({ color: '#d8c9ae', roughness: 0.9, ...clothMaps });
+    applyTwilightShader(clothRed, { rimStrength: 0.42, shadowStrength: 0.38 });
+    applyTwilightShader(clothCream, { rimStrength: 0.42, shadowStrength: 0.38 });
     for (let i = 0; i < 5; i++) {
       const sw = 2.6 / 5;
       const stripe = castShadowMesh(
@@ -1906,7 +2589,7 @@ export class SceneShell {
       post.position.set(px, 1.05, -0.45);
       stallGroup.add(post);
     }
-    stallGroup.add(stallCounter);
+    stallGroup.add(stallCounter, makeHitBox(2.6, 2.3, 1.6, 1.15));
     this.scene.add(stallGroup);
     addCrate(6.05, 4.75, 0.85, 0.4);
     addBarrel(6.05, 5.45);
@@ -2120,32 +2803,56 @@ export class SceneShell {
     this.pyrefliesPoints = new THREE.Points(pGeo, pMat);
     this.scene.add(this.pyrefliesPoints);
 
-    const emberCount = 42;
+    const emberCount = 110;
     const ePositions = new Float32Array(emberCount * 3);
+    const eColors = new Float32Array(emberCount * 3);
     this.emberOrigins = new Float32Array(emberCount * 3);
     this.emberAges = new Float32Array(emberCount);
+    const emberPalette = [
+      new THREE.Color('#ffbf5e'),
+      new THREE.Color('#fde047'),
+      new THREE.Color('#fb923c')
+    ];
     for (let i = 0; i < emberCount; i++) {
-      const fromHearth = i < 22;
-      const ox = fromHearth ? (Math.random() - 0.5) * 0.5 : 5.2 + (Math.random() - 0.5) * 0.5;
-      const oy = fromHearth ? getTerrainHeight(0, 0) + 0.85 : getTerrainHeight(5.8, 1.45) + 0.9;
-      const oz = fromHearth ? (Math.random() - 0.5) * 0.5 : 1.45 + (Math.random() - 0.5) * 0.5;
+      let ox = 0;
+      let oy = 0;
+      let oz = 0;
+      if (i < 24) {
+        ox = (Math.random() - 0.5) * 0.55;
+        oy = getTerrainHeight(0, 0) + 0.85;
+        oz = (Math.random() - 0.5) * 0.55;
+      } else if (i < 42) {
+        ox = 5.2 + (Math.random() - 0.5) * 0.55;
+        oy = getTerrainHeight(5.8, 1.45) + 0.9;
+        oz = 1.45 + (Math.random() - 0.5) * 0.55;
+      } else {
+        // Golden twilight drifting air motes across the courtyard
+        ox = (Math.random() - 0.5) * 20;
+        oz = (Math.random() - 0.5) * 16;
+        oy = getTerrainHeight(ox, oz) + 0.6 + Math.random() * 2.8;
+      }
       this.emberOrigins[i * 3] = ox;
       this.emberOrigins[i * 3 + 1] = oy;
       this.emberOrigins[i * 3 + 2] = oz;
       const age = Math.random();
       this.emberAges[i] = age;
       ePositions[i * 3] = ox;
-      ePositions[i * 3 + 1] = oy + age * 3.0;
+      ePositions[i * 3 + 1] = oy + age * 2.6;
       ePositions[i * 3 + 2] = oz;
+      const c = emberPalette[i % emberPalette.length];
+      eColors[i * 3] = c.r;
+      eColors[i * 3 + 1] = c.g;
+      eColors[i * 3 + 2] = c.b;
     }
     const eGeo = new THREE.BufferGeometry();
     eGeo.setAttribute('position', new THREE.BufferAttribute(ePositions, 3));
+    eGeo.setAttribute('color', new THREE.BufferAttribute(eColors, 3));
     const eMat = new THREE.PointsMaterial({
-      size: 0.16,
-      color: '#ffae42',
+      size: 0.17,
+      vertexColors: true,
       ...(this.particleTexture ? { map: this.particleTexture } : {}),
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.88,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
@@ -2397,21 +3104,52 @@ export class SceneShell {
   }
 
   private bindPointerEvents(canvas: HTMLCanvasElement): void {
+    const getPointerPairDist = (): number => {
+      const pts = Array.from(this.activePointers.values());
+      if (pts.length < 2) return 0;
+      return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    };
+
     canvas.addEventListener('pointerdown', (e: PointerEvent) => {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Safe no-op
+      }
+
+      if (this.activePointers.size >= 2) {
+        this.isPinching = true;
+        this.isDragging = true;
+        this.isPointerDown = false;
+        this.lastPinchDist = getPointerPairDist();
+        return;
+      }
+
       this.isPointerDown = true;
       this.isDragging = false;
       this.pointerStartX = e.clientX;
       this.pointerStartY = e.clientY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      try {
-        canvas.setPointerCapture(e.pointerId);
-      } catch {
-        // Safe no-op
-      }
     });
 
     canvas.addEventListener('pointermove', (e: PointerEvent) => {
+      if (this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      if (this.activePointers.size >= 2) {
+        const curDist = getPointerPairDist();
+        if (this.lastPinchDist > 4 && curDist > 4) {
+          this.setTargetZoomDistance(this.targetDistance * (this.lastPinchDist / curDist), true);
+        }
+        this.lastPinchDist = curDist;
+        return;
+      }
+
+      if (this.isPinching) return;
+
       if (this.isPointerDown) {
         const dx = e.clientX - this.pointerStartX;
         const dy = e.clientY - this.pointerStartY;
@@ -2420,8 +3158,12 @@ export class SceneShell {
           canvas.style.cursor = 'grabbing';
           const deltaX = e.clientX - this.lastPointerX;
           const deltaY = e.clientY - this.lastPointerY;
-          this.orbitYaw -= deltaX * 0.007;
-          this.orbitPitch = Math.max(0.18, Math.min(1.22, this.orbitPitch + deltaY * 0.006));
+          this.targetYaw -= deltaX * 0.007;
+          const bounds = this.getPitchBounds(this.targetDistance);
+          this.targetPitch = Math.max(
+            bounds.minPitch,
+            Math.min(bounds.maxPitch, this.targetPitch + deltaY * 0.006)
+          );
         }
         this.lastPointerX = e.clientX;
         this.lastPointerY = e.clientY;
@@ -2439,6 +3181,24 @@ export class SceneShell {
     });
 
     const finishPointer = (e: PointerEvent) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.isPinching) {
+        if (this.activePointers.size < 2) {
+          this.lastPinchDist = 0;
+        }
+        if (this.activePointers.size === 0) {
+          this.isPinching = false;
+          this.isDragging = false;
+          this.isPointerDown = false;
+        }
+        try {
+          canvas.releasePointerCapture(e.pointerId);
+        } catch {
+          // Safe no-op
+        }
+        return;
+      }
+
       if (this.isPointerDown && !this.isDragging) {
         this.handleTap(e.clientX, e.clientY);
       }
@@ -2455,17 +3215,58 @@ export class SceneShell {
     canvas.addEventListener('pointerup', finishPointer);
     canvas.addEventListener('pointercancel', finishPointer);
     canvas.addEventListener('pointerleave', () => {
-      if (!this.isPointerDown) {
+      if (!this.isPointerDown && !this.isPinching) {
         this.hoveredSpawnId = null;
         this.emitHoverLabel(null);
       }
     });
 
+    // Touch pinch fallback guarded so it never double-applies alongside PointerEvents
+    canvas.addEventListener(
+      'touchstart',
+      (e: TouchEvent) => {
+        if (e.touches.length >= 2 && !this.isPinching) {
+          this.touchPinchActive = true;
+          this.isDragging = true;
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          this.lastTouchPinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        }
+      },
+      { passive: false }
+    );
+    canvas.addEventListener(
+      'touchmove',
+      (e: TouchEvent) => {
+        if (this.touchPinchActive && e.touches.length >= 2 && !this.isPinching) {
+          e.preventDefault();
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          const curDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+          if (this.lastTouchPinchDist > 4 && curDist > 4) {
+            this.setTargetZoomDistance(this.targetDistance * (this.lastTouchPinchDist / curDist), true);
+          }
+          this.lastTouchPinchDist = curDist;
+        }
+      },
+      { passive: false }
+    );
+    canvas.addEventListener(
+      'touchend',
+      (e: TouchEvent) => {
+        if (e.touches.length < 2) {
+          this.touchPinchActive = false;
+          this.lastTouchPinchDist = 0;
+        }
+      },
+      { passive: false }
+    );
+
     canvas.addEventListener(
       'wheel',
       (e: WheelEvent) => {
         e.preventDefault();
-        this.orbitDistance = Math.max(5.5, Math.min(22.0, this.orbitDistance + e.deltaY * 0.012));
+        this.setTargetZoomDistance(this.targetDistance * Math.exp(e.deltaY * 0.0013), true);
       },
       { passive: false }
     );
@@ -2594,15 +3395,16 @@ export class SceneShell {
       this.playerGroup.position.x - hitPoint.x,
       this.playerGroup.position.z - hitPoint.z
     );
-    const stopDist = interaction.type === 'loot' ? 1.4 : 2.1;
+    const stopDist = interaction.type === 'loot' ? 1.4 : interaction.type === 'npc' ? 1.25 : 2.1;
     if (dist > stopDist) {
       const dir = new THREE.Vector3(
         hitPoint.x - this.playerGroup.position.x,
         0,
         hitPoint.z - this.playerGroup.position.z
       ).normalize();
-      const targetX = hitPoint.x - dir.x * (interaction.type === 'loot' ? 0.5 : 1.3);
-      const targetZ = hitPoint.z - dir.z * (interaction.type === 'loot' ? 0.5 : 1.3);
+      const offsetDist = interaction.type === 'loot' ? 0.5 : interaction.type === 'npc' ? 1.05 : 1.3;
+      const targetX = hitPoint.x - dir.x * offsetDist;
+      const targetZ = hitPoint.z - dir.z * offsetDist;
       const waypoints = this.buildRouteWaypoints(targetX, targetZ);
       this.moveWaypoints = waypoints.slice(1);
       this.playerTargetPos.copy(waypoints[0]);
@@ -2696,6 +3498,9 @@ export class SceneShell {
   public syncState(state: GameState): void {
     this.currentCombatStyle = state.combatStyle;
     this.playerCombatLevel = calculateCombatLevel(state.skills);
+    if (state.appearance) {
+      applyPlayerAppearance(this.playerRig, state.appearance);
+    }
 
     const task = state.activeTask;
     let stationKey = 'idle';
@@ -3055,6 +3860,9 @@ export class SceneShell {
       yaw: this.orbitYaw,
       pitch: this.orbitPitch,
       distance: this.orbitDistance,
+      targetDistance: this.targetDistance,
+      focusMode: this.focusMode,
+      lookAtY: this.currentLookAt.y,
       playerX: this.playerGroup.position.x,
       playerZ: this.playerGroup.position.z
     };
@@ -3227,39 +4035,33 @@ export class SceneShell {
       vis.mesh.rotation.y += dt * 0.9;
     }
 
-    // Smooth camera follow (hero framing on courtyard at launch)
-    const desiredCenter =
-      this.currentStationKey === 'idle' && !this.isPlayerWalking && !this.targetedSpawnId
-        ? DEFAULT_IDLE_LOOK.clone()
-        : new THREE.Vector3(
-            this.playerGroup.position.x,
-            getTerrainHeight(this.playerGroup.position.x, this.playerGroup.position.z) + 1.05,
-            this.playerGroup.position.z
-          );
-    this.targetLookAt.lerp(desiredCenter, Math.min(1, dt * 4.2));
-    this.currentLookAt.lerp(this.targetLookAt, Math.min(1, dt * 4.8));
+    // Smooth damped spherical camera follow & zoom-aware ground clearance
+    const orbitDamp = 1 - Math.exp(-dt * 9.5);
+    let yawDiff = this.targetYaw - this.orbitYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.orbitYaw += yawDiff * orbitDamp;
+    this.orbitPitch += (this.targetPitch - this.orbitPitch) * orbitDamp;
+    this.orbitDistance = Math.max(
+      MIN_CAMERA_DISTANCE,
+      Math.min(
+        MAX_CAMERA_DISTANCE,
+        this.orbitDistance + (this.targetDistance - this.orbitDistance) * orbitDamp
+      )
+    );
 
-    const desiredCamPos = this.computeOrbitCameraPos(
+    const desiredCenter = this.computeDesiredLookAt(this.orbitDistance);
+    const lookDamp = 1 - Math.exp(-dt * 8.0);
+    this.targetLookAt.lerp(desiredCenter, lookDamp);
+    this.currentLookAt.lerp(this.targetLookAt, 1 - Math.exp(-dt * 9.2));
+
+    const desiredCamPos = this.computeSafeCameraPos(
       this.currentLookAt,
       this.orbitYaw,
       this.orbitPitch,
       this.orbitDistance
     );
-    // Prevent camera from clipping behind/inside southern or flanking hills along sightline
-    desiredCamPos.y = Math.max(
-      desiredCamPos.y,
-      getTerrainHeight(desiredCamPos.x, desiredCamPos.z) + 2.2
-    );
-    for (const frac of [0.25, 0.5, 0.75]) {
-      const sx = this.currentLookAt.x + (desiredCamPos.x - this.currentLookAt.x) * frac;
-      const sz = this.currentLookAt.z + (desiredCamPos.z - this.currentLookAt.z) * frac;
-      const sy = this.currentLookAt.y + (desiredCamPos.y - this.currentLookAt.y) * frac;
-      const minClear = getTerrainHeight(sx, sz) + 1.6;
-      if (sy < minClear) {
-        desiredCamPos.y += (minClear - sy) / frac;
-      }
-    }
-    this.camera.position.lerp(desiredCamPos, Math.min(1, dt * 5.2));
+    this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-dt * 11.0));
     this.camera.lookAt(this.currentLookAt);
 
     // Warm flickering lights, layered hearth flame tongues, torches & glow halos
@@ -3281,9 +4083,35 @@ export class SceneShell {
       this.torchFlames[i].scale.y = 0.88 + Math.sin(this.animTime * 14 + i * 2) * 0.18;
       this.torchFlames[i].rotation.y += dt * 1.4;
     }
+    const isCloseupFocus = this.focusMode === 'npc_dialogue' || this.focusMode === 'character_creation';
+    const isNearCloseSightline = (pt: THREE.Vector3, maxPerpDist: number): boolean => {
+      const camDist = pt.distanceTo(this.camera.position);
+      if (camDist < 2.9) return true;
+      if (!isCloseupFocus) return false;
+      const abX = this.currentLookAt.x - this.camera.position.x;
+      const abZ = this.currentLookAt.z - this.camera.position.z;
+      const lenSq = abX * abX + abZ * abZ;
+      if (lenSq < 0.001) return false;
+      const t = ((pt.x - this.camera.position.x) * abX + (pt.z - this.camera.position.z) * abZ) / lenSq;
+      if (t <= 0.05 || t >= 0.98) return false;
+      const projX = this.camera.position.x + abX * t;
+      const projZ = this.camera.position.z + abZ * t;
+      return Math.hypot(pt.x - projX, pt.z - projZ) < maxPerpDist;
+    };
+
+    for (let i = 0; i < this.lanternGroups.length; i++) {
+      const lg = this.lanternGroups[i];
+      const lp = this.lanternPositions[i];
+      lg.visible = lp ? !isNearCloseSightline(lp, 1.05) : true;
+    }
+
     for (const h of this.glowHalos) {
-      const pulse = 0.92 + Math.sin(this.animTime * 6.5 + h.phase) * 0.09;
-      h.sprite.scale.set(h.baseScale * pulse, h.baseScale * pulse, 1);
+      const hideHalo = isNearCloseSightline(h.sprite.position, 1.25);
+      h.sprite.visible = !hideHalo;
+      if (!hideHalo) {
+        const pulse = 0.92 + Math.sin(this.animTime * 6.5 + h.phase) * 0.09;
+        h.sprite.scale.set(h.baseScale * pulse, h.baseScale * pulse, 1);
+      }
     }
 
     this.forgeLight.intensity = 3.6 * (0.9 + Math.cos(this.animTime * 8.2) * 0.1);

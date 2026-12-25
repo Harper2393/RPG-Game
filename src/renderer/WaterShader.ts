@@ -125,9 +125,9 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     // Warm golden Blinn-Phong sun specular track
     vec3 halfVec = normalize(sunDir + viewDir);
     float specAngle = max(dot(norm, halfVec), 0.0);
-    float spec = pow(specAngle, 48.0);
-    float specBroad = pow(specAngle, 12.0);
-    vec3 specular = uSunColor * (spec * 1.18 + specBroad * 0.14);
+    float spec = pow(specAngle, 42.0);
+    float specBroad = pow(specAngle, 10.0);
+    vec3 specular = uSunColor * (spec * 1.38 + specBroad * 0.19);
 
     // Wave-crest foam + gentle animated elliptical shoreline foam ring
     float crestFoam = smoothstep(0.045, 0.105, vElevation) * 0.55;
@@ -177,8 +177,8 @@ export class WaterMesh extends THREE.Mesh {
         uFoamColor: { value: new THREE.Color(options.foamColor ?? '#d4f1f4') },
         uSunColor: { value: new THREE.Color(options.sunColor ?? '#ffd28a') },
         uTwilightColor: { value: new THREE.Color(options.twilightColor ?? '#4c3b78') },
-        uFogColor: { value: new THREE.Color(options.fogColor ?? '#281e2d') },
-        uFogDensity: { value: options.fogDensity ?? 0.024 },
+        uFogColor: { value: new THREE.Color(options.fogColor ?? '#382733') },
+        uFogDensity: { value: options.fogDensity ?? 0.0175 },
         uSunDirection: { value: resolvedSunDir },
         uNormalMap: { value: options.normalMap ?? getDefaultFlatNormal() },
         uHasNormalMap: { value: options.normalMap ? 1.0 : 0.0 }

@@ -24,6 +24,7 @@ import {
   EQUIPMENT_SLOTS,
   EquipmentSlot,
   GameState,
+  HeadgearStyle,
   SpellId,
   StorageLike
 } from '../engine/types';
@@ -32,6 +33,7 @@ import { isPortraitViewport } from '../platform/orientation';
 
 export type RightPanelTab = 'combat' | 'inventory' | 'skills' | 'quests' | 'equipment';
 export type ArtisanSubTab = 'cooking' | 'smithing' | 'crafting';
+export type HudCameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
 
 export interface HudOptions {
   root: HTMLElement;
@@ -40,6 +42,7 @@ export interface HudOptions {
   onStateSync?: (state: GameState) => void;
   stageMount?: (stageEl: HTMLElement) => void;
   onRunToggle?: (enabled: boolean) => void;
+  onCameraFocusChange?: (mode: HudCameraFocusMode, npcId?: string) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -152,6 +155,7 @@ export class HudController {
   private readonly storage: StorageLike;
   private readonly onStateSync?: (state: GameState) => void;
   private readonly onRunToggle?: (enabled: boolean) => void;
+  private readonly onCameraFocusChange?: (mode: HudCameraFocusMode, npcId?: string) => void;
 
   private activeRightTab: RightPanelTab = 'inventory';
   private isDrawerOpen = false;
@@ -164,6 +168,9 @@ export class HudController {
   private activeDialogue: DialogueView | null = null;
   private activeStationModal: ArtisanSubTab | null = null;
   private isShopModalOpen = false;
+  private isCharacterCreationOpen = false;
+  private draftHeroName = '';
+  private charCreateNote = '';
 
   private statusMessage = '';
   private stageHint: string | null = null;
@@ -194,6 +201,8 @@ export class HudController {
     this.storage = options.storage;
     this.onStateSync = options.onStateSync;
     this.onRunToggle = options.onRunToggle;
+    this.onCameraFocusChange = options.onCameraFocusChange;
+    this.draftHeroName = this.engine.state.playerName;
     this.lastKillTotal = this.getKillTotal(this.engine.state);
     this.lastAutoSaveTick = this.engine.state.tickCount;
 
@@ -420,6 +429,55 @@ export class HudController {
           }
           break;
         }
+        case 'open-char-create':
+          this.openCharacterCreation();
+          break;
+        case 'set-headgear': {
+          const headgear = target.getAttribute('data-id') as HeadgearStyle | null;
+          if (headgear) {
+            this.captureDraftHeroName();
+            this.engine.setAppearance({ headgear });
+            this.renderModal();
+          }
+          break;
+        }
+        case 'set-tunic': {
+          const tunicColor = target.getAttribute('data-id');
+          if (tunicColor) {
+            this.captureDraftHeroName();
+            this.engine.setAppearance({ tunicColor });
+            this.renderModal();
+          }
+          break;
+        }
+        case 'set-cape': {
+          const capeColor = target.getAttribute('data-id');
+          if (capeColor) {
+            this.captureDraftHeroName();
+            this.engine.setAppearance({ capeColor });
+            this.renderModal();
+          }
+          break;
+        }
+        case 'save-char-create': {
+          const input = this.root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement | null;
+          const val = input ? input.value : this.draftHeroName;
+          const res = this.engine.setPlayerName(val);
+          if (!res.ok) {
+            this.draftHeroName = val;
+            this.charCreateNote = res.reason ?? 'Enter a valid name.';
+            this.renderModal();
+            break;
+          }
+          this.draftHeroName = res.playerName;
+          this.charCreateNote = '';
+          this.isCharacterCreationOpen = false;
+          this.handleSave(true);
+          this.renderTopLeftOrbs(false);
+          this.renderModal();
+          this.onCameraFocusChange?.('gameplay');
+          break;
+        }
         case 'dialogue-choice': {
           const choiceId = target.getAttribute('data-id');
           if (choiceId && this.activeDialogue) {
@@ -431,15 +489,25 @@ export class HudController {
             this.activeDialogue = res.closed ? null : res.nextView;
             this.handleSave(true);
             this.renderModal();
+            if (res.closed) {
+              this.onCameraFocusChange?.('gameplay');
+            }
           }
           break;
         }
-        case 'close-modal':
+        case 'close-modal': {
+          const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
           this.activeDialogue = null;
           this.activeStationModal = null;
           this.isShopModalOpen = false;
+          this.isCharacterCreationOpen = false;
+          this.charCreateNote = '';
           this.renderModal();
+          if (hadFocus) {
+            this.onCameraFocusChange?.('gameplay');
+          }
           break;
+        }
         case 'select-slot': {
           const idx = Number(target.getAttribute('data-slot'));
           if (Number.isInteger(idx) && this.engine.state.inventory[idx]) {
@@ -521,9 +589,13 @@ export class HudController {
     const res = loadGame(this.storage);
     this.engine.replaceState(res.state);
     this.selectedInventorySlot = null;
+    const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
     this.activeDialogue = null;
     this.activeStationModal = null;
     this.isShopModalOpen = false;
+    this.isCharacterCreationOpen = false;
+    this.charCreateNote = '';
+    this.draftHeroName = res.state.playerName;
     this.lastKillTotal = this.getKillTotal(res.state);
     this.lastAutoSaveTick = res.state.tickCount;
     this.statusMessage = res.ok
@@ -533,6 +605,7 @@ export class HudController {
         : 'No save found';
     this.saveBadgeEl.textContent = this.statusMessage;
     this.renderModal();
+    if (hadFocus) this.onCameraFocusChange?.('gameplay');
     return res.ok;
   }
 
@@ -540,14 +613,19 @@ export class HudController {
     const fresh = resetSave(this.storage);
     this.engine.replaceState(fresh);
     this.selectedInventorySlot = null;
+    const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
     this.activeDialogue = null;
     this.activeStationModal = null;
     this.isShopModalOpen = false;
+    this.isCharacterCreationOpen = false;
+    this.charCreateNote = '';
+    this.draftHeroName = fresh.playerName;
     this.lastKillTotal = 0;
     this.lastAutoSaveTick = 0;
     this.statusMessage = 'Reset';
     this.saveBadgeEl.textContent = this.statusMessage;
     this.renderModal();
+    if (hadFocus) this.onCameraFocusChange?.('gameplay');
   }
 
   private handleEngineUpdate(state: GameState): void {
@@ -631,7 +709,7 @@ export class HudController {
           </button>
 
           <div class="mini-stat-stack">
-            <span class="mini-pill" data-role="combat-level">Cmb <strong data-role="combat-level-val">${combatLevel}</strong></span>
+            <button type="button" class="mini-pill hero-name-btn" data-action="open-char-create" data-role="hero-name-btn" title="Customize Hero &amp; Name"><span data-role="hero-name-val">${escapeHtml(state.playerName)}</span> · <span data-role="combat-level">Cmb <strong data-role="combat-level-val">${combatLevel}</strong></span></button>
             <span class="mini-pill gold-pill" data-role="gold-display">${ICON_COIN}<strong data-role="gold-val">${gold}</strong></span>
           </div>
         </div>
@@ -657,6 +735,8 @@ export class HudController {
     }
     const rVal = this.topLeftEl.querySelector('[data-role="run-val"]');
     if (rVal) rVal.textContent = this.isRunEnabled ? '100%' : 'WLK';
+    const heroNameEl = this.topLeftEl.querySelector('[data-role="hero-name-val"]');
+    if (heroNameEl) heroNameEl.textContent = state.playerName;
     const cmbVal = this.topLeftEl.querySelector('[data-role="combat-level-val"]');
     if (cmbVal) cmbVal.textContent = String(combatLevel);
     const goldVal = this.topLeftEl.querySelector('[data-role="gold-val"]');
@@ -989,6 +1069,7 @@ export class HudController {
 
     this.rightBodyEl.innerHTML = `
       <div data-panel="equipment">
+        <button type="button" class="btn-primary char-create-open-btn" data-action="open-char-create">Customize Hero</button>
         <div class="equipment-grid">${slotCards}</div>
         <div class="bonuses-box">
           <div class="bonuses-heading">Combat Bonuses</div>
@@ -1008,7 +1089,71 @@ export class HudController {
     `;
   }
 
+  private captureDraftHeroName(): void {
+    const input = this.root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement | null;
+    if (input) {
+      this.draftHeroName = input.value;
+    }
+  }
+
   private renderModal(): void {
+    this.hudRoot.classList.toggle('is-char-create-open', this.isCharacterCreationOpen);
+    this.hudRoot.classList.toggle('is-dialogue-open', this.activeDialogue !== null);
+    if (this.isCharacterCreationOpen) {
+      const app = this.engine.state.appearance;
+      const headButtons = (
+        [
+          { id: 'hood', label: 'Hood' },
+          { id: 'helm', label: 'Helm' },
+          { id: 'hair', label: 'Hair' }
+        ] as const
+      )
+        .map(
+          (h) =>
+            `<button type="button" class="drawer-chip ${app.headgear === h.id ? 'is-active' : ''}" data-action="set-headgear" data-id="${h.id}">${h.label}</button>`
+        )
+        .join('');
+      const tunicSwatches = ['#2d5a36', '#244c8a', '#7f2329', '#343246']
+        .map(
+          (hex) =>
+            `<button type="button" class="swatch-btn ${app.tunicColor.toLowerCase() === hex ? 'is-active' : ''}" data-action="set-tunic" data-id="${hex}" style="background:${hex}" aria-label="Tunic ${hex}"></button>`
+        )
+        .join('');
+      const capeSwatches = ['#7c1d26', '#262338', '#26452c', '#855d1e']
+        .map(
+          (hex) =>
+            `<button type="button" class="swatch-btn ${app.capeColor.toLowerCase() === hex ? 'is-active' : ''}" data-action="set-cape" data-id="${hex}" style="background:${hex}" aria-label="Cape ${hex}"></button>`
+        )
+        .join('');
+      const noteHtml = this.charCreateNote
+        ? `<div class="char-create-note" data-role="char-create-note">${escapeHtml(this.charCreateNote)}</div>`
+        : '';
+
+      this.modalHostEl.innerHTML = `
+        <div class="modal-backdrop is-char-create" role="dialog" aria-modal="false" aria-label="Hero Creator">
+          <div class="char-create-card" data-role="char-create-modal">
+            <div class="dialogue-header">
+              <span class="dialogue-speaker">Hero Creator</span>
+              <button type="button" class="btn-util" data-action="close-modal">Close</button>
+            </div>
+            <div class="dialogue-body">
+              <label class="section-cap" for="hero-name-input">Hero Name</label>
+              <input id="hero-name-input" type="text" class="hero-name-input" data-role="hero-name-input" value="${escapeHtml(this.draftHeroName)}" maxlength="20" aria-label="Hero Name" />
+              ${noteHtml}
+              <div class="section-cap">Headgear</div>
+              <div class="modal-subtabs">${headButtons}</div>
+              <div class="section-cap">Tunic Dye</div>
+              <div class="swatch-row">${tunicSwatches}</div>
+              <div class="section-cap">Cloak Dye</div>
+              <div class="swatch-row">${capeSwatches}</div>
+              <button type="button" class="btn-primary char-confirm-btn" data-action="save-char-create">Confirm Hero</button>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     if (this.activeDialogue) {
       const view = this.activeDialogue;
       const choicesHtml = view.choices
@@ -1018,7 +1163,7 @@ export class HudController {
         )
         .join('');
       this.modalHostEl.innerHTML = `
-        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(view.node.speaker)} dialogue">
+        <div class="modal-backdrop is-dialogue" role="dialog" aria-modal="true" aria-label="${escapeHtml(view.node.speaker)} dialogue">
           <div class="dialogue-modal">
             <div class="dialogue-header">
               <span class="dialogue-speaker">${escapeHtml(view.node.speaker)}</span>
@@ -1128,18 +1273,36 @@ export class HudController {
     this.modalHostEl.innerHTML = '';
   }
 
+  public openCharacterCreation(): void {
+    this.activeDialogue = null;
+    this.activeStationModal = null;
+    this.isShopModalOpen = false;
+    this.isCharacterCreationOpen = true;
+    this.draftHeroName = this.engine.state.playerName;
+    this.charCreateNote = '';
+    this.onCameraFocusChange?.('character_creation');
+    this.renderModal();
+  }
+
   public openNpcDialogue(npcId: string): void {
     this.activeStationModal = null;
     this.isShopModalOpen = false;
+    this.isCharacterCreationOpen = false;
+    this.charCreateNote = '';
     this.activeDialogue = this.engine.openDialogue(npcId);
+    this.onCameraFocusChange?.('npc_dialogue', npcId);
     this.renderModal();
   }
 
   public openStationModal(sub: ArtisanSubTab): void {
+    const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
     this.activeDialogue = null;
     this.isShopModalOpen = false;
+    this.isCharacterCreationOpen = false;
+    this.charCreateNote = '';
     this.activeStationModal = sub;
     this.renderModal();
+    if (hadFocus) this.onCameraFocusChange?.('gameplay');
   }
 
   public openArtisanTab(sub: ArtisanSubTab): void {
@@ -1147,11 +1310,15 @@ export class HudController {
   }
 
   public openTownShop(shopId: string): void {
+    const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
     this.activeDialogue = null;
     this.activeStationModal = null;
+    this.isCharacterCreationOpen = false;
+    this.charCreateNote = '';
     this.isShopModalOpen = true;
     this.selectedShopId = shopId;
     this.renderModal();
+    if (hadFocus) this.onCameraFocusChange?.('gameplay');
   }
 
   public setStageHint(text: string | null): void {

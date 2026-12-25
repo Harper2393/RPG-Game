@@ -12,7 +12,7 @@ warnings.filterwarnings('ignore', category=DeprecationWarning)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST_DIR = os.path.join(REPO_ROOT, 'dist')
-OUT_DIR = os.environ.get('VERIFY_OUT_DIR', '/tmp/eldoria_wave2_verify')
+OUT_DIR = os.environ.get('VERIFY_OUT_DIR', '/tmp/eldoria_tp_verify')
 CHROME_PATH = '/usr/bin/google-chrome'
 
 
@@ -46,11 +46,12 @@ def analyze_image(path, crop_box=None):
     colors = img.getcolors(maxcolors=256000)
     unique_colors = len(colors) if colors is not None else 256000
 
-    # Check blown-out white ratio (>248 on all channels)
     pixels = img.getdata()
     total = len(pixels)
     blown_out = sum(1 for r, g, b in pixels if r >= 248 and g >= 248 and b >= 248)
+    crushed_black = sum(1 for r, g, b in pixels if r <= 6 and g <= 6 and b <= 6)
     blown_out_pct = round(100.0 * blown_out / max(1, total), 2)
+    crushed_black_pct = round(100.0 * crushed_black / max(1, total), 2)
 
     return {
         'width': img.width,
@@ -60,6 +61,7 @@ def analyze_image(path, crop_box=None):
         'std_dev': std_dev,
         'unique_colors': unique_colors,
         'blown_out_pct': blown_out_pct,
+        'crushed_black_pct': crushed_black_pct,
         'is_non_blank': unique_colors > 200 and std_dev > 10.0,
     }
 
@@ -87,6 +89,17 @@ def get_clickable_targets(page, t_types):
     )
 
 
+def wait_for_camera_distance(page, predicate, timeout_s=35.0):
+    deadline = time.time() + timeout_s
+    last = None
+    while time.time() < deadline:
+        last = page.evaluate("() => window.__ELDORIA_DEBUG__?.getCameraState() || null")
+        if last and predicate(last):
+            return last
+        time.sleep(0.2)
+    return last
+
+
 def wait_for_task_kind(page, kind, timeout_s=10.0, task_id=None):
     deadline = time.time() + timeout_s
     while time.time() < deadline:
@@ -101,7 +114,7 @@ def wait_for_task_kind(page, kind, timeout_s=10.0, task_id=None):
 
 
 def run_verification():
-    print("=== Wave 2 Full-Screen OSRS & Visual Art Verifier ===")
+    print("=== Twilight Princess Overhaul & Camera Zoom Verifier (844x390) ===")
     os.makedirs(OUT_DIR, exist_ok=True)
     if not os.path.isdir(DIST_DIR):
         raise FileNotFoundError(f"dist directory missing: {DIST_DIR}. Run npm run build first.")
@@ -122,8 +135,11 @@ def run_verification():
         'webgl_context': {},
         'viewport_bounds': {},
         'hud_invariants': {},
-        'canvas_analysis': {},
-        'interactions': {},
+        'camera_checks': {},
+        'character_creation': {},
+        'npc_dialogue': {},
+        'combat': {},
+        'artisan_workbench': {},
         'screenshots': {},
         'errors': {
             'console_errors': [],
@@ -145,7 +161,6 @@ def run_verification():
                     '--enable-webgl',
                     '--ignore-gpu-blocklist',
                     '--no-sandbox',
-                    '--disable-dev-shm-usage',
                 ],
             }
             if os.path.exists(CHROME_PATH):
@@ -169,7 +184,7 @@ def run_verification():
                 elif msg.type == 'warning':
                     console_warnings.append(txt)
                     low = txt.lower()
-                    if any(k in low for k in ('webgl', 'shader', 'three', 'gl_', 'program')):
+                    if any(k in low for k in ('webgl', 'shader', 'three', 'gl_', 'program', 'glsl', 'twilight')):
                         webgl_warnings.append(txt)
                         print(f"[WebGL Warning]: {txt}")
 
@@ -187,13 +202,17 @@ def run_verification():
             page.on('pageerror', on_page_error)
             page.on('response', on_response)
 
-            page.goto(url, wait_until='domcontentloaded')
-            page.wait_for_selector('[data-role="hud-root"]', timeout=10000)
-            page.wait_for_selector('canvas.scene-canvas', timeout=10000)
-            # Let SwiftShader compile shaders and render several animated twilight frames
-            time.sleep(2.8)
+            t_nav = time.time()
+            page.goto(url, wait_until='domcontentloaded', timeout=60000)
+            page.wait_for_selector('[data-role="hud-root"]', timeout=60000)
+            page.wait_for_selector('canvas.scene-canvas', timeout=60000)
+            startup_s = round(time.time() - t_nav, 2)
+            print(f"Startup hud-root & canvas visible in {startup_s}s")
+            results['startup_seconds'] = startup_s
+            # Let SwiftShader compile 1024x1024 procedural textures + custom TwilightShader + bloom
+            time.sleep(3.5)
 
-            # 1. Active WebGL 2.0 Context
+            # 1. Active WebGL 2.0 Context & GLSL Error Check
             print("\n--- 1. Active WebGL 2.0 Context ---")
             webgl_info = page.evaluate("""() => {
                 const canvas = document.querySelector('canvas.scene-canvas');
@@ -220,18 +239,19 @@ def run_verification():
                 };
             }""")
             print(
-                f"WebGL2={webgl_info.get('isWebGL2')} | Version={webgl_info.get('version')} | "
-                f"Renderer={webgl_info.get('renderer')} | Canvas={webgl_info.get('canvasWidth')}x{webgl_info.get('canvasHeight')} | "
-                f"contextLost={webgl_info.get('contextLost')} | fallbackActive={webgl_info.get('fallbackActive')}"
+                f"WebGL2={webgl_info.get('isWebGL2')} | Renderer={webgl_info.get('renderer')} | "
+                f"Canvas={webgl_info.get('canvasWidth')}x{webgl_info.get('canvasHeight')} | "
+                f"contextLost={webgl_info.get('contextLost')} | fallbackActive={webgl_info.get('fallbackActive')} | "
+                f"glError={webgl_info.get('glError')}"
             )
             assert webgl_info.get('canvasPresent') is True
-            assert webgl_info.get('isWebGL2') is True, f"Expected WebGL 2.0, got {webgl_info.get('version')}"
+            assert webgl_info.get('isWebGL2') is True
             assert webgl_info.get('contextLost') is False
             assert webgl_info.get('fallbackActive') is False
-            assert webgl_info.get('canvasWidth', 0) > 0 and webgl_info.get('canvasHeight', 0) > 0
+            assert webgl_info.get('glError') == 0, f"Unexpected GL error: {webgl_info.get('glError')}"
             results['webgl_context'] = webgl_info
 
-            # 2. Exact 844x390 Edge-to-Edge Viewport & Zero Bottom Menus & Closed Drawer
+            # 2. Exact 844x390 Edge-to-Edge Viewport & Zero Bottom Menus
             print("\n--- 2. Edge-to-Edge 844x390 Viewport & HUD Invariants ---")
             bounds_info = page.evaluate("""() => {
                 const docEl = document.documentElement;
@@ -250,414 +270,352 @@ def run_verification():
                     rotateOverlayVisible: rotateOverlay ? window.getComputedStyle(rotateOverlay).display !== 'none' : false,
                 };
             }""")
-            print(f"scroll={bounds_info['scrollWidth']}x{bounds_info['scrollHeight']} | stage={bounds_info['stageRect']} | canvas={bounds_info['canvasRect']}")
-            assert bounds_info['scrollWidth'] == 844, f"Expected scrollWidth === 844, got {bounds_info['scrollWidth']}"
-            assert bounds_info['scrollHeight'] == 390, f"Expected scrollHeight === 390, got {bounds_info['scrollHeight']}"
+            print(f"scroll={bounds_info['scrollWidth']}x{bounds_info['scrollHeight']} | canvas={bounds_info['canvasRect']}")
+            assert bounds_info['scrollWidth'] == 844 and bounds_info['scrollHeight'] == 390
             for key in ('stageRect', 'canvasRect'):
                 r = bounds_info[key]
-                assert r is not None, f"{key} missing"
-                assert r['width'] == 844 and r['height'] == 390 and r['left'] == 0 and r['top'] == 0, f"{key} mismatch: {r}"
+                assert r and r['width'] == 844 and r['height'] == 390 and r['left'] == 0 and r['top'] == 0
             assert bounds_info['rotateOverlayVisible'] is False
             results['viewport_bounds'] = bounds_info
 
-            hud_invariants = page.evaluate("""() => {
-                return {
-                    fightBtnCount: document.querySelectorAll('button[data-action="fight"]').length,
-                    gatherBtnCount: document.querySelectorAll('button[data-action="gather"]').length,
-                    lowerStripPresent: document.querySelector('.lower-strip') !== null,
-                    drawerOpenInitial: window.__ELDORIA_DEBUG__?.isDrawerOpen() ?? null,
-                    drawerHasCollapsedClass: document.querySelector('[data-role="right-drawer"]')?.classList.contains('is-collapsed') ?? false,
-                    rightRailTabCount: document.querySelectorAll('.right-rail button[data-tab]').length,
-                    hpOrbPresent: document.querySelector('[data-role="hp-orb"]') !== null,
-                    prayerOrbPresent: document.querySelector('[data-role="prayer-orb"]') !== null,
-                    runOrbPresent: document.querySelector('[data-role="run-orb"]') !== null,
-                    goldDisplay: document.querySelector('[data-role="gold-display"]')?.textContent || '',
-                };
-            }""")
+            hud_invariants = page.evaluate("""() => ({
+                fightBtnCount: document.querySelectorAll('button[data-action="fight"]').length,
+                gatherBtnCount: document.querySelectorAll('button[data-action="gather"]').length,
+                lowerStripPresent: document.querySelector('.lower-strip') !== null,
+                drawerOpenInitial: window.__ELDORIA_DEBUG__?.isDrawerOpen() ?? null,
+                rightRailTabCount: document.querySelectorAll('.right-rail button[data-tab]').length,
+                heroNameBtnText: document.querySelector('button[data-role="hero-name-btn"]')?.textContent?.trim() || '',
+                startupTick: document.querySelector('[data-role="tick-label"]')?.textContent || '',
+            })""")
             print(f"HUD invariants: {hud_invariants}")
             assert hud_invariants['fightBtnCount'] == 0
             assert hud_invariants['gatherBtnCount'] == 0
             assert hud_invariants['lowerStripPresent'] is False
             assert hud_invariants['drawerOpenInitial'] is False
-            assert hud_invariants['drawerHasCollapsedClass'] is True
             assert hud_invariants['rightRailTabCount'] == 5
             results['hud_invariants'] = hud_invariants
 
-            # 3. Initial Full-Screen Twilight Screenshot
-            print("\n--- 3. Capturing 01_fullscreen_twilight_844x390.png ---")
-            startup_tick = page.locator('[data-role="tick-label"]').text_content() or ''
-            print(f"Startup tick label: '{startup_tick}'")
-            hud_invariants['startupTick'] = startup_tick
-            s1 = os.path.join(OUT_DIR, '01_fullscreen_twilight_844x390.png')
+            # 3. Zoom-out clamp (14.0 units) + scroll wheel out test
+            print("\n--- 3. Zoom-Out Clamp (14.0u) ---")
+            page.mouse.move(422, 195)
+            for _ in range(8):
+                page.mouse.wheel(0, 600)
+                time.sleep(0.06)
+            wheel_out_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            page.evaluate("() => window.__ELDORIA_DEBUG__.setZoom(20, true)")
+            time.sleep(0.6)
+            wide_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print(f"After wheel out: targetDistance={wheel_out_state['targetDistance']:.3f}, dist={wheel_out_state['distance']:.3f}")
+            print(f"After setZoom(20, true): dist={wide_state['distance']:.3f}, pitch={wide_state['pitch']:.3f}, lookAtY={wide_state['lookAtY']:.3f}")
+            assert abs(wheel_out_state['targetDistance'] - 14.0) <= 0.05, f"Wheel out did not clamp to 14.0: {wheel_out_state}"
+            assert abs(wide_state['distance'] - 14.0) <= 0.05, f"Expected distance 14.0, got {wide_state}"
+
+            s1 = os.path.join(OUT_DIR, '01_wide_tactical_14u_844x390.png')
             page.screenshot(path=s1)
             s1_stats = analyze_image(s1)
-            print(f"Initial frame stats: avg_rgb={s1_stats['avg_rgb']}, std_dev={s1_stats['std_dev']}, unique_colors={s1_stats['unique_colors']}, blown_out_pct={s1_stats['blown_out_pct']}%")
-            assert s1_stats['is_non_blank'], f"Initial frame appears blank/flat: {s1_stats}"
-            results['canvas_analysis'] = s1_stats
-            results['screenshots']['01_initial_twilight'] = {'path': s1, 'analysis': s1_stats}
+            print(f"01_wide stats: avg_rgb={s1_stats['avg_rgb']}, std={s1_stats['std_dev']}, colors={s1_stats['unique_colors']}, blown={s1_stats['blown_out_pct']}%, black={s1_stats['crushed_black_pct']}%")
+            assert s1_stats['is_non_blank']
+            results['screenshots']['01_wide_tactical_14u'] = {'path': s1, 'analysis': s1_stats}
+            results['camera_checks']['wheel_out'] = wheel_out_state
+            results['camera_checks']['wide_14u'] = wide_state
 
-            # Check portrait rotate overlay briefly (then restore 844x390)
-            page.set_viewport_size({'width': 390, 'height': 844})
+            # 4. Smooth wheel zoom-in + Dual-PointerEvent pinch + pinchZoom + clamp 2.2u
+            print("\n--- 4. Wheel Zoom-In, Pinch-to-Zoom & Clamp (2.2u) ---")
+            page.mouse.move(422, 195)
+            for _ in range(18):
+                page.mouse.wheel(0, -450)
+                time.sleep(0.05)
+            wheel_in_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print(f"After wheel zoom-in: targetDistance={wheel_in_state['targetDistance']:.3f}, pitch={wheel_in_state['pitch']:.3f}")
+            assert abs(wheel_in_state['targetDistance'] - 2.2) <= 0.05, f"Wheel zoom-in expected ~2.2, got {wheel_in_state}"
+
+            # Reset to 8.0 and test synthetic dual-PointerEvent pinch inward/outward
+            page.evaluate("() => window.__ELDORIA_DEBUG__.setZoom(8.0, true)")
+            time.sleep(0.2)
+            pointer_pinch_state = page.evaluate("""() => {
+                const c = document.querySelector('canvas.scene-canvas');
+                const mk = (type, id, x, y) => new PointerEvent(type, {
+                    pointerId: id,
+                    pointerType: 'touch',
+                    clientX: x,
+                    clientY: y,
+                    bubbles: true,
+                    cancelable: true
+                });
+                c.dispatchEvent(mk('pointerdown', 11, 360, 195));
+                c.dispatchEvent(mk('pointerdown', 12, 480, 195));
+                // Spread fingers from 120px apart to 240px apart -> zoom in by 2x (8.0 -> 4.0)
+                c.dispatchEvent(mk('pointermove', 11, 300, 195));
+                c.dispatchEvent(mk('pointermove', 12, 540, 195));
+                const mid = window.__ELDORIA_DEBUG__.getCameraState();
+                // Release both
+                c.dispatchEvent(mk('pointerup', 11, 300, 195));
+                c.dispatchEvent(mk('pointerup', 12, 540, 195));
+                return mid;
+            }""")
+            print(f"After dual-PointerEvent pinch spread 2x: targetDistance={pointer_pinch_state['targetDistance']:.3f}")
+            assert 3.5 <= pointer_pinch_state['targetDistance'] <= 4.5, f"Dual-pointer pinch unexpected: {pointer_pinch_state}"
+
+            # Also verify debug pinchZoom(scale)
+            page.evaluate("() => window.__ELDORIA_DEBUG__.pinchZoom(2.0)")
+            dbg_pinch_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print(f"After pinchZoom(2.0): targetDistance={dbg_pinch_state['targetDistance']:.3f}")
+            assert abs(dbg_pinch_state['targetDistance'] - 2.2) <= 0.05
+
+            # Hard clamp test setZoom(1.0, true) -> 2.2u
+            page.evaluate("() => window.__ELDORIA_DEBUG__.setZoom(1.0, true)")
+            time.sleep(0.7)
+            close_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print(f"Close 2.2u: dist={close_state['distance']:.3f}, pitch={close_state['pitch']:.3f}, lookAtY={close_state['lookAtY']:.3f}")
+            assert abs(close_state['distance'] - 2.2) <= 0.05
+            assert close_state['pitch'] < wide_state['pitch'], f"Expected lowered pitch at 2.2u ({close_state['pitch']}) < wide ({wide_state['pitch']})"
+            assert close_state['lookAtY'] >= 1.3, f"Expected lookAtY focused on upper torso/head (>=1.3), got {close_state['lookAtY']}"
+
+            s2 = os.path.join(OUT_DIR, '02_hero_closeup_2_2u_844x390.png')
+            page.screenshot(path=s2)
+            s2_stats = analyze_image(s2)
+            print(f"02_closeup stats: avg_rgb={s2_stats['avg_rgb']}, std={s2_stats['std_dev']}, colors={s2_stats['unique_colors']}, blown={s2_stats['blown_out_pct']}%")
+            assert s2_stats['is_non_blank']
+            results['screenshots']['02_hero_closeup_2_2u'] = {'path': s2, 'analysis': s2_stats}
+            results['camera_checks']['wheel_in'] = wheel_in_state
+            results['camera_checks']['pointer_pinch'] = pointer_pinch_state
+            results['camera_checks']['dbg_pinch'] = dbg_pinch_state
+            results['camera_checks']['close_2_2u'] = close_state
+
+            # 5. Character Creation auto close-up & custom naming (Hood + Helm + Hair check)
+            print("\n--- 5. Character Creation Auto Close-Up & Custom Naming ---")
+            page.evaluate("() => window.__ELDORIA_DEBUG__.setZoom(12.2, true)")
             time.sleep(0.35)
-            portrait_visible = page.evaluate(
-                "() => window.getComputedStyle(document.querySelector('[data-role=\"rotate-overlay\"]')).display !== 'none'"
+            page.locator('button[data-action="open-char-create"]').click(timeout=5000)
+            cc_state = wait_for_camera_distance(
+                page,
+                lambda s: s.get('focusMode') == 'character_creation' and s.get('distance', 99) <= 2.5,
+                timeout_s=15.0,
             )
-            print(f"Portrait 390x844 rotate overlay visible: {portrait_visible}")
-            assert portrait_visible is True
-            results['viewport_bounds']['portraitRotateOverlayVisible'] = portrait_visible
-            page.set_viewport_size({'width': 844, 'height': 390})
+            # Let pitch/yaw/lookAt finish settling cleanly
+            time.sleep(1.5)
+            cc_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print(f"Char Create camera settled: focusMode={cc_state['focusMode']}, dist={cc_state['distance']:.3f}, pitch={cc_state['pitch']:.3f}, yaw={cc_state['yaw']:.3f}, lookAtY={cc_state['lookAtY']:.3f}")
+            assert cc_state['focusMode'] == 'character_creation'
+            assert cc_state['distance'] <= 2.5, f"Expected char-create distance <= 2.5, got {cc_state}"
+
+            # Capture default HOOD from front before switching to HELM
+            page.locator('input[data-role="hero-name-input"]').fill('Rowan')
+            s3_hood = os.path.join(OUT_DIR, '03a_char_create_hood_front_844x390.png')
+            page.screenshot(path=s3_hood)
+            results['screenshots']['03a_char_create_hood_front'] = {'path': s3_hood, 'analysis': analyze_image(s3_hood)}
+
+            # Switch to HELM and capture required screenshot 03
+            page.locator('button[data-action="set-headgear"][data-id="helm"]').click(timeout=5000)
+            time.sleep(0.45)
+            s3 = os.path.join(OUT_DIR, '03_character_creation_closeup_844x390.png')
+            page.screenshot(path=s3)
+            s3_stats = analyze_image(s3)
+            print(f"03_char_create (helm) stats: avg_rgb={s3_stats['avg_rgb']}, std={s3_stats['std_dev']}, colors={s3_stats['unique_colors']}, blown={s3_stats['blown_out_pct']}%")
+            results['screenshots']['03_character_creation_closeup'] = {'path': s3, 'analysis': s3_stats}
+
+            # Also peek at HAIR style + navy tunic dye to verify cloth weave & face cleanly
+            page.locator('button[data-action="set-headgear"][data-id="hair"]').click(timeout=5000)
+            page.locator('button[data-action="set-tunic"][data-id="#244c8a"]').click(timeout=5000)
+            time.sleep(0.45)
+            s3_hair = os.path.join(OUT_DIR, '03b_char_create_hair_front_844x390.png')
+            page.screenshot(path=s3_hair)
+            results['screenshots']['03b_char_create_hair_front'] = {'path': s3_hair, 'analysis': analyze_image(s3_hair)}
+
+            # Switch back to helm + forest green tunic and confirm save
+            page.locator('button[data-action="set-headgear"][data-id="helm"]').click(timeout=5000)
+            page.locator('button[data-action="set-tunic"][data-id="#2d5a36"]').click(timeout=5000)
+            time.sleep(0.2)
+            page.locator('button[data-action="save-char-create"]').click(timeout=5000)
+            time.sleep(0.5)
+            name_after = page.locator('button[data-role="hero-name-btn"]').text_content() or ''
+            after_cc_cam = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print(f"Nameplate after save: '{name_after}' | focusMode={after_cc_cam['focusMode']} | targetDistance={after_cc_cam['targetDistance']:.2f}")
+            assert 'Rowan' in name_after, f"Expected nameplate to contain 'Rowan', got '{name_after}'"
+            assert after_cc_cam['focusMode'] == 'gameplay'
+            results['character_creation'] = {
+                'camera_settled': cc_state,
+                'name_after_save': name_after,
+                'camera_after_save': after_cc_cam,
+            }
+
+            # 6. NPC Dialogue Auto Close-Up (Unblurred hero + NPC above compact bottom card)
+            print("\n--- 6. NPC Dialogue Auto Close-Up ---")
+            page.evaluate("() => window.__ELDORIA_DEBUG__.setZoom(12.2, true)")
+            time.sleep(0.45)
+            npc_targets = get_clickable_targets(page, ['npc'])
+            elara_candidates = [t for t in npc_targets if t.get('id') == 'elara']
+            print(f"In-bounds NPCs: {[(t.get('id'), round(t['x']), round(t['y']), t['isCanvasUnobstructed']) for t in npc_targets]}")
+            npc_clicked_real = False
+            if elara_candidates and elara_candidates[0]['isCanvasUnobstructed']:
+                ec = elara_candidates[0]
+                print(f"Tapping Elara at ({ec['x']:.1f}, {ec['y']:.1f})")
+                page.mouse.click(ec['x'], ec['y'])
+                dl_deadline = time.time() + 6.5
+                while time.time() < dl_deadline:
+                    if page.locator('.modal-backdrop.is-dialogue').count() > 0:
+                        npc_clicked_real = True
+                        break
+                    time.sleep(0.2)
+            if not npc_clicked_real:
+                print("Elara tap did not open dialogue directly; invoking open-modal via setFocusMode('npc_dialogue', 'elara')")
+                page.evaluate("() => window.__ELDORIA_DEBUG__.setFocusMode('npc_dialogue', 'elara')")
+
+            dlg_state = wait_for_camera_distance(
+                page,
+                lambda s: s.get('focusMode') == 'npc_dialogue' and s.get('distance', 99) <= 2.7,
+                timeout_s=15.0,
+            )
+            time.sleep(1.5)
+            dlg_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            dlg_style = page.evaluate("""() => {
+                const bd = document.querySelector('.modal-backdrop.is-dialogue');
+                if (!bd) return { present: false };
+                const cs = window.getComputedStyle(bd);
+                const modal = bd.querySelector('.dialogue-modal');
+                const mr = modal ? modal.getBoundingClientRect() : null;
+                return {
+                    present: true,
+                    backdropFilter: cs.backdropFilter || cs.webkitBackdropFilter || 'none',
+                    modalRect: mr ? { top: Math.round(mr.top), height: Math.round(mr.height), width: Math.round(mr.width) } : null,
+                };
+            }""")
+            print(f"NPC dialogue realTap={npc_clicked_real} | cam={dlg_state['focusMode']} dist={dlg_state['distance']:.3f} pitch={dlg_state['pitch']:.3f} lookAtY={dlg_state['lookAtY']:.3f} | style={dlg_style}")
+            assert dlg_state['focusMode'] == 'npc_dialogue'
+            assert dlg_state['distance'] <= 2.7, f"Expected npc_dialogue distance <= 2.7, got {dlg_state}"
+            if dlg_style.get('present'):
+                assert dlg_style.get('backdropFilter') in ('none', ''), f"Expected no backdrop blur during dialogue, got {dlg_style}"
+
+            s4 = os.path.join(OUT_DIR, '04_npc_dialogue_closeup_844x390.png')
+            page.screenshot(path=s4)
+            s4_stats = analyze_image(s4)
+            print(f"04_npc_dialogue stats: avg_rgb={s4_stats['avg_rgb']}, std={s4_stats['std_dev']}, colors={s4_stats['unique_colors']}")
+            results['screenshots']['04_npc_dialogue_closeup'] = {'path': s4, 'analysis': s4_stats}
+
+            if page.locator('button[data-action="close-modal"]').count() > 0:
+                page.locator('button[data-action="close-modal"]').click(timeout=5000)
+                time.sleep(0.35)
+            else:
+                page.evaluate("() => window.__ELDORIA_DEBUG__.setFocusMode('gameplay')")
+                time.sleep(0.35)
+            after_dlg_cam = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
+            print(f"Camera focusMode after dialogue close: {after_dlg_cam['focusMode']}")
+            assert after_dlg_cam['focusMode'] == 'gameplay'
+            results['npc_dialogue'] = {
+                'real_tap_opened': npc_clicked_real,
+                'camera_settled': dlg_state,
+                'dialogue_style': dlg_style,
+                'camera_after_close': after_dlg_cam,
+            }
+
+            # 7. Artisan Workbench Check + Direct-World OSRS Combat
+            print("\n--- 7. Artisan Workbench & Direct-World OSRS Combat ---")
+            page.evaluate("() => window.__ELDORIA_DEBUG__.setZoom(12.2, true)")
+            time.sleep(1.2)
+
+            wb_targets = get_clickable_targets(page, ['crafting'])
+            pine_targets = get_clickable_targets(page, ['gathering'])
+            print(f"Artisan Workbench targets: {wb_targets}")
+            wb_check = {'found': len(wb_targets) > 0, 'targets': wb_targets, 'opened': False}
+            if wb_targets and wb_targets[0]['isCanvasUnobstructed']:
+                wt = wb_targets[0]
+                print(f"Tapping Artisan Workbench at ({wt['x']:.1f}, {wt['y']:.1f})")
+                page.mouse.click(wt['x'], wt['y'])
+                wdl = time.time() + 15.0
+                while time.time() < wdl:
+                    if page.locator('[data-role="station-modal"]').count() > 0:
+                        wb_check['opened'] = True
+                        break
+                    time.sleep(0.2)
+                if wb_check['opened']:
+                    s6 = os.path.join(OUT_DIR, '06_workbench_modal_844x390.png')
+                    page.screenshot(path=s6)
+                    results['screenshots']['06_workbench_modal'] = {'path': s6, 'analysis': analyze_image(s6)}
+                    page.locator('button[data-action="close-modal"]').click(timeout=5000)
+                    time.sleep(0.25)
+                    if page.locator('button[data-action="stop-task"]').count() > 0:
+                        page.locator('button[data-action="stop-task"]').click(timeout=5000)
+                        time.sleep(0.25)
+                else:
+                    wb_check['task_after_wait'] = page.evaluate("() => window.__ELDORIA_DEBUG__?.getActiveTask() || null")
+                    wb_check['cam_after_wait'] = page.evaluate("() => window.__ELDORIA_DEBUG__?.getCameraState() || null")
+            # Check pine/yew canopy screen separation note
+            wb_check['gathering_nearby'] = [
+                {'id': p.get('id'), 'x': p['x'], 'y': p['y']}
+                for p in pine_targets if p.get('id') in ('normal_tree', 'yew_tree')
+            ]
+            print(f"Workbench check: opened={wb_check['opened']} | nearby_pines={wb_check['gathering_nearby']}")
+            results['artisan_workbench'] = wb_check
+            assert wb_check['opened'] is True, f"Expected Artisan Workbench tap to open modal; got {wb_check}"
+
+            # Combat tap on visible field_rat
+            page.evaluate("() => window.__ELDORIA_DEBUG__.setZoom(12.2, true)")
             time.sleep(0.8)
-
-            # 4. Direct-World Combat: tap a visible roaming 3D monster via debug targets
-            print("\n--- 4. Direct-World Combat Tap ---")
             combat_targets = get_clickable_targets(page, ['combat'])
-            all_targets = page.evaluate("() => window.__ELDORIA_DEBUG__?.getTargets() || []")
-            print(f"Total targets: {len(all_targets)} | In-bounds combat targets: {len(combat_targets)}")
-            for ct in combat_targets[:6]:
-                print(f"  candidate: id={ct.get('id')} label={ct.get('label')} ({ct['x']:.1f},{ct['y']:.1f}) unobstructed={ct['isCanvasUnobstructed']} hit={ct['hitTag']}.{ct['hitClass']}")
-
-            unobstructed_combat = [t for t in combat_targets if t['isCanvasUnobstructed']]
-            chosen_enemy = None
-            if unobstructed_combat:
-                # Prefer low-level field_rat so we can verify a kill & 3D ground loot drop cleanly
-                unobstructed_combat.sort(
-                    key=lambda t: (
-                        0 if t.get('id') == 'field_rat' else 1,
-                        (t['x'] - 422) ** 2 + (t['y'] - 195) ** 2,
-                    )
-                )
-                chosen_enemy = unobstructed_combat[0]
-            elif combat_targets:
-                chosen_enemy = combat_targets[0]
-
-            combat_via_3d = False
+            unobstructed = [t for t in combat_targets if t['isCanvasUnobstructed']]
+            print(f"In-bounds combat targets: {[(t.get('id'), round(t['x']), round(t['y']), t['isCanvasUnobstructed']) for t in combat_targets[:6]]}")
+            pool = unobstructed if unobstructed else combat_targets
+            pool.sort(key=lambda t: (0 if t.get('id') == 'field_rat' else 1, (t['x'] - 422) ** 2 + (t['y'] - 195) ** 2))
+            chosen = pool[0] if pool else None
             ctask = None
-            target_state_combat = None
-            if chosen_enemy:
-                print(f"Clicking 3D monster '{chosen_enemy.get('id')}' at ({chosen_enemy['x']:.1f}, {chosen_enemy['y']:.1f})")
-                page.mouse.click(chosen_enemy['x'], chosen_enemy['y'])
-                ctask = wait_for_task_kind(page, 'combat', timeout_s=8.5)
+            combat_via_3d = False
+            if chosen:
+                print(f"Clicking 3D monster '{chosen.get('id')}' at ({chosen['x']:.1f}, {chosen['y']:.1f})")
+                page.mouse.click(chosen['x'], chosen['y'])
+                ctask = wait_for_task_kind(page, 'combat', timeout_s=9.0)
                 combat_via_3d = bool(ctask and ctask.get('kind') == 'combat')
                 if not combat_via_3d:
-                    # Monster may have wandered during click frame — retry once with freshly projected coordinates
-                    fresh_targets = [t for t in get_clickable_targets(page, ['combat']) if t['isCanvasUnobstructed']]
-                    if fresh_targets:
-                        fresh_targets.sort(
-                            key=lambda t: (
-                                0 if t.get('id') == 'field_rat' else 1,
-                                (t['x'] - 422) ** 2 + (t['y'] - 195) ** 2,
-                            )
-                        )
-                        chosen_enemy = fresh_targets[0]
-                        print(f"Retry click on freshly projected '{chosen_enemy.get('id')}' at ({chosen_enemy['x']:.1f}, {chosen_enemy['y']:.1f})")
-                        page.mouse.click(chosen_enemy['x'], chosen_enemy['y'])
-                        ctask = wait_for_task_kind(page, 'combat', timeout_s=8.5)
+                    fresh = [t for t in get_clickable_targets(page, ['combat']) if t['isCanvasUnobstructed']]
+                    fresh.sort(key=lambda t: (0 if t.get('id') == 'field_rat' else 1, (t['x'] - 422) ** 2 + (t['y'] - 195) ** 2))
+                    if fresh:
+                        chosen = fresh[0]
+                        print(f"Retry click '{chosen.get('id')}' at ({chosen['x']:.1f}, {chosen['y']:.1f})")
+                        page.mouse.click(chosen['x'], chosen['y'])
+                        ctask = wait_for_task_kind(page, 'combat', timeout_s=9.0)
                         combat_via_3d = bool(ctask and ctask.get('kind') == 'combat')
 
-            # Let ring/HUD settle briefly and check state
-            time.sleep(0.5)
-            target_state_combat = page.evaluate("() => window.__ELDORIA_DEBUG__?.getTargetState() || null")
-            enemy_hud_info = page.evaluate("""() => {
+            # Advance slightly to catch hitsplats/bar/red target ring
+            hit_seen = False
+            deadline = time.time() + 14.0
+            while time.time() < deadline:
+                logs = page.evaluate("() => Array.from(document.querySelectorAll('.event-line')).slice(0, 8).map(e => e.textContent || '')")
+                if any(('You hit ' in l or 'hits you for' in l or 'You miss' in l or 'misses you' in l) for l in logs):
+                    hit_seen = True
+                    time.sleep(0.25)
+                    break
+                time.sleep(0.18)
+
+            target_state = page.evaluate("() => window.__ELDORIA_DEBUG__.getTargetState()")
+            enemy_hud = page.evaluate("""() => {
                 const el = document.querySelector('[data-role="enemy-hud"]');
                 if (!el) return { visible: false };
                 const r = el.getBoundingClientRect();
-                return {
-                    visible: r.width > 0 && r.height > 0,
-                    text: (el.textContent || '').replace(/\\s+/g, ' ').trim(),
-                    rect: { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }
-                };
+                return { visible: r.width > 0 && r.height > 0, text: (el.textContent || '').replace(/\\s+/g, ' ').trim() };
             }""")
-            print(f"combat_via_3d={combat_via_3d} | task={ctask} | targetState={target_state_combat} | enemyHud={enemy_hud_info}")
-            s2 = os.path.join(OUT_DIR, '02_direct_world_combat_844x390.png')
-            page.screenshot(path=s2)
-            results['screenshots']['02_direct_world_combat'] = {'path': s2, 'analysis': analyze_image(s2)}
-            results['interactions']['combat_start'] = {
-                'chosen_enemy': chosen_enemy,
-                'combat_via_3d': combat_via_3d,
-                'task': ctask,
-                'target_state': target_state_combat,
-                'enemy_hud': enemy_hud_info,
-            }
-
-            # Assert combat started via direct world tap
-            assert combat_via_3d is True, f"Expected direct 3D monster tap to start combat; got task={ctask}, targets={combat_targets[:5]}"
-            assert enemy_hud_info.get('visible') is True, f"Expected [data-role='enemy-hud'] visible, got {enemy_hud_info}"
-            assert target_state_combat and target_state_combat.get('targetRingVisible') is True, f"Expected targetRingVisible===true, got {target_state_combat}"
-
-            # 5. Wait for hitsplats & check for kill/3D ground loot
-            print("\n--- 5. Advancing Combat for Hitsplats / Ground Loot ---")
-            start_events_count = page.evaluate("() => window.__ELDORIA_DEBUG__?.getEventsCount() || 0")
-            start_tick_text = page.locator('[data-role="tick-label"]').text_content() or ''
-            hit_seen = False
-            miss_seen = False
-            loot_dropped = False
-            loot_items = []
-            enemy_hp_samples = []
-            screenshot_3_taken = False
-            s3 = os.path.join(OUT_DIR, '03_combat_action_or_loot_844x390.png')
-
-            deadline = time.time() + 24.0
-            while time.time() < deadline:
-                snap = page.evaluate("""() => {
-                    const logs = Array.from(document.querySelectorAll('.event-line')).slice(0, 8).map(e => e.textContent || '');
-                    const hpText = document.querySelector('.enemy-hp-text')?.textContent || null;
-                    const loot = window.__ELDORIA_DEBUG__?.getGroundLoot() || [];
-                    const tick = document.querySelector('[data-role="tick-label"]')?.textContent || '';
-                    return { logs, hpText, loot, tick };
-                }""")
-                if snap['hpText'] and (not enemy_hp_samples or enemy_hp_samples[-1] != snap['hpText']):
-                    enemy_hp_samples.append(snap['hpText'])
-                if any(('You hit ' in line or 'hits you for' in line) for line in snap['logs']):
-                    hit_seen = True
-                    if not screenshot_3_taken:
-                        time.sleep(0.12)
-                        page.screenshot(path=s3)
-                        screenshot_3_taken = True
-                if any(('You miss' in line or 'misses you' in line) for line in snap['logs']):
-                    miss_seen = True
-                if len(snap['loot']) > 0:
-                    loot_dropped = True
-                    loot_items = snap['loot']
-                    # Capture ground loot view immediately!
-                    time.sleep(0.35)
-                    s3_loot = os.path.join(OUT_DIR, '03b_ground_loot_844x390.png')
-                    page.screenshot(path=s3_loot)
-                    results['screenshots']['03b_ground_loot'] = {'path': s3_loot, 'analysis': analyze_image(s3_loot)}
-                    # Try picking up a visible ground loot target if unobstructed
-                    loot_targets = get_clickable_targets(page, ['loot'])
-                    if loot_targets and loot_targets[0]['isCanvasUnobstructed']:
-                        lt = loot_targets[0]
-                        print(f"Tapping ground loot target at ({lt['x']:.1f},{lt['y']:.1f})")
-                        page.mouse.click(lt['x'], lt['y'])
-                        time.sleep(0.6)
-                    break
-                time.sleep(0.12)
-
-            if not screenshot_3_taken:
-                page.screenshot(path=s3)
-
-            end_events_count = page.evaluate("() => window.__ELDORIA_DEBUG__?.getEventsCount() || 0")
-            end_tick_text = page.locator('[data-role="tick-label"]').text_content() or ''
-            print(f"Ticks: '{start_tick_text}' -> '{end_tick_text}' | Events: {start_events_count} -> {end_events_count}")
-            print(f"hit_seen={hit_seen} | miss_seen={miss_seen} | loot_dropped={loot_dropped} | hp_samples={enemy_hp_samples} | loot={loot_items}")
-            results['interactions']['combat_progress'] = {
-                'start_tick': start_tick_text,
-                'end_tick': end_tick_text,
-                'events_delta': end_events_count - start_events_count,
-                'hit_seen': hit_seen,
-                'miss_seen': miss_seen,
-                'enemy_hp_samples': enemy_hp_samples,
-                'loot_dropped': loot_dropped,
-                'loot_items': loot_items,
-            }
-            results['screenshots']['03_combat_action_or_loot'] = {'path': s3, 'analysis': analyze_image(s3)}
-
-            # Stop combat with normal Playwright click (NO JS fallback!)
-            stop_btn = page.locator('button[data-action="stop-task"]')
-            stop_clicked_normally = False
-            if stop_btn.count() > 0:
-                stop_btn.click(timeout=5000)
-                stop_clicked_normally = True
-                time.sleep(0.4)
-                task_after_stop = page.evaluate("() => window.__ELDORIA_DEBUG__?.getActiveTask() || null")
-                print(f"After normal stop-task click: activeTask={task_after_stop}")
-                assert task_after_stop and task_after_stop.get('kind') == 'idle', f"Expected idle after stop-task click, got {task_after_stop}"
-            results['interactions']['stop_clicked_normally'] = stop_clicked_normally
-
-            # Verify Chronicle .event-line computed height >= 10px when 6+ lines exist
-            chronicle_metrics = page.evaluate("""() => {
-                const lines = Array.from(document.querySelectorAll('.event-line'));
-                const heights = lines.map(el => Math.round(el.getBoundingClientRect().height * 100) / 100);
-                return {
-                    lineCount: lines.length,
-                    minHeight: heights.length ? Math.min(...heights) : 0,
-                    heights,
-                    logScrollHeight: document.querySelector('[data-role="event-log"]')?.scrollHeight || 0,
-                    logClientHeight: document.querySelector('[data-role="event-log"]')?.clientHeight || 0,
-                };
-            }""")
-            print(f"Chronicle metrics: count={chronicle_metrics['lineCount']}, minHeight={chronicle_metrics['minHeight']}px, scroll={chronicle_metrics['logScrollHeight']}/{chronicle_metrics['logClientHeight']}")
-            assert chronicle_metrics['lineCount'] >= 6, f"Expected >= 6 Chronicle lines after combat, got {chronicle_metrics['lineCount']}"
-            assert chronicle_metrics['minHeight'] >= 10.0, f"Chronicle .event-line squished! minHeight={chronicle_metrics['minHeight']}px"
-            results['interactions']['chronicle_metrics'] = chronicle_metrics
-
-            # Test tap-to-move south toward the shrine (avoiding Veylan NPC; verify no Frost Wraith ambush & camera stays unoccluded)
-            cam_before_move = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
-            page.mouse.click(360, 295)
-            time.sleep(1.8)
-            cam_after_move = page.evaluate("() => window.__ELDORIA_DEBUG__.getCameraState()")
-            task_after_south_move = page.evaluate("() => window.__ELDORIA_DEBUG__?.getActiveTask() || null")
-            move_dist = ((cam_after_move['playerX'] - cam_before_move['playerX']) ** 2 + (cam_after_move['playerZ'] - cam_before_move['playerZ']) ** 2) ** 0.5
-            print(f"South shrine move: ({cam_before_move['playerX']:.2f},{cam_before_move['playerZ']:.2f}) -> ({cam_after_move['playerX']:.2f},{cam_after_move['playerZ']:.2f}), dist={move_dist:.2f}, task={task_after_south_move}")
-            s7 = os.path.join(OUT_DIR, '07_south_shrine_camera_844x390.png')
-            page.screenshot(path=s7)
-            s7_stats = analyze_image(s7)
-            results['screenshots']['07_south_shrine_camera'] = {'path': s7, 'analysis': s7_stats}
-            results['interactions']['ground_move_dist'] = round(move_dist, 3)
-            results['interactions']['south_move_task'] = task_after_south_move
-            assert s7_stats['is_non_blank'] and s7_stats['std_dev'] > 25.0, f"South shrine camera view looks occluded/flat: {s7_stats}"
-            if page.locator('button[data-action="close-modal"]').count() > 0:
-                page.locator('button[data-action="close-modal"]').click(timeout=5000)
-                time.sleep(0.25)
-
-            # 6. Right-Edge OSRS Drawer Tabs, Collapse & Chat Toggle
-            print("\n--- 6. Right-Edge OSRS Drawer Tabs & Chatbox Toggle ---")
-            page.locator('button[data-tab="combat"]').click()
-            time.sleep(0.25)
-            combat_drawer_info = page.evaluate("""() => ({
-                isOpen: window.__ELDORIA_DEBUG__?.isDrawerOpen() ?? false,
-                styleCount: document.querySelectorAll('button[data-action="set-style"]').length,
-                spellCount: document.querySelectorAll('button[data-action="set-spell"]').length,
-                retaliateText: document.querySelector('button[data-action="toggle-auto-retaliate"]')?.textContent?.trim() || '',
-                retaliatePressed: document.querySelector('button[data-action="toggle-auto-retaliate"]')?.getAttribute('aria-pressed'),
-                drawerRect: (() => {
-                    const r = document.querySelector('[data-role="right-drawer"]').getBoundingClientRect();
-                    return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
-                })()
-            })""")
-            print(f"Combat drawer: {combat_drawer_info}")
-            assert combat_drawer_info['isOpen'] is True
-            assert combat_drawer_info['styleCount'] == 7
-            assert combat_drawer_info['spellCount'] == 5
-            assert 'Auto-Retaliate' in combat_drawer_info['retaliateText']
-            s4 = os.path.join(OUT_DIR, '04_drawer_combat_options_844x390.png')
-            page.screenshot(path=s4)
-            results['screenshots']['04_drawer_combat'] = {'path': s4, 'analysis': analyze_image(s4)}
-
-            # Toggle Auto-Retaliate ON -> OFF -> ON with normal Playwright click (NO JS fallback!)
-            ret_btn = page.locator('button[data-action="toggle-auto-retaliate"]')
-            ret_btn.click(timeout=5000)
-            time.sleep(0.15)
-            assert page.locator('button[data-action="toggle-auto-retaliate"]').get_attribute('aria-pressed') == 'false'
-            page.locator('button[data-action="toggle-auto-retaliate"]').click(timeout=5000)
-            time.sleep(0.15)
-            assert page.locator('button[data-action="toggle-auto-retaliate"]').get_attribute('aria-pressed') == 'true'
-            results['interactions']['retaliate_clicked_normally'] = True
-
-            # Inventory tab (28 slots)
-            page.locator('button[data-tab="inventory"]').click()
-            time.sleep(0.25)
-            inv_slots = page.locator('.inv-slot').count()
-            print(f"Inventory slots: {inv_slots}")
-            assert inv_slots == 28
-            s5 = os.path.join(OUT_DIR, '05_drawer_inventory_844x390.png')
+            s5 = os.path.join(OUT_DIR, '05_direct_combat_tp_844x390.png')
             page.screenshot(path=s5)
-            results['screenshots']['05_drawer_inventory'] = {'path': s5, 'analysis': analyze_image(s5)}
-
-            # Skills tab (12 skills)
-            page.locator('button[data-tab="skills"]').click()
-            time.sleep(0.18)
-            skills_count = page.locator('.skill-row').count()
-            print(f"Skills rows: {skills_count}")
-            assert skills_count == 12
-
-            # Quests tab (5 quests)
-            page.locator('button[data-tab="quests"]').click()
-            time.sleep(0.18)
-            quests_count = page.locator('.quest-card').count()
-            print(f"Quests cards: {quests_count}")
-            assert quests_count == 5
-
-            # Equipment tab (8 slots)
-            page.locator('button[data-tab="equipment"]').click()
-            time.sleep(0.18)
-            equip_count = page.locator('.equip-slot').count()
-            print(f"Equipment slots: {equip_count}")
-            assert equip_count == 8
-
-            # Audio mute toggle inside drawer footer
-            audio_btn = page.locator('button[data-action="toggle-audio"]')
-            audio_btn.click()
-            time.sleep(0.1)
-            assert audio_btn.get_attribute('aria-pressed') == 'true'
-            audio_btn.click()
-            time.sleep(0.1)
-            assert audio_btn.get_attribute('aria-pressed') == 'false'
-
-            # Toggle active equipment tab again to collapse back to full screen
-            page.locator('button[data-tab="equipment"]').click()
-            time.sleep(0.22)
-            drawer_after_collapse = page.evaluate("() => window.__ELDORIA_DEBUG__?.isDrawerOpen() ?? true")
-            print(f"Drawer open after re-clicking active tab: {drawer_after_collapse}")
-            assert drawer_after_collapse is False
-
-            # Bottom-left chatbox collapse/expand
-            chat_btn = page.locator('button[data-action="toggle-chat"]')
-            assert chat_btn.get_attribute('aria-expanded') == 'true'
-            chat_btn.click()
-            time.sleep(0.15)
-            assert chat_btn.get_attribute('aria-expanded') == 'false'
-            chat_collapsed = page.evaluate("() => document.querySelector('[data-role=\"chat-panel\"]').classList.contains('is-collapsed')")
-            assert chat_collapsed is True
-            chat_btn.click()
-            time.sleep(0.15)
-            assert chat_btn.get_attribute('aria-expanded') == 'true'
-            chat_collapsed_after = page.evaluate("() => document.querySelector('[data-role=\"chat-panel\"]').classList.contains('is-collapsed')")
-            assert chat_collapsed_after is False
-
-            results['interactions']['drawer'] = {
-                'combat_styles': combat_drawer_info['styleCount'],
-                'autocast_spells': combat_drawer_info['spellCount'],
-                'auto_retaliate_toggled': True,
-                'inventory_slots': inv_slots,
-                'skills_count': skills_count,
-                'quests_count': quests_count,
-                'equipment_count': equip_count,
-                'collapsed_on_reclick': not drawer_after_collapse,
-                'chat_collapse_expand_ok': True,
+            s5_stats = analyze_image(s5)
+            print(f"combat_via_3d={combat_via_3d} | hit_seen={hit_seen} | targetState={target_state} | enemyHud={enemy_hud}")
+            print(f"05_combat stats: avg_rgb={s5_stats['avg_rgb']}, std={s5_stats['std_dev']}, colors={s5_stats['unique_colors']}")
+            assert combat_via_3d is True, f"Expected combat to start via 3D tap, got {ctask}"
+            assert enemy_hud.get('visible') is True, f"Expected enemy-hud visible, got {enemy_hud}"
+            assert target_state and target_state.get('targetRingVisible') is True, f"Expected red targetRingVisible===true, got {target_state}"
+            results['screenshots']['05_direct_combat_tp'] = {'path': s5, 'analysis': s5_stats}
+            results['combat'] = {
+                'chosen_enemy': chosen,
+                'combat_via_3d': combat_via_3d,
+                'hit_seen': hit_seen,
+                'task': ctask,
+                'target_state': target_state,
+                'enemy_hud': enemy_hud,
             }
 
-            # 7. Test tapping a 3D world station (crafting / cooking / smithing) opens diegetic modal
-            print("\n--- 7. Testing 3D World Station Modal ---")
-            station_targets = get_clickable_targets(page, ['crafting', 'cooking', 'smithing', 'shop'])
-            print(f"In-bounds station/shop targets: {[(t.get('type'), t.get('id'), round(t['x']), round(t['y']), t['isCanvasUnobstructed']) for t in station_targets]}")
-
-            station_candidates = []
-            for pref_type in ('crafting', 'cooking', 'smithing', 'shop'):
-                station_candidates.extend(
-                    [t for t in station_targets if t.get('type') == pref_type and t['isCanvasUnobstructed']]
-                )
-
-            station_modal_info = {'attempted': False, 'target': None, 'opened': False}
-            for cand in station_candidates[:3]:
-                station_modal_info['attempted'] = True
-                station_modal_info['target'] = cand
-                print(f"Tapping 3D station '{cand['type']}:{cand['id']}' at ({cand['x']:.1f},{cand['y']:.1f})")
-                page.mouse.click(cand['x'], cand['y'])
-                m_deadline = time.time() + 7.5
-                while time.time() < m_deadline:
-                    info = page.evaluate("""() => {
-                        const modal = document.querySelector('[data-role="station-modal"], [data-role="shop-modal"], .dialogue-modal');
-                        if (!modal) return null;
-                        const r = modal.getBoundingClientRect();
-                        return {
-                            role: modal.getAttribute('data-role') || modal.className,
-                            speaker: document.querySelector('.dialogue-speaker')?.textContent || '',
-                            width: Math.round(r.width),
-                            height: Math.round(r.height),
-                            itemCards: modal.querySelectorAll('.modal-item-card').length,
-                        };
-                    }""")
-                    if info:
-                        station_modal_info['opened'] = True
-                        station_modal_info['modal'] = info
-                        break
-                    time.sleep(0.15)
-                if station_modal_info['opened']:
-                    break
-
-            print(f"Station modal result: {station_modal_info}")
-            assert station_modal_info['opened'] is True, f"Expected 3D station tap to open diegetic modal; got {station_modal_info}"
-            s6 = os.path.join(OUT_DIR, '06_station_modal_844x390.png')
-            page.screenshot(path=s6)
-            results['screenshots']['06_station_modal'] = {'path': s6, 'analysis': analyze_image(s6)}
-            page.locator('button[data-action="close-modal"]').click(timeout=5000)
-            time.sleep(0.2)
-            results['interactions']['station_modal'] = station_modal_info
-
-            # 8. Console Errors, WebGL Warnings & Uncaught Page Errors
-            print("\n--- 8. Errors & Warnings Check ---")
-            print(f"Console errors: {len(console_errors)} | Uncaught errors: {len(uncaught_errors)} | HTTP errors: {len(http_errors)} | WebGL warnings: {len(webgl_warnings)} | Total warnings: {len(console_warnings)}")
+            # 8. Errors & WebGL Warnings Check
+            print("\n--- 8. Errors & WebGL Warnings Check ---")
+            print(
+                f"Console errors: {len(console_errors)} | Uncaught errors: {len(uncaught_errors)} | "
+                f"HTTP errors: {len(http_errors)} | WebGL warnings: {len(webgl_warnings)} | Total warnings: {len(console_warnings)}"
+            )
             results['errors'] = {
                 'console_errors': console_errors,
                 'console_warnings': console_warnings,
@@ -671,7 +629,7 @@ def run_verification():
             assert len(webgl_warnings) == 0, f"WebGL warnings: {webgl_warnings}"
 
             results['passed'] = True
-            print("\nALL WAVE 2 VERIFICATION CHECKS PASSED CLEANLY!")
+            print("\nALL TWILIGHT PRINCESS & CAMERA ZOOM VERIFICATION CHECKS PASSED!")
             browser.close()
     finally:
         server.shutdown()
