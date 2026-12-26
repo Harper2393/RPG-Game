@@ -1,6 +1,6 @@
 import { getGatheringNodeDef } from '../data/skillsData';
 import { disengagePlayerCombat } from './combat';
-import { findBestTool } from './equipment';
+import { findBestTool, findLockedToolHint } from './equipment';
 import { addItem, getFreeSlots, getItemDef, logEvent } from './items';
 import { GatheringNodeDef, GameState, RngFn } from './types';
 import { grantSkillXp } from './xp';
@@ -39,6 +39,13 @@ export function startGathering(state: GameState, nodeId: string): ActionResult {
   }
   const tool = findBestTool(state, node.requiredTool);
   if (!tool) {
+    const locked = findLockedToolHint(state, node.requiredTool);
+    if (locked) {
+      const skillLabel = locked.skill.charAt(0).toUpperCase() + locked.skill.slice(1);
+      const reason = `Requires ${skillLabel} level ${locked.levelReq} to use ${locked.name}.`;
+      logEvent(state, 'warning', reason);
+      return { ok: false, reason };
+    }
     const toolLabel = node.requiredTool.replace('_', ' ');
     const reason = `You need a ${toolLabel} to gather from ${node.name}.`;
     logEvent(state, 'warning', reason);

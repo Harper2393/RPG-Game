@@ -213,17 +213,31 @@ export function unequipItem(state: GameState, slot: EquipmentSlot): EquipResult 
 }
 
 /**
- * Finds the highest-tier tool of the requested kind across equipped slots and inventory.
+ * Returns the skill level required to use a tool of the given kind for gathering.
+ */
+export function getToolGatheringSkill(toolKind: ToolKind): 'woodcutting' | 'mining' | null {
+  if (toolKind === 'axe') return 'woodcutting';
+  if (toolKind === 'pickaxe') return 'mining';
+  return null;
+}
+
+/**
+ * Finds the highest-tier usable tool of the requested kind across equipped slots and inventory.
+ * Respects `def.toolLevelReq` for axes (Woodcutting) and pickaxes (Mining).
  */
 export function findBestTool(
   state: GameState,
   toolKind: ToolKind
 ): { itemId: string; tier: number } | null {
   let best: { itemId: string; tier: number } | null = null;
+  const reqSkill = getToolGatheringSkill(toolKind);
+  const playerSkillLevel = reqSkill ? state.skills[reqSkill].level : Infinity;
 
   const inspect = (itemId: string) => {
     const def = getItemDef(itemId);
     if (!def || def.toolKind !== toolKind) return;
+    const reqLevel = def.toolLevelReq ?? 1;
+    if (reqSkill && playerSkillLevel < reqLevel) return;
     const tier = def.toolTier ?? 1;
     if (!best || tier > best.tier) {
       best = { itemId: def.id, tier };
@@ -238,4 +252,37 @@ export function findBestTool(
     if (slot) inspect(slot.itemId);
   }
   return best;
+}
+
+/**
+ * If the player owns at least one tool of `toolKind` but lacks the gathering skill
+ * level for all of them, returns the lowest-level locked tool so callers can emit a clear warning.
+ */
+export function findLockedToolHint(
+  state: GameState,
+  toolKind: ToolKind
+): { itemId: string; name: string; skill: 'woodcutting' | 'mining'; levelReq: number } | null {
+  const reqSkill = getToolGatheringSkill(toolKind);
+  if (!reqSkill) return null;
+  const playerSkillLevel = state.skills[reqSkill].level;
+  let lowest: { itemId: string; name: string; skill: 'woodcutting' | 'mining'; levelReq: number } | null = null;
+
+  const inspect = (itemId: string) => {
+    const def = getItemDef(itemId);
+    if (!def || def.toolKind !== toolKind) return;
+    const levelReq = def.toolLevelReq ?? 1;
+    if (playerSkillLevel >= levelReq) return;
+    if (!lowest || levelReq < lowest.levelReq) {
+      lowest = { itemId: def.id, name: def.name, skill: reqSkill, levelReq };
+    }
+  };
+
+  for (const slot of EQUIPMENT_SLOTS) {
+    const equipped = state.equipment[slot];
+    if (equipped) inspect(equipped.itemId);
+  }
+  for (const slot of state.inventory) {
+    if (slot) inspect(slot.itemId);
+  }
+  return lowest;
 }

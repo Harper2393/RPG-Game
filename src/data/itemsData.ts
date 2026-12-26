@@ -60,6 +60,14 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 80
   },
+  {
+    id: 'magic_logs',
+    name: 'Magic Logs',
+    description: 'Luminous blue timber humming with eldritch energy.',
+    category: 'resource',
+    stackable: false,
+    value: 160
+  },
 
   // Ores
   {
@@ -349,6 +357,58 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     value: 1,
     edible: false
   },
+  {
+    id: 'raw_chicken',
+    name: 'Raw Chicken',
+    description: 'Plucked poultry ready for a cooking fire.',
+    category: 'resource',
+    stackable: false,
+    value: 4
+  },
+  {
+    id: 'cooked_chicken',
+    name: 'Cooked Chicken',
+    description: 'Golden roasted chicken. Restores 3 HP.',
+    category: 'food',
+    stackable: false,
+    value: 8,
+    edible: true,
+    healAmount: 3
+  },
+  {
+    id: 'raw_beef',
+    name: 'Raw Beef',
+    description: 'Fresh cut of pasture beef. Needs cooking.',
+    category: 'resource',
+    stackable: false,
+    value: 6
+  },
+  {
+    id: 'cooked_beef',
+    name: 'Cooked Meat',
+    description: 'Savory grilled beef. Restores 4 HP.',
+    category: 'food',
+    stackable: false,
+    value: 12,
+    edible: true,
+    healAmount: 4
+  },
+  {
+    id: 'cowhide',
+    name: 'Cowhide',
+    description: 'Supple untanned hide stripped from a pasture cow.',
+    category: 'resource',
+    stackable: false,
+    value: 14
+  },
+  {
+    id: 'bones',
+    name: 'Bones',
+    description: 'Sun-bleached creature bones.',
+    category: 'misc',
+    stackable: false,
+    value: 2
+  },
 
   // Gathering Tools
   {
@@ -363,6 +423,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'axe',
     toolTier: 1,
+    toolLevelReq: 1,
     requirements: { attack: 1 },
     bonuses: { meleeAttack: 4, meleeStrength: 5 }
   },
@@ -378,7 +439,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'axe',
     toolTier: 2,
-    requirements: { attack: 10 },
+    toolLevelReq: 1,
+    requirements: { attack: 1 },
     bonuses: { meleeAttack: 8, meleeStrength: 9 }
   },
   {
@@ -393,7 +455,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'axe',
     toolTier: 3,
-    requirements: { attack: 20 },
+    toolLevelReq: 6,
+    requirements: { attack: 5 },
     bonuses: { meleeAttack: 14, meleeStrength: 15 }
   },
   {
@@ -408,7 +471,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'axe',
     toolTier: 4,
-    requirements: { attack: 30 },
+    toolLevelReq: 21,
+    requirements: { attack: 20 },
     bonuses: { meleeAttack: 22, meleeStrength: 22 }
   },
   {
@@ -423,6 +487,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'pickaxe',
     toolTier: 1,
+    toolLevelReq: 1,
     requirements: { attack: 1 },
     bonuses: { meleeAttack: 4, meleeStrength: 4 }
   },
@@ -438,7 +503,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'pickaxe',
     toolTier: 2,
-    requirements: { attack: 10 },
+    toolLevelReq: 1,
+    requirements: { attack: 1 },
     bonuses: { meleeAttack: 8, meleeStrength: 8 }
   },
   {
@@ -453,7 +519,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'pickaxe',
     toolTier: 3,
-    requirements: { attack: 20 },
+    toolLevelReq: 6,
+    requirements: { attack: 5 },
     bonuses: { meleeAttack: 13, meleeStrength: 13 }
   },
   {
@@ -468,7 +535,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'pickaxe',
     toolTier: 4,
-    requirements: { attack: 30 },
+    toolLevelReq: 21,
+    requirements: { attack: 20 },
     bonuses: { meleeAttack: 20, meleeStrength: 20 }
   },
   {
@@ -502,7 +570,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     toolTier: 3
   },
 
-  // Melee Weapons — Bronze (1), Iron (10), Steel (20), Mithril (30)
+  // Melee Weapons — Bronze (1), Iron (1), Steel (5), Black (10), Mithril (20)
   {
     id: 'bronze_dagger',
     name: 'Bronze Dagger',
@@ -552,7 +620,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 10 },
+    requirements: { attack: 1 },
     bonuses: { meleeAttack: 7, meleeStrength: 6 }
   },
   {
@@ -565,7 +633,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 10 },
+    requirements: { attack: 1 },
     bonuses: { meleeAttack: 11, meleeStrength: 10 }
   },
   {
@@ -578,7 +646,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 10 },
+    requirements: { attack: 1 },
     bonuses: { meleeAttack: 13, meleeStrength: 14 }
   },
   {
@@ -591,7 +659,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 20 },
+    requirements: { attack: 5 },
     bonuses: { meleeAttack: 12, meleeStrength: 10 }
   },
   {
@@ -604,7 +672,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 20 },
+    requirements: { attack: 5 },
     bonuses: { meleeAttack: 18, meleeStrength: 17 }
   },
   {
@@ -617,8 +685,34 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 20 },
+    requirements: { attack: 5 },
     bonuses: { meleeAttack: 21, meleeStrength: 22 }
+  },
+  {
+    id: 'black_sword',
+    name: 'Black Sword',
+    description: 'Obsidian-darkened guard sword forged for Oakhaven sentries.',
+    category: 'weapon',
+    stackable: false,
+    value: 245,
+    slot: 'weapon',
+    attackCategory: 'melee',
+    attackSpeedTicks: 4,
+    requirements: { attack: 10 },
+    bonuses: { meleeAttack: 22, meleeStrength: 21 }
+  },
+  {
+    id: 'black_scimitar',
+    name: 'Black Scimitar',
+    description: 'Curved dark-iron blade prized by Dawnport corsair hunters.',
+    category: 'weapon',
+    stackable: false,
+    value: 320,
+    slot: 'weapon',
+    attackCategory: 'melee',
+    attackSpeedTicks: 4,
+    requirements: { attack: 10 },
+    bonuses: { meleeAttack: 25, meleeStrength: 27 }
   },
   {
     id: 'mithril_dagger',
@@ -630,7 +724,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 30 },
+    requirements: { attack: 20 },
     bonuses: { meleeAttack: 18, meleeStrength: 16 }
   },
   {
@@ -643,7 +737,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 30 },
+    requirements: { attack: 20 },
     bonuses: { meleeAttack: 26, meleeStrength: 25 }
   },
   {
@@ -656,11 +750,26 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 30 },
+    requirements: { attack: 20 },
     bonuses: { meleeAttack: 30, meleeStrength: 32 }
   },
 
   // Ranged Bows (Two-handed)
+  {
+    id: 'shortbow',
+    name: 'Shortbow',
+    description: 'Simple two-handed hunting bow strung for novice archers.',
+    category: 'weapon',
+    stackable: false,
+    value: 24,
+    slot: 'weapon',
+    twoHanded: true,
+    attackCategory: 'ranged',
+    attackSpeedTicks: 4,
+    requirements: { ranged: 1 },
+    bonuses: { rangedAttack: 8 },
+    allowedAmmoIds: ['bronze_arrow', 'iron_arrow']
+  },
   {
     id: 'oak_shortbow',
     name: 'Oak Shortbow',
@@ -672,7 +781,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     twoHanded: true,
     attackCategory: 'ranged',
     attackSpeedTicks: 4,
-    requirements: { ranged: 1 },
+    requirements: { ranged: 5 },
     bonuses: { rangedAttack: 14 },
     allowedAmmoIds: ['bronze_arrow', 'iron_arrow']
   },
@@ -687,7 +796,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     twoHanded: true,
     attackCategory: 'ranged',
     attackSpeedTicks: 4,
-    requirements: { ranged: 15 },
+    requirements: { ranged: 20 },
     bonuses: { rangedAttack: 24 },
     allowedAmmoIds: ['bronze_arrow', 'iron_arrow', 'steel_arrow']
   },
@@ -697,14 +806,14 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     description: 'Deadly two-handed war bow bent from old yew.',
     category: 'weapon',
     stackable: false,
-    value: 440,
+    value: 980,
     slot: 'weapon',
     twoHanded: true,
     attackCategory: 'ranged',
     attackSpeedTicks: 4,
-    requirements: { ranged: 30 },
-    bonuses: { rangedAttack: 38 },
-    allowedAmmoIds: ['bronze_arrow', 'iron_arrow', 'steel_arrow', 'mithril_arrow']
+    requirements: { ranged: 40 },
+    bonuses: { rangedAttack: 50 },
+    allowedAmmoIds: ['bronze_arrow', 'iron_arrow', 'steel_arrow', 'mithril_arrow', 'adamant_arrow']
   },
 
   // Magic Staffs
@@ -800,7 +909,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 64,
     slot: 'head',
-    requirements: { defence: 10 },
+    requirements: { defence: 1 },
     bonuses: { meleeDefence: 9, rangedDefence: 8, magicDefence: -1 }
   },
   {
@@ -811,7 +920,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 160,
     slot: 'body',
-    requirements: { defence: 10 },
+    requirements: { defence: 1 },
     bonuses: { meleeDefence: 22, rangedDefence: 18, magicDefence: -6 }
   },
   {
@@ -822,7 +931,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 110,
     slot: 'legs',
-    requirements: { defence: 10 },
+    requirements: { defence: 1 },
     bonuses: { meleeDefence: 15, rangedDefence: 13, magicDefence: -4 }
   },
   {
@@ -833,7 +942,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 96,
     slot: 'shield',
-    requirements: { defence: 10 },
+    requirements: { defence: 1 },
     bonuses: { meleeDefence: 17, rangedDefence: 15, magicDefence: -2 }
   },
 
@@ -845,7 +954,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 145,
     slot: 'head',
-    requirements: { defence: 20 },
+    requirements: { defence: 5 },
     bonuses: { meleeDefence: 14, rangedDefence: 12, magicDefence: -2 }
   },
   {
@@ -856,7 +965,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 360,
     slot: 'body',
-    requirements: { defence: 20 },
+    requirements: { defence: 5 },
     bonuses: { meleeDefence: 32, rangedDefence: 27, magicDefence: -8 }
   },
   {
@@ -867,7 +976,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 245,
     slot: 'legs',
-    requirements: { defence: 20 },
+    requirements: { defence: 5 },
     bonuses: { meleeDefence: 23, rangedDefence: 19, magicDefence: -5 }
   },
   {
@@ -878,8 +987,53 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 215,
     slot: 'shield',
-    requirements: { defence: 20 },
+    requirements: { defence: 5 },
     bonuses: { meleeDefence: 25, rangedDefence: 22, magicDefence: -3 }
+  },
+
+  {
+    id: 'black_helm',
+    name: 'Black Helm',
+    description: 'Obsidian-tinted helm issued to Oakhaven Watch captains.',
+    category: 'armor',
+    stackable: false,
+    value: 220,
+    slot: 'head',
+    requirements: { defence: 10 },
+    bonuses: { meleeDefence: 17, rangedDefence: 15, magicDefence: -1 }
+  },
+  {
+    id: 'black_body',
+    name: 'Black Platebody',
+    description: 'Blackened plate cuirass favored by harbor wardens.',
+    category: 'armor',
+    stackable: false,
+    value: 520,
+    slot: 'body',
+    requirements: { defence: 10 },
+    bonuses: { meleeDefence: 38, rangedDefence: 32, magicDefence: -4 }
+  },
+  {
+    id: 'black_legs',
+    name: 'Black Platelegs',
+    description: 'Dark-forged leg plates protecting against slashing strikes.',
+    category: 'armor',
+    stackable: false,
+    value: 360,
+    slot: 'legs',
+    requirements: { defence: 10 },
+    bonuses: { meleeDefence: 27, rangedDefence: 23, magicDefence: -2 }
+  },
+  {
+    id: 'black_shield',
+    name: 'Black Kiteshield',
+    description: 'Heavy obsidian-lacquered shield bearing the Dawnport compass.',
+    category: 'armor',
+    stackable: false,
+    value: 310,
+    slot: 'shield',
+    requirements: { defence: 10 },
+    bonuses: { meleeDefence: 30, rangedDefence: 26, magicDefence: -1 }
   },
 
   {
@@ -890,7 +1044,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 350,
     slot: 'head',
-    requirements: { defence: 30 },
+    requirements: { defence: 20 },
     bonuses: { meleeDefence: 20, rangedDefence: 18, magicDefence: 1 }
   },
   {
@@ -901,7 +1055,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 880,
     slot: 'body',
-    requirements: { defence: 30 },
+    requirements: { defence: 20 },
     bonuses: { meleeDefence: 44, rangedDefence: 38, magicDefence: 2 }
   },
   {
@@ -912,7 +1066,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 590,
     slot: 'legs',
-    requirements: { defence: 30 },
+    requirements: { defence: 20 },
     bonuses: { meleeDefence: 32, rangedDefence: 27, magicDefence: 1 }
   },
   {
@@ -923,7 +1077,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 510,
     slot: 'shield',
-    requirements: { defence: 30 },
+    requirements: { defence: 20 },
     bonuses: { meleeDefence: 35, rangedDefence: 30, magicDefence: 2 }
   },
 
@@ -1050,7 +1204,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     twoHanded: true,
     attackCategory: 'melee',
     attackSpeedTicks: 6,
-    requirements: { attack: 20 },
+    requirements: { attack: 5 },
     bonuses: { meleeAttack: 26, meleeStrength: 34 }
   },
   {
@@ -1064,11 +1218,11 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     twoHanded: true,
     attackCategory: 'melee',
     attackSpeedTicks: 6,
-    requirements: { attack: 30 },
+    requirements: { attack: 20 },
     bonuses: { meleeAttack: 38, meleeStrength: 48 }
   },
 
-  // Adamant Tier (Lv 40)
+  // Adamant Tier (Lv 30)
   {
     id: 'adamant_axe',
     name: 'Adamant Axe',
@@ -1081,7 +1235,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'axe',
     toolTier: 5,
-    requirements: { attack: 40 },
+    toolLevelReq: 31,
+    requirements: { attack: 30 },
     bonuses: { meleeAttack: 30, meleeStrength: 31 }
   },
   {
@@ -1096,7 +1251,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'pickaxe',
     toolTier: 5,
-    requirements: { attack: 40 },
+    toolLevelReq: 31,
+    requirements: { attack: 30 },
     bonuses: { meleeAttack: 28, meleeStrength: 28 }
   },
   {
@@ -1109,7 +1265,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 40 },
+    requirements: { attack: 30 },
     bonuses: { meleeAttack: 25, meleeStrength: 23 }
   },
   {
@@ -1122,7 +1278,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 40 },
+    requirements: { attack: 30 },
     bonuses: { meleeAttack: 36, meleeStrength: 35 }
   },
   {
@@ -1135,7 +1291,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 40 },
+    requirements: { attack: 30 },
     bonuses: { meleeAttack: 42, meleeStrength: 44 }
   },
   {
@@ -1149,7 +1305,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     twoHanded: true,
     attackCategory: 'melee',
     attackSpeedTicks: 6,
-    requirements: { attack: 40 },
+    requirements: { attack: 30 },
     bonuses: { meleeAttack: 52, meleeStrength: 66 }
   },
   {
@@ -1160,7 +1316,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 760,
     slot: 'head',
-    requirements: { defence: 40 },
+    requirements: { defence: 30 },
     bonuses: { meleeDefence: 28, rangedDefence: 25, magicDefence: 1 }
   },
   {
@@ -1171,7 +1327,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 1920,
     slot: 'body',
-    requirements: { defence: 40 },
+    requirements: { defence: 30 },
     bonuses: { meleeDefence: 60, rangedDefence: 52, magicDefence: 1 }
   },
   {
@@ -1182,7 +1338,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 1280,
     slot: 'legs',
-    requirements: { defence: 40 },
+    requirements: { defence: 30 },
     bonuses: { meleeDefence: 44, rangedDefence: 37, magicDefence: 0 }
   },
   {
@@ -1193,11 +1349,11 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 1120,
     slot: 'shield',
-    requirements: { defence: 40 },
+    requirements: { defence: 30 },
     bonuses: { meleeDefence: 48, rangedDefence: 42, magicDefence: 2 }
   },
 
-  // Rune Tier (Lv 50)
+  // Rune Tier (Lv 40)
   {
     id: 'rune_axe',
     name: 'Rune Axe',
@@ -1210,7 +1366,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'axe',
     toolTier: 6,
-    requirements: { attack: 50 },
+    toolLevelReq: 41,
+    requirements: { attack: 40 },
     bonuses: { meleeAttack: 42, meleeStrength: 44 }
   },
   {
@@ -1225,7 +1382,8 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     attackSpeedTicks: 5,
     toolKind: 'pickaxe',
     toolTier: 6,
-    requirements: { attack: 50 },
+    toolLevelReq: 41,
+    requirements: { attack: 40 },
     bonuses: { meleeAttack: 38, meleeStrength: 39 }
   },
   {
@@ -1238,7 +1396,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 50 },
+    requirements: { attack: 40 },
     bonuses: { meleeAttack: 36, meleeStrength: 33 }
   },
   {
@@ -1251,7 +1409,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 50 },
+    requirements: { attack: 40 },
     bonuses: { meleeAttack: 50, meleeStrength: 49 }
   },
   {
@@ -1264,7 +1422,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     slot: 'weapon',
     attackCategory: 'melee',
     attackSpeedTicks: 4,
-    requirements: { attack: 50 },
+    requirements: { attack: 40 },
     bonuses: { meleeAttack: 58, meleeStrength: 62 }
   },
   {
@@ -1278,7 +1436,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     twoHanded: true,
     attackCategory: 'melee',
     attackSpeedTicks: 6,
-    requirements: { attack: 50 },
+    requirements: { attack: 40 },
     bonuses: { meleeAttack: 72, meleeStrength: 90 }
   },
   {
@@ -1289,7 +1447,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 1850,
     slot: 'head',
-    requirements: { defence: 50 },
+    requirements: { defence: 40 },
     bonuses: { meleeDefence: 39, rangedDefence: 35, magicDefence: 4 }
   },
   {
@@ -1300,7 +1458,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 4400,
     slot: 'body',
-    requirements: { defence: 50 },
+    requirements: { defence: 40 },
     bonuses: { meleeDefence: 82, rangedDefence: 72, magicDefence: 5 }
   },
   {
@@ -1311,7 +1469,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 3000,
     slot: 'legs',
-    requirements: { defence: 50 },
+    requirements: { defence: 40 },
     bonuses: { meleeDefence: 60, rangedDefence: 52, magicDefence: 4 }
   },
   {
@@ -1322,7 +1480,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 2600,
     slot: 'shield',
-    requirements: { defence: 50 },
+    requirements: { defence: 40 },
     bonuses: { meleeDefence: 66, rangedDefence: 58, magicDefence: 6 }
   },
 
@@ -1384,17 +1542,17 @@ export const ITEMS_DATA: readonly ItemDef[] = [
   {
     id: 'maple_shortbow',
     name: 'Maple Shortbow',
-    description: 'Seasoned two-handed maple bow tuned for adamant arrows.',
+    description: 'Seasoned two-handed maple bow tuned for mithril arrows.',
     category: 'weapon',
     stackable: false,
-    value: 980,
+    value: 440,
     slot: 'weapon',
     twoHanded: true,
     attackCategory: 'ranged',
     attackSpeedTicks: 4,
-    requirements: { ranged: 40 },
-    bonuses: { rangedAttack: 52 },
-    allowedAmmoIds: ['bronze_arrow', 'iron_arrow', 'steel_arrow', 'mithril_arrow', 'adamant_arrow']
+    requirements: { ranged: 30 },
+    bonuses: { rangedAttack: 36 },
+    allowedAmmoIds: ['bronze_arrow', 'iron_arrow', 'steel_arrow', 'mithril_arrow']
   },
   {
     id: 'magic_longbow',
@@ -1459,7 +1617,7 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 260,
     slot: 'body',
-    requirements: { defence: 10, ranged: 15 },
+    requirements: { defence: 10, ranged: 10 },
     bonuses: { rangedAttack: 12, meleeDefence: 14, rangedDefence: 20, magicDefence: 10 }
   },
   {

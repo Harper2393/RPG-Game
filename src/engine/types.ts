@@ -138,6 +138,7 @@ export interface ItemDef {
   potionBoosts?: Partial<Record<BoostableSkillId, number>>;
   toolKind?: ToolKind;
   toolTier?: number;
+  toolLevelReq?: number;
   allowedAmmoIds?: readonly string[];
   ammoTier?: number;
 }
@@ -187,6 +188,8 @@ export interface EnemyDef {
   };
   loot: readonly LootDrop[];
   xpBonusMultiplier?: number;
+  aggressive?: boolean;
+  aggroRadius?: number;
   location: string;
   color: string;
 }

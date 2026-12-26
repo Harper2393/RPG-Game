@@ -46,16 +46,22 @@ export const DEFAULT_CAMERA_PITCH_DEG = 28;
 export const DEFAULT_CAMERA_PITCH = THREE.MathUtils.degToRad(DEFAULT_CAMERA_PITCH_DEG);
 export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
 
-export const WORLD_MIN_X = -64;
-export const WORLD_MAX_X = 64;
-export const WORLD_MIN_Z = -64;
-export const WORLD_MAX_Z = 64;
+export const WORLD_MIN_X = -140;
+export const WORLD_MAX_X = 140;
+export const WORLD_MIN_Z = -140;
+export const WORLD_MAX_Z = 140;
 
 export const KEEP_HALF_X = 21.5;
 export const NORTH_WALL_Z = -16.0;
 export const SOUTH_WALL_Z = 15.0;
 export const GATE_ARCH_HALF_W = 3.2;
 export const SOUTH_ARCH_HALF_W = 3.2;
+export const EAST_ARCH_HALF_W = 3.2;
+export const SILVERBROOK_RIVER_X = 54.0;
+export const DAWNPORT_CENTER_X = 102.0;
+export const DAWNPORT_CENTER_Z = 6.0;
+export const DAWNPORT_MIN_X = 82.0;
+export const DAWNPORT_MAX_X = 136.0;
 export const POND_CENTER_X = -13.2;
 export const POND_CENTER_Z = 7.6;
 export const POND_WATER_Y = 0.02;
@@ -63,7 +69,7 @@ export const OCEAN_WATER_Y = -0.18;
 export const ACTOR_RADIUS = 0.36;
 
 const FOG_COLOR_HEX = '#382733';
-const FOG_DENSITY = 0.0085;
+const FOG_DENSITY = 0.0068;
 const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
 const SUN_DIR = TWILIGHT_SUN_DIR;
@@ -174,6 +180,28 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  * Returns true if (x, z) lies on the walkable wooden boardwalk piers / docks
  * extending over the Saltmere Cove ocean in the South Zone.
  */
+export function getSilverbrookRiverCenterX(z: number): number {
+  return SILVERBROOK_RIVER_X + Math.sin(z * 0.055) * 2.4;
+}
+
+export function isOnRiverBridge(x: number, z: number): boolean {
+  // Main Trade Bridge (x in [49.5, 58.5], z in [-6.2, -1.8])
+  if (x >= 49.5 && x <= 58.5 && z >= -6.2 && z <= -1.8) return true;
+  // South Footbridge (x in [50.5, 59.5], z in [14.0, 17.6])
+  if (x >= 50.5 && x <= 59.5 && z >= 14.0 && z <= 17.6) return true;
+  return false;
+}
+
+export function isOnDawnportDock(x: number, z: number): boolean {
+  // Main East Harbor Pier extending over Eastern Harbor Sea (x in [119, 135], z in [2.6, 9.4])
+  if (x >= 119.0 && x <= 135.0 && z >= 2.6 && z <= 9.4) return true;
+  // North finger dock (x in [121, 133], z in [-5.8, -1.8])
+  if (x >= 121.0 && x <= 133.0 && z >= -5.8 && z <= -1.8) return true;
+  // South finger dock (x in [121, 133], z in [13.8, 17.8])
+  if (x >= 121.0 && x <= 133.0 && z >= 13.8 && z <= 17.8) return true;
+  return false;
+}
+
 export function isOnCoastalDock(x: number, z: number): boolean {
   // Main north-south pier running from beach (z=31) to deep bay (z=52.5)
   if (Math.abs(x) <= 2.35 && z >= 31 && z <= 52.5) return true;
@@ -187,10 +215,12 @@ export function isOnCoastalDock(x: number, z: number): boolean {
 /**
  * Deterministic sculpted terrain height shared across terrain vertices,
  * grounded props, NPCs, monsters, loot, and moving actors.
- * Covers the full 128x128 explorable world (x, z ∈ [-64, +64]):
- *  - Center (x ∈ [-16, 16], z ∈ [-10, 10]): Oakhaven Keep
- *  - South (z ∈ [+14, +62]): Saltmere Cove sunlit beach & shallow ocean
- *  - North (z ∈ [-62, -14]): Whisperwood & Ironcrag Ridge
+ * Covers the full 280x280 explorable world (x, z ∈ [-140, +140]):
+ *  - Center (x ∈ [-21.5, 21.5], z ∈ [-16, 15]): Oakhaven Keep
+ *  - South (z ∈ [+19, +64], x ∈ [-68, +68]): Saltmere Cove beach & ocean bay
+ *  - North (z < -18): Whisperwood & Ironcrag Ridge
+ *  - East Wilderness (x ∈ [22, 82]): Silverbrook Valley & Silverbrook River (x ≈ 54)
+ *  - Far East (x ∈ [82, 136], z ∈ [-18, +32]): Dawnport Harbor & Eastern Harbor Sea
  */
 export function getTerrainHeight(x: number, z: number): number {
   let y = 0;
@@ -219,43 +249,42 @@ export function getTerrainHeight(x: number, z: number): number {
   const plazaDist = Math.hypot(x, z);
   const onPlaza = 1 - smoothstep(3.2, 5.2, plazaDist);
   const onNSPath = (1 - smoothstep(2.0, 3.2, Math.abs(x))) * (z < 33 && z > -60 ? 1 : 0);
-  const onEWPath = (1 - smoothstep(1.8, 2.8, Math.abs(z))) * (Math.abs(x) < 20.5 ? 1 : 0);
+  const onEWPath = (1 - smoothstep(1.8, 2.8, Math.abs(z))) * (Math.abs(x) < 23.0 ? 1 : 0);
   const flatten = Math.max(onPlaza, onNSPath * 0.92, onEWPath * 0.92);
   y *= 1 - flatten;
 
-  // 5. South Zone: Saltmere Cove sandy beach sloping into ocean bay (z > 19)
-  if (z > 19) {
-    const beachSlope = smoothstep(19, 35, z);
+  // 5. South Zone: Saltmere Cove sandy beach sloping into ocean bay (scoped to x in [-68, +68])
+  if (z > 19 && Math.abs(x) <= 68) {
+    const xFade = 1 - smoothstep(52, 68, Math.abs(x));
+    const beachSlope = smoothstep(19, 35, z) * xFade;
     const waveShape = Math.sin(x * 0.11) * 0.1 + Math.cos(x * 0.055) * 0.07;
     const coveCurve = Math.abs(x) > 22 ? smoothstep(22, 48, Math.abs(x)) * 0.85 : 0;
-    y -= beachSlope * (0.28 + waveShape) - coveCurve;
+    y -= beachSlope * (0.28 + waveShape) - coveCurve * xFade;
     if (z > 33.5) {
-      const seaDrop = smoothstep(33.5, 48, z);
+      const seaDrop = smoothstep(33.5, 48, z) * xFade;
       y -= seaDrop * 1.15;
     }
-    // Warm sunlit coastal headlands far east/west
-    if (Math.abs(x) > 36 && z > 20) {
-      const headland = smoothstep(36, 56, Math.abs(x)) * smoothstep(20, 40, z);
-      y += headland * (2.6 + 0.7 * Math.sin(z * 0.14));
+    // Warm sunlit coastal headlands framing Saltmere bay
+    if (Math.abs(x) > 36 && Math.abs(x) <= 64 && z > 20) {
+      const headland = smoothstep(36, 52, Math.abs(x)) * (1 - smoothstep(56, 66, Math.abs(x))) * smoothstep(20, 40, z);
+      y += headland * (2.1 + 0.55 * Math.sin(z * 0.14));
     }
   }
 
   // 6. North Zone: Whisperwood rolling hills & Ironcrag Ridge outcrops (z < -18)
-  if (z < -18) {
-    const northFactor = smoothstep(-18, -28, z);
+  if (z < -18 && x < 76) {
+    const northFactor = smoothstep(-18, -28, z) * (1 - smoothstep(56, 76, x));
     const rolling =
       (Math.sin(x * 0.14) * Math.cos(z * 0.12) * 0.45 +
         Math.sin(x * 0.07 + z * 0.09) * 0.5 +
         0.25) *
       northFactor;
-    // Keep winding forest road smooth through the center
     const roadCenter = Math.sin((z + 16) * 0.09) * 3.0;
     const onNorthRoad = 1 - smoothstep(1.8, 4.2, Math.abs(x - roadCenter));
     y += rolling * (1 - onNorthRoad * 0.82);
 
-    // Ironcrag Ridge elevated mining terraces far north & east/west flanks
     const ridgeMask =
-      smoothstep(-32, -52, z) * smoothstep(8, 22, Math.abs(x)) * (1 - onNorthRoad * 0.6);
+      smoothstep(-32, -52, z) * smoothstep(8, 22, Math.abs(x)) * (1 - onNorthRoad * 0.6) * (1 - smoothstep(52, 74, x));
     if (ridgeMask > 0.01) {
       const rawRidge = ridgeMask * (1.8 + 0.55 * Math.sin(x * 0.21 + z * 0.17));
       const stepped = Math.floor(rawRidge * 2.5) / 2.5;
@@ -263,19 +292,65 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // 7. Encircling outer horizon ridges rising outside the 128x128 explorable world (|x|, |z| > 61)
-  const edgeX = Math.max(0, Math.abs(x) - 61);
-  const edgeZ = Math.max(0, Math.abs(z) - 61);
+  // 7. East Wilderness: Silverbrook Valley gentle hills (x in [22, 82])
+  if (x > 22 && x < 84) {
+    const eastBlend = smoothstep(22, 30, x) * (1 - smoothstep(74, 84, x));
+    const valleyHills =
+      (Math.sin(x * 0.09) * Math.cos(z * 0.08) * 0.65 +
+        Math.sin(x * 0.045 - z * 0.065) * 0.55 +
+        0.18) *
+      eastBlend;
+    // Flatten along winding Cobblestone Trade Road
+    const tradeRoadZ = x < 50 ? -4.0 * smoothstep(22, 46, x) : -4.0 + 10.0 * smoothstep(58, 82, x);
+    const onTradeRoad = 1 - smoothstep(2.0, 4.4, Math.abs(z - tradeRoadZ));
+    // Flatten around south footbridge approach
+    const onFootPath =
+      (1 - smoothstep(1.8, 3.8, Math.abs(z - 15.8))) * smoothstep(42, 48, x) * (1 - smoothstep(62, 68, x));
+    y += valleyHills * (1 - Math.max(onTradeRoad, onFootPath) * 0.9);
+  }
+
+  // 8. Silverbrook River carved north-south channel (x ≈ 54, z in [-110, +70])
+  if (x > 46 && x < 63 && z > -115 && z < 75) {
+    const riverX = getSilverbrookRiverCenterX(z);
+    const rd = Math.abs(x - riverX);
+    if (rd < 5.6) {
+      const riverMask = 1 - smoothstep(2.0, 5.2, rd);
+      const zFade = smoothstep(-115, -95, z) * (1 - smoothstep(58, 75, z));
+      y -= riverMask * zFade * 0.92;
+    }
+  }
+
+  // 9. Dawnport Harbor level town terrace (x in [80, 121], z in [-20, +34])
+  if (x >= 78 && x <= 122 && z >= -24 && z <= 38) {
+    const townMask =
+      smoothstep(78, 83, x) *
+      (1 - smoothstep(118, 122, x)) *
+      smoothstep(-24, -18, z) *
+      (1 - smoothstep(32, 38, z));
+    y *= 1 - townMask;
+  }
+
+  // 10. Eastern Harbor Sea basin (x > 119.5, z in [-26, +38])
+  if (x > 119.5 && z >= -30 && z <= 42) {
+    const seaZFade = smoothstep(-30, -22, z) * (1 - smoothstep(34, 42, z));
+    const harborDrop = smoothstep(119.5, 125.0, x) * seaZFade;
+    y -= harborDrop * 1.15;
+  }
+
+  // 11. Encircling outer horizon ridges rising outside the 280x280 explorable world (|x|, |z| > 137)
+  const edgeX = Math.max(0, Math.abs(x) - 137);
+  const edgeZ = Math.max(0, Math.abs(z) - 137);
   const edge = Math.hypot(edgeX, edgeZ);
   if (edge > 0) {
-    const ramp = smoothstep(0, 12, edge);
+    const ramp = smoothstep(0, 14, edge);
     const ridge =
       0.72 +
-      0.28 * Math.sin(x * 0.18 + z * 0.13) +
-      0.18 * Math.cos(x * 0.31 - z * 0.25);
-    // Keep south ocean open toward horizon
-    const southOpen = z > 58 ? 0.08 : 1.0;
-    y += ramp * (4.5 + ridge * 5.2) * southOpen;
+      0.28 * Math.sin(x * 0.14 + z * 0.11) +
+      0.18 * Math.cos(x * 0.25 - z * 0.21);
+    // Keep south ocean and east harbor sea open toward horizon
+    const southOpen = z > 130 && Math.abs(x) < 70 ? 0.08 : 1.0;
+    const eastOpen = x > 130 && z > -26 && z < 38 ? 0.06 : 1.0;
+    y += ramp * (5.2 + ridge * 6.4) * Math.min(southOpen, eastOpen);
   }
 
   return y;
@@ -432,23 +507,44 @@ interface WorldMonsterSpawnDef {
 }
 
 const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
-  // Oakhaven Keep Training Yard (NE district) & roomy outskirts
-  { spawnId: 'rat_1', enemyId: 'field_rat', x: 8.4, z: -3.8, radius: 0.9, speed: 0.95, phase: 0.4 },
-  { spawnId: 'rat_2', enemyId: 'field_rat', x: 15.8, z: -3.8, radius: 0.85, speed: 0.85, phase: 2.0 },
-  { spawnId: 'goblin_1', enemyId: 'goblin_raider', x: 13.5, z: -9.8, radius: 1.0, speed: 0.7, phase: 1.1 },
-  { spawnId: 'goblin_2', enemyId: 'goblin_raider', x: 7.4, z: -11.6, radius: 0.9, speed: 0.65, phase: 3.2 },
-  { spawnId: 'wolf_1', enemyId: 'dire_wolf', x: -16.8, z: 1.8, radius: 0.95, speed: 0.9, phase: 0.8 },
-  { spawnId: 'skeleton_1', enemyId: 'skeleton_archer', x: 17.5, z: -11.4, radius: 0.85, speed: 0.55, phase: 2.6 },
-  { spawnId: 'bandit_1', enemyId: 'highway_bandit', x: 17.6, z: 2.6, radius: 0.85, speed: 0.68, phase: 4.0 },
-  { spawnId: 'cultist_1', enemyId: 'dark_cultist', x: -16.8, z: 12.2, radius: 0.8, speed: 0.5, phase: 1.7 },
-  { spawnId: 'wraith_1', enemyId: 'frost_wraith', x: 18.2, z: 12.4, radius: 0.8, speed: 0.6, phase: 5.1 },
-  // South Zone: Saltmere Cove (crabs & corsair pirates)
+  // Oakhaven Keep Training Yard / Pasture & Immediate Gates (non-aggressive Lv 1-3)
+  { spawnId: 'chicken_1', enemyId: 'chicken', x: 8.6, z: -3.6, radius: 1.1, speed: 0.72, phase: 0.2 },
+  { spawnId: 'chicken_2', enemyId: 'chicken', x: 11.4, z: -4.8, radius: 1.0, speed: 0.78, phase: 1.5 },
+  { spawnId: 'chicken_3', enemyId: 'chicken', x: 13.8, z: -2.9, radius: 0.95, speed: 0.74, phase: 2.9 },
+  { spawnId: 'chicken_4', enemyId: 'chicken', x: 16.2, z: -4.2, radius: 0.9, speed: 0.8, phase: 4.1 },
+  { spawnId: 'chicken_5', enemyId: 'chicken', x: 9.8, z: -6.2, radius: 0.95, speed: 0.76, phase: 0.8 },
+  { spawnId: 'chicken_6', enemyId: 'chicken', x: 14.8, z: -6.6, radius: 0.95, speed: 0.73, phase: 3.4 },
+  { spawnId: 'cow_1', enemyId: 'meadow_cow', x: 10.2, z: -9.8, radius: 1.0, speed: 0.42, phase: 0.6 },
+  { spawnId: 'cow_2', enemyId: 'meadow_cow', x: 15.6, z: -9.6, radius: 1.0, speed: 0.38, phase: 2.2 },
+  { spawnId: 'cow_3', enemyId: 'meadow_cow', x: 17.8, z: -12.0, radius: 0.9, speed: 0.4, phase: 3.7 },
+  { spawnId: 'cow_4', enemyId: 'meadow_cow', x: 12.6, z: -12.2, radius: 0.95, speed: 0.41, phase: 1.3 },
+  { spawnId: 'rat_1', enemyId: 'field_rat', x: 6.4, z: -11.4, radius: 0.85, speed: 0.88, phase: 0.4 },
+  { spawnId: 'rat_2', enemyId: 'field_rat', x: -16.8, z: 1.8, radius: 0.9, speed: 0.85, phase: 2.0 },
+  { spawnId: 'rat_3', enemyId: 'field_rat', x: -16.6, z: 12.0, radius: 0.85, speed: 0.82, phase: 3.3 },
+  { spawnId: 'rat_4', enemyId: 'field_rat', x: -13.8, z: -12.2, radius: 0.85, speed: 0.84, phase: 4.8 },
+  { spawnId: 'goblin_start_1', enemyId: 'goblin', x: 17.6, z: 2.6, radius: 0.9, speed: 0.68, phase: 1.1 },
+  { spawnId: 'goblin_start_2', enemyId: 'goblin', x: 18.2, z: 11.8, radius: 0.9, speed: 0.65, phase: 2.8 },
+  { spawnId: 'goblin_start_3', enemyId: 'goblin', x: 7.4, z: -12.4, radius: 0.85, speed: 0.64, phase: 4.4 },
+  { spawnId: 'goblin_start_4', enemyId: 'goblin', x: 24.5, z: 6.5, radius: 0.95, speed: 0.67, phase: 1.9 },
+
+  // South Zone: Saltmere Cove beach (non-aggressive Lv 3 Sandclaw Crabs + outer flank Corsairs)
   { spawnId: 'cove_crab_1', enemyId: 'coastal_crab', x: -11.5, z: 28.2, radius: 1.3, speed: 0.85, phase: 0.3 },
   { spawnId: 'cove_crab_2', enemyId: 'coastal_crab', x: 5.6, z: 28.6, radius: 1.1, speed: 0.9, phase: 2.4 },
   { spawnId: 'cove_crab_3', enemyId: 'coastal_crab', x: 13.8, z: 29.0, radius: 1.2, speed: 0.8, phase: 4.1 },
-  { spawnId: 'cove_pirate_1', enemyId: 'cove_pirate', x: -16.2, z: 24.5, radius: 1.1, speed: 0.72, phase: 1.5 },
-  { spawnId: 'cove_pirate_2', enemyId: 'cove_pirate', x: 14.5, z: 23.8, radius: 1.1, speed: 0.75, phase: 3.7 },
+  { spawnId: 'cove_crab_4', enemyId: 'coastal_crab', x: -5.8, z: 27.4, radius: 1.1, speed: 0.86, phase: 5.0 },
+  { spawnId: 'cove_pirate_1', enemyId: 'cove_pirate', x: -31.5, z: 26.5, radius: 1.1, speed: 0.72, phase: 1.5 },
+  { spawnId: 'cove_pirate_2', enemyId: 'cove_pirate', x: 31.8, z: 26.0, radius: 1.1, speed: 0.75, phase: 3.7 },
+
+  // Stepping-stone outer path / bridge approach enemies (Lv 6-9, aggressive with modest radius)
+  { spawnId: 'young_wolf_1', enemyId: 'young_wolf', x: 28.5, z: -8.2, radius: 1.2, speed: 0.88, phase: 0.9 },
+  { spawnId: 'young_wolf_2', enemyId: 'young_wolf', x: -27.5, z: -10.5, radius: 1.1, speed: 0.84, phase: 2.5 },
+  { spawnId: 'road_highwayman_1', enemyId: 'road_highwayman', x: 34.5, z: -2.5, radius: 1.1, speed: 0.72, phase: 1.4 },
+  { spawnId: 'road_highwayman_2', enemyId: 'road_highwayman', x: 43.2, z: -5.8, radius: 1.1, speed: 0.7, phase: 3.1 },
+  { spawnId: 'coast_smuggler_1', enemyId: 'coast_smuggler', x: 27.5, z: 24.8, radius: 1.1, speed: 0.74, phase: 0.7 },
+  { spawnId: 'coast_smuggler_2', enemyId: 'coast_smuggler', x: 64.5, z: 12.2, radius: 1.1, speed: 0.76, phase: 2.9 },
+
   // North Zone: Whisperwood & Ironcrag Ridge (homeZ < -17)
+  { spawnId: 'north_goblin_raider_1', enemyId: 'goblin_raider', x: -6.5, z: -20.5, radius: 1.0, speed: 0.72, phase: 1.2 },
   { spawnId: 'north_wolf_1', enemyId: 'dire_wolf', x: -9.5, z: -22.5, radius: 1.1, speed: 0.92, phase: 0.5 },
   { spawnId: 'north_wolf_2', enemyId: 'dire_wolf', x: 8.8, z: -27.5, radius: 1.2, speed: 0.88, phase: 2.3 },
   { spawnId: 'north_skeleton_1', enemyId: 'skeleton_archer', x: -5.8, z: -34.0, radius: 1.0, speed: 0.58, phase: 1.4 },
@@ -457,7 +553,14 @@ const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
   { spawnId: 'north_guard_1', enemyId: 'ironcrag_guard', x: 11.5, z: -48.0, radius: 0.9, speed: 0.62, phase: 0.9 },
   { spawnId: 'north_guard_2', enemyId: 'ironcrag_guard', x: -13.5, z: -53.5, radius: 0.95, speed: 0.6, phase: 2.9 },
   { spawnId: 'north_wraith_1', enemyId: 'frost_wraith', x: 9.8, z: -43.2, radius: 0.95, speed: 0.64, phase: 1.9 },
-  { spawnId: 'north_golem_1', enemyId: 'adamant_golem', x: 4.5, z: -55.0, radius: 0.9, speed: 0.45, phase: 3.5 }
+  { spawnId: 'north_golem_1', enemyId: 'adamant_golem', x: 4.5, z: -55.0, radius: 0.9, speed: 0.45, phase: 3.5 },
+
+  // Silverbrook Valley mid-level wilderness camps (x in [28, 78])
+  { spawnId: 'silverbrook_raider_1', enemyId: 'goblin_raider', x: 38.5, z: 11.5, radius: 1.1, speed: 0.72, phase: 0.6 },
+  { spawnId: 'silverbrook_raider_2', enemyId: 'goblin_raider', x: 44.0, z: -13.5, radius: 1.0, speed: 0.7, phase: 2.4 },
+  { spawnId: 'silverbrook_wolf_1', enemyId: 'dire_wolf', x: 65.5, z: -12.5, radius: 1.2, speed: 0.88, phase: 1.7 },
+  { spawnId: 'silverbrook_skeleton_1', enemyId: 'skeleton_archer', x: 68.0, z: -4.2, radius: 1.0, speed: 0.6, phase: 3.4 },
+  { spawnId: 'silverbrook_bandit_1', enemyId: 'highway_bandit', x: 72.5, z: 14.5, radius: 1.1, speed: 0.72, phase: 4.2 }
 ];
 
 interface WorldMonsterInstance {
@@ -541,6 +644,8 @@ export class SceneShell {
   private textures: ProceduralTextureLibrary;
   private waterMesh: WaterMesh | null = null;
   private oceanWaterMesh: WaterMesh | null = null;
+  private riverWaterMesh: WaterMesh | null = null;
+  private eastHarborWaterMesh: WaterMesh | null = null;
   private fountainWaterMesh: WaterMesh | null = null;
   private lodestoneCrystal: THREE.Mesh | null = null;
   private lighthouseBeacon: THREE.Group | null = null;
@@ -757,8 +862,12 @@ export class SceneShell {
       maxZ: WORLD_MAX_Z,
       isTerrainWater: (x: number, z: number) => {
         const y = getTerrainHeight(x, z);
-        // Saltmere Cove ocean plane sits at y = -0.18 starting at z = 31.5; block before stepping into water
-        if (z > 31.2 && y <= -0.13) return true;
+        // Saltmere Cove ocean plane sits at y = -0.18 starting at z = 31.5 (scoped to |x| <= 68)
+        if (Math.abs(x) <= 68 && z > 31.2 && y <= -0.13) return true;
+        // Silverbrook River channel (x ≈ 54) — off-bridge wading blocked
+        if (x > 46 && x < 63 && z > -115 && z < 75 && y <= -0.22) return true;
+        // Eastern Harbor Sea east of Dawnport Harbor (x > 119.5)
+        if (x > 119.5 && z >= -26 && z <= 38 && y <= -0.13) return true;
         // Courtyard SW mill pond water plane sits at y = 0.02
         const pd = Math.hypot((x - POND_CENTER_X) / 4.2, (z - POND_CENTER_Z) / 3.0);
         if (pd < 1.18 && y <= 0.01) return true;
@@ -1452,7 +1561,7 @@ export class SceneShell {
   }
 
   private buildSkyDome(): void {
-    const skyGeo = new THREE.SphereGeometry(220, 28, 18);
+    const skyGeo = new THREE.SphereGeometry(380, 28, 18);
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
@@ -1599,7 +1708,7 @@ export class SceneShell {
   }
 
   private buildSculptedTerrain(): THREE.Mesh {
-    const geo = new THREE.PlaneGeometry(164, 164, 160, 160);
+    const geo = new THREE.PlaneGeometry(320, 320, 180, 180);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1629,21 +1738,42 @@ export class SceneShell {
       const pd = Math.hypot((x - POND_CENTER_X) / 3.9, (z - POND_CENTER_Z) / 2.85);
       const plazaDist = Math.hypot(x, z);
       const northRoadCenter = z < -12 ? Math.sin((z + 12) * 0.09) * 3.0 : 0;
+      const tradeRoadZ = x < 50 ? -4.0 * smoothstep(22, 46, x) : -4.0 + 10.0 * smoothstep(58, 82, x);
+      const onTradeRoad = x >= 2.0 && x <= 84.0 && Math.abs(z - tradeRoadZ) < 2.25;
+      const onFootPath = x >= 42.0 && x <= 68.0 && Math.abs(z - 15.8) < 1.85;
+      const onDawnportPlaza =
+        x >= 82.0 && x <= 119.5 && z >= -14.0 && z <= 28.0 &&
+        (Math.hypot(x - DAWNPORT_CENTER_X, z - DAWNPORT_CENTER_Z) < 10.5 ||
+          Math.abs(z - DAWNPORT_CENTER_Z) < 3.4 ||
+          Math.abs(x - DAWNPORT_CENTER_X) < 3.2);
       const onPath =
         plazaDist < 3.2 ||
         (Math.abs(x) < 1.8 && z > -14 && z < 32.5) ||
         (z <= -12 && z > -60 && Math.abs(x - northRoadCenter) < 2.2) ||
-        (Math.abs(z - 0.5) < 1.35 && Math.abs(x) < 4.6);
+        (Math.abs(z - 0.5) < 1.35 && Math.abs(x) < 4.6) ||
+        onTradeRoad ||
+        onFootPath ||
+        onDawnportPlaza;
+
+      const riverX = getSilverbrookRiverCenterX(z);
+      const inRiver = x > 46 && x < 63 && z > -115 && z < 75 && Math.abs(x - riverX) < 4.2 && y < -0.15;
+      const inEastSea = x > 119.5 && z >= -26 && z <= 38 && y < -0.1;
 
       const noise = (Math.sin(x * 0.9 + z * 0.7) + Math.cos(x * 0.45 - z * 1.1)) * 0.25 + 0.5;
 
       if (y > 1.35) {
         const rockMix = smoothstep(1.35, 5.2, y);
         tmpColor.copy(cSlate).lerp(cPeak, rockMix * 0.72 + noise * 0.28);
-      } else if (z > 32 && y < -0.1) {
+      } else if (inEastSea) {
         const bedMix = smoothstep(-0.85, -0.1, y);
         tmpColor.copy(cSeaBed).lerp(cSand, bedMix);
-      } else if (z > 16 && !onPath) {
+      } else if (inRiver) {
+        const bedMix = smoothstep(-0.75, -0.15, y);
+        tmpColor.copy(cSeaBed).lerp(cPondBed, 0.5).lerp(cSand, bedMix * 0.55);
+      } else if (Math.abs(x) <= 68 && z > 32 && y < -0.1) {
+        const bedMix = smoothstep(-0.85, -0.1, y);
+        tmpColor.copy(cSeaBed).lerp(cSand, bedMix);
+      } else if (Math.abs(x) <= 68 && z > 16 && !onPath) {
         const beachMix = smoothstep(16, 26, z);
         tmpColor.copy(cMeadow).lerp(cBeachSand, beachMix * (0.85 + noise * 0.15));
       } else if (y < -0.14 || pd < 1.05) {
@@ -1653,9 +1783,13 @@ export class SceneShell {
         tmpColor.copy(cSand).lerp(cMeadow, smoothstep(1.05, 1.26, pd));
       } else if (onPath) {
         tmpColor.copy(cCobbleAlt).lerp(cCobble, noise);
-      } else if (z < -13) {
+      } else if (z < -13 && x < 70) {
         const ridgeMix = smoothstep(-32, -52, z) * smoothstep(8, 22, Math.abs(x));
         tmpColor.copy(cTwilightMoss).lerp(cGrove, noise * 0.45).lerp(cSlate, ridgeMix * 0.78);
+      } else if (x > 22 && x < 82) {
+        tmpColor.copy(cMeadow).lerp(cGroveLight, noise * 0.55);
+      } else if (x >= 82 && x <= 122) {
+        tmpColor.copy(cMeadow).lerp(cGrove, noise * 0.35);
       } else if (x < -1.8 && z < 2.1) {
         tmpColor.copy(cGrove).lerp(cGroveLight, noise);
       } else if (x > 2.6 && z < 0.8) {
@@ -2103,21 +2237,46 @@ export class SceneShell {
     const sideWallMidZ = (SOUTH_WALL_Z + NORTH_WALL_Z) * 0.5;
     const leftWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, sideWallLen), sideWallStoneMat));
     leftWall.position.set(-KEEP_HALF_X, 1.85, sideWallMidZ);
-    const rightWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, sideWallLen), sideWallStoneMat));
-    rightWall.position.set(KEEP_HALF_X, 1.85, sideWallMidZ);
-    this.scene.add(leftWall, rightWall);
+    this.scene.add(leftWall);
     this.worldCollision.addBox(-KEEP_HALF_X, sideWallMidZ, 0.85, sideWallLen * 0.5, 'keep_wall', 0, 'west_wall');
-    this.worldCollision.addBox(KEEP_HALF_X, sideWallMidZ, 0.85, sideWallLen * 0.5, 'keep_wall', 0, 'east_wall');
+
+    // East wall split open at z = 0 for the Silverbrook Valley Trade Gatehouse Arch
+    const eastSegNLen = -EAST_ARCH_HALF_W - NORTH_WALL_Z; // 12.8u
+    const eastSegNMidZ = NORTH_WALL_Z + eastSegNLen * 0.5;
+    const eastWallN = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, eastSegNLen), sideWallStoneMat));
+    eastWallN.position.set(KEEP_HALF_X, 1.85, eastSegNMidZ);
+    const eastSegSLen = SOUTH_WALL_Z - EAST_ARCH_HALF_W; // 11.8u
+    const eastSegSMidZ = EAST_ARCH_HALF_W + eastSegSLen * 0.5;
+    const eastWallS = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, eastSegSLen), sideWallStoneMat));
+    eastWallS.position.set(KEEP_HALF_X, 1.85, eastSegSMidZ);
+    this.scene.add(eastWallN, eastWallS);
+    this.worldCollision.addBox(KEEP_HALF_X, eastSegNMidZ, 0.85, eastSegNLen * 0.5, 'keep_wall', 0, 'east_wall_n');
+    this.worldCollision.addBox(KEEP_HALF_X, eastSegSMidZ, 0.85, eastSegSLen * 0.5, 'keep_wall', 0, 'east_wall_s');
+
+    // Twin East Gatehouse Turrets & Arch Lintel
+    const eastArchLintel = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.45, EAST_ARCH_HALF_W * 2 + 1.4), darkStoneMat));
+    eastArchLintel.position.set(KEEP_HALF_X, 4.35, 0);
+    this.scene.add(eastArchLintel);
+    for (const tzSide of [-1, 1]) {
+      const turret = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.55, 6.4, 10), stoneMat));
+      turret.position.set(KEEP_HALF_X, 3.1, tzSide * (EAST_ARCH_HALF_W + 0.95));
+      const turretCap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.65, 2.2, 10), roofSlateMat));
+      turretCap.position.set(KEEP_HALF_X, 7.25, tzSide * (EAST_ARCH_HALF_W + 0.95));
+      this.scene.add(turret, turretCap);
+      this.worldCollision.addCircle(KEEP_HALF_X, tzSide * (EAST_ARCH_HALF_W + 0.95), 1.45, 'keep_wall', `east_gate_turret_${tzSide > 0 ? 's' : 'n'}`);
+    }
 
     for (const side of [-1, 1]) {
       const wx = side * KEEP_HALF_X;
       for (let wz = NORTH_WALL_Z + 2.4; wz <= SOUTH_WALL_Z - 2.4; wz += 2.8) {
+        if (side === 1 && Math.abs(wz) < EAST_ARCH_HALF_W + 1.3) continue;
         const sMerlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.85, 1.25), stoneMat));
         sMerlon.position.set(wx, 4.05, wz);
         this.scene.add(sMerlon);
       }
       const buttressGeo = this.createGothicButtressGeo(0.9, 3.4, 1.1);
       for (const bz of [-10.0, -3.5, 3.0, 9.5]) {
+        if (side === 1 && Math.abs(bz) < EAST_ARCH_HALF_W + 1.0) continue;
         const buttress = castShadowMesh(new THREE.Mesh(buttressGeo, stoneMat));
         buttress.position.set(wx - side * 0.72, -0.1, bz);
         if (side === 1) buttress.rotation.y = Math.PI;
@@ -2125,6 +2284,7 @@ export class SceneShell {
       }
 
       for (const tz of [-9.5, 0.0, 9.5]) {
+        if (side === 1 && tz === 0.0) continue;
         const sCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(wx - side * 0.74, 2.35, tz),
           new THREE.Vector3(wx - side * 0.94, 2.45, tz),
@@ -3863,8 +4023,575 @@ export class SceneShell {
       this.worldCollision.addCircle(bx, bz, bs * 1.15, 'boulder');
     }
 
+    // 15b. Distant Second Town (Dawnport Harbor) & Scenic Silverbrook Valley Wilderness
+    this.buildEastWildernessAndDawnport(stoneMat, darkStoneMat, woodMat, plasterMat, roofSlateMat);
+
     // 16. Persistent Direct-World Roaming Monsters
     this.buildRoamingMonsters();
+  }
+
+  private buildEastWildernessAndDawnport(
+    stoneMat: THREE.MeshStandardMaterial,
+    darkStoneMat: THREE.MeshStandardMaterial,
+    timberMat: THREE.MeshStandardMaterial,
+    plasterMat: THREE.MeshStandardMaterial,
+    roofMat: THREE.MeshStandardMaterial
+  ): void {
+    const castShadowMesh = <T extends THREE.Mesh>(m: T): T => {
+      m.castShadow = true;
+      m.receiveShadow = true;
+      return m;
+    };
+    const deckWoodMat = new THREE.MeshStandardMaterial({ color: '#7a5434', roughness: 0.85, metalness: 0.04 });
+    const railWoodMat = new THREE.MeshStandardMaterial({ color: '#5c3c22', roughness: 0.88, metalness: 0.04 });
+    const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#3b4048', roughness: 0.42, metalness: 0.72 });
+    const lanternGlowMat = new THREE.MeshStandardMaterial({
+      color: '#ffd984',
+      emissive: '#f59e0b',
+      emissiveIntensity: 1.5,
+      roughness: 0.2
+    });
+    const foliageMats = {
+      oak: new THREE.MeshStandardMaterial({ color: '#3c7a38', roughness: 0.82 }),
+      willow: new THREE.MeshStandardMaterial({ color: '#5b8a4e', roughness: 0.84 }),
+      maple: new THREE.MeshStandardMaterial({ color: '#b55628', roughness: 0.8 }),
+      yew: new THREE.MeshStandardMaterial({ color: '#274f38', roughness: 0.86 }),
+      magic: new THREE.MeshStandardMaterial({
+        color: '#3c8bd4',
+        emissive: '#1e5ba8',
+        emissiveIntensity: 0.55,
+        roughness: 0.45
+      })
+    };
+
+    // 1. Silverbrook River water plane flowing north-south around x ≈ 54
+    this.riverWaterMesh = createWaterMesh({
+      width: 11.5,
+      depth: 185,
+      segments: 40,
+      deepColor: '#134e6f',
+      shallowColor: '#2d8fa8',
+      foamColor: '#ecfeff',
+      sunColor: '#ffe0a3',
+      twilightColor: '#3a7ca5',
+      fogColor: FOG_COLOR_HEX,
+      fogDensity: FOG_DENSITY,
+      sunDirection: SUN_DIR,
+      normalMap: this.textures.getWaterNormal(1, 2),
+      isOcean: false
+    });
+    this.riverWaterMesh.position.set(SILVERBROOK_RIVER_X, -0.22, -20);
+    this.scene.add(this.riverWaterMesh);
+
+    // 2. Two Wooden River Bridges with solid 3D side railings & WalkableDeck registration
+    const makeRiverBridge = (
+      id: string,
+      minX: number,
+      maxX: number,
+      minZ: number,
+      maxZ: number
+    ) => {
+      const cx = (minX + maxX) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      const w = maxX - minX;
+      const d = maxZ - minZ;
+      const deckY = 0.28;
+
+      const deck = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, d), deckWoodMat));
+      deck.position.set(cx, deckY - 0.12, cz);
+      this.scene.add(deck);
+
+      // Piling supports
+      for (const px of [minX + 1.1, cx, maxX - 1.1]) {
+        for (const pz of [minZ + 0.35, maxZ - 0.35]) {
+          const post = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 1.4, 7), railWoodMat));
+          post.position.set(px, deckY - 0.7, pz);
+          this.scene.add(post);
+        }
+      }
+
+      // North & South 3D wooden railings + solid bridge_rail colliders (open at West & East ends)
+      for (const side of [-1, 1]) {
+        const rz = side < 0 ? minZ + 0.12 : maxZ - 0.12;
+        const rail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, 0.16), railWoodMat));
+        rail.position.set(cx, deckY + 0.88, rz);
+        const midRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.12), railWoodMat));
+        midRail.position.set(cx, deckY + 0.48, rz);
+        this.scene.add(rail, midRail);
+
+        for (let px = minX + 0.25; px <= maxX - 0.2; px += 2.15) {
+          const rPost = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.0, 0.16), railWoodMat));
+          rPost.position.set(px, deckY + 0.46, rz);
+          this.scene.add(rPost);
+        }
+
+        this.worldCollision.addBox(cx, rz, w * 0.5, 0.18, 'bridge_rail', 0, `${id}_rail_${side < 0 ? 'n' : 's'}`);
+      }
+
+      this.worldCollision.addWalkableDeck({
+        id,
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+        deckY,
+        entryZones: [
+          { minX: minX - 1.2, maxX: minX + 0.9, minZ: minZ + 0.25, maxZ: maxZ - 0.25 },
+          { minX: maxX - 0.9, maxX: maxX + 1.2, minZ: minZ + 0.25, maxZ: maxZ - 0.25 }
+        ]
+      });
+    };
+
+    makeRiverBridge('silverbrook_main_bridge', 48.0, 60.0, -6.2, -1.8);
+    makeRiverBridge('silverbrook_south_footbridge', 49.0, 61.0, 14.0, 17.6);
+
+    // 3. Crossroads Wayposts with glowing lanterns along Silverbrook Trade Road
+    for (const [wx, wz] of [
+      [30.5, -3.2],
+      [48.0, -6.8],
+      [70.5, 3.2]
+    ] as Array<[number, number]>) {
+      const wy = getTerrainHeight(wx, wz);
+      const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.8, 0.22), railWoodMat));
+      post.position.set(wx, wy + 1.4, wz);
+      const arm = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.14), railWoodMat));
+      arm.position.set(wx + 0.35, wy + 2.6, wz);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.26), lanternGlowMat);
+      lamp.position.set(wx + 0.72, wy + 2.34, wz);
+      this.scene.add(post, arm, lamp);
+      this.worldCollision.addCircle(wx, wz, 0.35, 'prop', `waypost_${wx}`);
+    }
+
+    // 4. Silverbrook Valley Foraging Groves (Oak, Willow, Maple, Yew, shimmering Magic Trees)
+    const addEastTree = (
+      x: number,
+      z: number,
+      nodeId: string,
+      label: string,
+      kind: keyof typeof foliageMats
+    ) => {
+      const y = getTerrainHeight(x, z);
+      const grp = new THREE.Group();
+      grp.position.set(x, y, z);
+      const trunkH = kind === 'magic' ? 2.6 : kind === 'yew' ? 2.2 : 1.9;
+      const trunk = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, trunkH, 7), timberMat));
+      trunk.position.y = trunkH * 0.5;
+      grp.add(trunk);
+      const canopyR = kind === 'magic' ? 1.55 : kind === 'yew' ? 1.4 : 1.25;
+      const canopy = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(canopyR, 1), foliageMats[kind]));
+      canopy.position.y = trunkH + canopyR * 0.55;
+      grp.add(canopy);
+      if (kind === 'magic') {
+        const halo = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.22, 0),
+          new THREE.MeshBasicMaterial({ color: '#93e5ff' })
+        );
+        halo.position.set(0.9, trunkH + 1.2, 0.6);
+        grp.add(halo);
+      }
+      this.scene.add(grp);
+      this.worldCollision.addCircle(x, z, 0.72, 'tree', nodeId);
+      this.registerInteractive(grp, { type: 'gathering', id: nodeId, name: label });
+    };
+
+    addEastTree(32.5, -11.5, 'oak_tree', 'Silverbrook Oak', 'oak');
+    addEastTree(36.0, 9.5, 'oak_tree', 'Valley Oak', 'oak');
+    addEastTree(46.2, 6.2, 'willow_tree', 'Riverbank Willow', 'willow');
+    addEastTree(47.0, -14.8, 'willow_tree', 'Silverbrook Willow', 'willow');
+    addEastTree(63.2, -10.5, 'maple_tree', 'Crimson Maple', 'maple');
+    addEastTree(66.5, 19.5, 'maple_tree', 'Valley Maple', 'maple');
+    addEastTree(74.0, -13.0, 'yew_tree', 'Elder Yew', 'yew');
+    addEastTree(39.5, -15.5, 'magic_tree', 'Magic Tree', 'magic');
+    addEastTree(72.0, -2.5, 'magic_tree', 'Magic Tree', 'magic');
+
+    // 5. Silverbrook Valley Mining Outcrops (Iron, Silver, Coal, Gold, Mithril)
+    const addEastRock = (x: number, z: number, nodeId: string, label: string, veinColor: string) => {
+      const y = getTerrainHeight(x, z);
+      const grp = new THREE.Group();
+      grp.position.set(x, y, z);
+      const boulder = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.88, 1), darkStoneMat));
+      boulder.scale.set(1.15, 0.78, 1.0);
+      boulder.position.y = 0.52;
+      const veinMat = new THREE.MeshStandardMaterial({ color: veinColor, roughness: 0.35, metalness: 0.55 });
+      const vein = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), veinMat);
+      vein.position.set(0.32, 0.68, 0.45);
+      grp.add(boulder, vein);
+      this.scene.add(grp);
+      this.worldCollision.addCircle(x, z, 0.92, 'ore', nodeId);
+      this.registerInteractive(grp, { type: 'gathering', id: nodeId, name: label });
+    };
+
+    addEastRock(35.0, -9.2, 'iron_rock', 'Valley Iron Vein', '#9ca3af');
+    addEastRock(41.8, 13.5, 'silver_rock', 'Silverbrook Silver Vein', '#e2e8f0');
+    addEastRock(62.8, 11.2, 'coal_rock', 'Eastbank Coal Seam', '#1f2937');
+    addEastRock(75.5, 11.0, 'gold_rock', 'Dawnport Gold Vein', '#f59e0b');
+    addEastRock(68.2, -16.8, 'mithril_rock', 'Silverbrook Mithril Vein', '#3b82f6');
+
+    // Mossy Wayfarer Ruins in Silverbrook Valley
+    for (const [rx, rz] of [
+      [42.5, 3.8],
+      [63.5, -1.8]
+    ] as Array<[number, number]>) {
+      const ry = getTerrainHeight(rx, rz);
+      const pillar = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.4, 0.85), stoneMat));
+      pillar.position.set(rx, ry + 1.15, rz);
+      const ruinBlock = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.75, 0.85), darkStoneMat));
+      ruinBlock.position.set(rx + 1.0, ry + 0.35, rz + 0.25);
+      this.scene.add(pillar, ruinBlock);
+      this.worldCollision.addCircle(rx, rz, 0.8, 'prop', `wayfarer_ruin_${rx}`);
+    }
+
+    // 6. Dawnport Harbor Town (center = (102, 6), spanning x in [82, 136], z in [-18, +32])
+    const townY = getTerrainHeight(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z);
+
+    // West Stone & Timber Town Archway at x = 82, z = 6
+    for (const sz of [-1, 1]) {
+      const pillar = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.6, 5.2, 1.6), stoneMat));
+      pillar.position.set(82.0, townY + 2.6, DAWNPORT_CENTER_Z + sz * 3.8);
+      const cap = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.45, 2.0), darkStoneMat));
+      cap.position.set(82.0, townY + 5.4, DAWNPORT_CENTER_Z + sz * 3.8);
+      this.scene.add(pillar, cap);
+      this.worldCollision.addBox(82.0, DAWNPORT_CENTER_Z + sz * 3.8, 0.9, 0.9, 'keep_wall', 0, `dawnport_arch_${sz < 0 ? 'n' : 's'}`);
+    }
+    const archBeam = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.85, 8.8), timberMat));
+    archBeam.position.set(82.0, townY + 5.05, DAWNPORT_CENTER_Z);
+    this.scene.add(archBeam);
+
+    // Compass Rose Harbor Fountain Plaza & cobblestone plaza overlay at (102, 6)
+    const cobbleTex = this.textures.getRepeat('cobble', 5, 5);
+    const dawnCobbleMat = new THREE.MeshStandardMaterial({
+      color: '#a89f92',
+      roughness: 0.9,
+      metalness: 0.04,
+      ...(cobbleTex.map ? { map: cobbleTex.map } : {}),
+      ...(cobbleTex.bumpMap ? { bumpMap: cobbleTex.bumpMap, bumpScale: 0.04 } : {})
+    });
+    const plazaDisc = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(11.2, 11.4, 0.08, 28), dawnCobbleMat));
+    plazaDisc.position.set(DAWNPORT_CENTER_X, townY + 0.02, DAWNPORT_CENTER_Z);
+    const mainRoadOverlay = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(38.0, 0.07, 6.2), dawnCobbleMat));
+    mainRoadOverlay.position.set(100.8, townY + 0.015, DAWNPORT_CENTER_Z);
+    const crossRoadOverlay = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.07, 26.0), dawnCobbleMat));
+    crossRoadOverlay.position.set(DAWNPORT_CENTER_X, townY + 0.015, DAWNPORT_CENTER_Z);
+    const compassRing = castShadowMesh(new THREE.Mesh(new THREE.RingGeometry(2.7, 3.6, 20), darkStoneMat));
+    compassRing.rotation.x = -Math.PI * 0.5;
+    compassRing.position.set(DAWNPORT_CENTER_X, townY + 0.068, DAWNPORT_CENTER_Z);
+    this.scene.add(plazaDisc, mainRoadOverlay, crossRoadOverlay, compassRing);
+
+    const basin = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.55, 0.65, 16), stoneMat));
+    basin.position.set(DAWNPORT_CENTER_X, townY + 0.32, DAWNPORT_CENTER_Z);
+    const fountainTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.95, 1.95, 0.14, 16),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.35, roughness: 0.15 })
+    );
+    fountainTop.position.set(DAWNPORT_CENTER_X, townY + 0.62, DAWNPORT_CENTER_Z);
+    const spire = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 2.1, 8), darkStoneMat));
+    spire.position.set(DAWNPORT_CENTER_X, townY + 1.35, DAWNPORT_CENTER_Z);
+    this.scene.add(basin, fountainTop, spire);
+    this.worldCollision.addCircle(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z, 2.5, 'prop', 'dawnport_fountain');
+
+    // Half-Timbered Seafarer Tavern (The Gilded Anchor) + Interactive Cooking Range/Hearth
+    const tavern = new THREE.Group();
+    tavern.position.set(93.5, townY, -5.5);
+    const tavernBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.9, 6.5), stoneMat));
+    tavernBase.position.y = 0.45;
+    const tavernBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(9.2, 4.4, 6.2), plasterMat));
+    tavernBody.position.y = 2.2;
+    const tavernRoof = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(7.2, 3.0, 4), roofMat));
+    tavernRoof.rotation.y = Math.PI * 0.25;
+    tavernRoof.scale.set(1.0, 1.0, 0.72);
+    tavernRoof.position.y = 5.85;
+    tavern.add(tavernBase, tavernBody, tavernRoof);
+
+    // Timber corner posts & horizontal beams
+    for (const tx of [-4.58, 0, 4.58]) {
+      const vBeamF = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.26, 4.5, 0.24), railWoodMat));
+      vBeamF.position.set(tx, 2.25, 3.1);
+      const vBeamB = vBeamF.clone();
+      vBeamB.position.z = -3.1;
+      tavern.add(vBeamF, vBeamB);
+    }
+    for (const ty of [2.2, 4.32]) {
+      const hBeamF = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(9.35, 0.24, 0.24), railWoodMat));
+      hBeamF.position.set(0, ty, 3.1);
+      const hBeamB = hBeamF.clone();
+      hBeamB.position.z = -3.1;
+      tavern.add(hBeamF, hBeamB);
+    }
+    // Warm lit windows on front facade
+    for (const wx of [-2.4, 2.4]) {
+      for (const wy of [2.85, 1.55]) {
+        if (wy < 2.0 && Math.abs(wx) < 1.2) continue;
+        const winFrame = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.92, 0.14), railWoodMat));
+        winFrame.position.set(wx, wy, 3.12);
+        const winPane = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.68, 0.16), lanternGlowMat);
+        winPane.position.set(wx, wy, 3.13);
+        tavern.add(winFrame, winPane);
+      }
+    }
+    // Recessed front door beside hearth
+    const doorFrame = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.36, 2.05, 0.18), darkStoneMat));
+    doorFrame.position.set(2.35, 1.02, 3.14);
+    const doorLeaf = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.06, 1.88, 0.2), railWoodMat));
+    doorLeaf.position.set(2.35, 0.94, 3.16);
+    tavern.add(doorFrame, doorLeaf);
+    // Stone chimney rising through roof
+    const chimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.15, 5.2, 1.05), darkStoneMat));
+    chimney.position.set(-2.9, 5.0, -1.6);
+    tavern.add(chimney);
+
+    const hearthBox = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.2, 1.1), darkStoneMat));
+    hearthBox.position.set(0, 0.6, 3.6);
+    const hearthEmber = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.45, 0.45), lanternGlowMat);
+    hearthEmber.position.set(0, 0.65, 4.05);
+    tavern.add(hearthBox, hearthEmber);
+    this.scene.add(tavern);
+    this.worldCollision.addBox(93.5, -5.5, 4.7, 3.2, 'building', 0, 'dawnport_tavern');
+    this.registerInteractive(hearthBox, { type: 'cooking', id: 'cook_chicken', name: 'Gilded Anchor Range' });
+    this.registerInteractive(hearthEmber, { type: 'cooking', id: 'cook_chicken', name: 'Gilded Anchor Range' });
+
+    // Stone Artisans' Guildhall + Interactive Crafting Workbench
+    const guild = new THREE.Group();
+    guild.position.set(93.5, townY, 17.5);
+    const guildBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(9.4, 4.8, 6.4), stoneMat));
+    guildBody.position.y = 2.4;
+    const guildRoof = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(7.3, 3.1, 4), roofMat));
+    guildRoof.rotation.y = Math.PI * 0.25;
+    guildRoof.scale.set(1.0, 1.0, 0.74);
+    guildRoof.position.y = 6.35;
+    guild.add(guildBody, guildRoof);
+    for (const gx of [-4.6, -1.6, 1.6, 4.6]) {
+      const pilaster = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.45, 4.85, 0.45), darkStoneMat));
+      pilaster.position.set(gx, 2.42, -3.22);
+      guild.add(pilaster);
+    }
+    for (const gwx of [-3.1, 3.1]) {
+      const gWin = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.9, 0.16), lanternGlowMat);
+      gWin.position.set(gwx, 3.05, -3.22);
+      guild.add(gWin);
+    }
+    const bench = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 1.0), timberMat));
+    bench.position.set(0, 0.45, -3.7);
+    guild.add(bench);
+    this.scene.add(guild);
+    this.worldCollision.addBox(93.5, 17.5, 4.8, 3.3, 'building', 0, 'dawnport_guildhall');
+    this.registerInteractive(bench, { type: 'crafting', id: 'craft_arrow_shafts', name: 'Artisans’ Workbench' });
+
+    // Dawnport Smithy & Blast Furnace (Interactive Furnace + Anvil)
+    const furnaceGrp = new THREE.Group();
+    furnaceGrp.position.set(109.5, townY, -5.2);
+    const fBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.6, 2.6), darkStoneMat));
+    fBase.position.y = 0.3;
+    const furnace = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.5, 2.2), stoneMat));
+    furnace.position.y = 1.65;
+    const fArch = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.25, 0.35), darkStoneMat));
+    fArch.position.set(0, 1.05, 1.08);
+    const furnaceGlow = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.85, 0.25), lanternGlowMat);
+    furnaceGlow.position.set(0, 0.95, 1.22);
+    const fChimney = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 2.8, 8), darkStoneMat));
+    fChimney.position.set(0, 4.1, -0.2);
+    const fBand = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.16, 2.3), darkMetalMat));
+    fBand.position.y = 2.4;
+    furnaceGrp.add(fBase, furnace, fArch, furnaceGlow, fChimney, fBand);
+    this.scene.add(furnaceGrp);
+    const anvil = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.85, 0.65), darkMetalMat));
+    anvil.position.set(109.5, townY + 0.42, -1.6);
+    this.scene.add(anvil);
+    this.worldCollision.addBox(109.5, -5.2, 1.35, 1.25, 'station', 0, 'dawnport_furnace');
+    this.worldCollision.addCircle(109.5, -1.6, 0.7, 'station', 'dawnport_anvil');
+    this.registerInteractive(furnace, { type: 'smithing', id: 'smelt_bronze_bar', name: 'Dawnport Blast Furnace' });
+    this.registerInteractive(anvil, { type: 'smithing', id: 'forge_bronze_dagger', name: 'Dawnport Anvil' });
+
+    // Tall Dawnport Beacon Lighthouse
+    const lhX = 117.5;
+    const lhZ = -11.5;
+    const lhTower = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.4, 14.5, 12), plasterMat));
+    lhTower.position.set(lhX, townY + 7.25, lhZ);
+    const lhBand = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.95, 2.0, 12), new THREE.MeshStandardMaterial({ color: '#8f2c2c', roughness: 0.7 })));
+    lhBand.position.set(lhX, townY + 8.5, lhZ);
+    const lhCap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(2.05, 2.4, 12), roofMat));
+    lhCap.position.set(lhX, townY + 16.4, lhZ);
+    const lhGlow = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 1.8, 10), lanternGlowMat);
+    lhGlow.position.set(lhX, townY + 14.8, lhZ);
+    this.scene.add(lhTower, lhBand, lhCap, lhGlow);
+    this.worldCollision.addCircle(lhX, lhZ, 2.55, 'building', 'dawnport_lighthouse');
+
+    // Bank Booth & Market Stalls (Chandlery & Armory shops)
+    const addMarketStall = (x: number, z: number, shopId: string, name: string, canopyColor: string) => {
+      const grp = new THREE.Group();
+      grp.position.set(x, townY, z);
+      const counter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.0, 1.2), timberMat));
+      counter.position.y = 0.5;
+      for (const sx of [-1.35, 1.35]) {
+        const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 0.14), railWoodMat));
+        post.position.set(sx, 1.3, -0.55);
+        grp.add(post);
+      }
+      const canopy = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.25, 1.8), new THREE.MeshStandardMaterial({ color: canopyColor, roughness: 0.75 })));
+      canopy.position.y = 2.6;
+      grp.add(counter, canopy);
+      this.scene.add(grp);
+      this.worldCollision.addBox(x, z, 1.5, 0.85, 'prop', 0, shopId);
+      this.registerInteractive(grp, { type: 'shop', id: shopId, name });
+    };
+
+    addMarketStall(108.5, 15.8, 'dawnport_chandlery', 'Dawnport Harbor Chandlery', '#1f6f8b');
+    addMarketStall(114.2, 15.8, 'dawnport_armory', 'Dawnport Black-Iron Armory', '#333740');
+
+    // 7. Eastern Harbor Sea & Wooden Harbor Docks (x in [119, 135])
+    this.eastHarborWaterMesh = createWaterMesh({
+      width: 96,
+      depth: 74,
+      segments: 36,
+      deepColor: '#0e4163',
+      shallowColor: '#2587a6',
+      foamColor: '#ecfeff',
+      sunColor: '#ffe0a3',
+      twilightColor: '#3a7ca5',
+      fogColor: FOG_COLOR_HEX,
+      fogDensity: FOG_DENSITY,
+      sunDirection: SUN_DIR,
+      normalMap: this.textures.getWaterNormal(1, 1),
+      isOcean: true
+    });
+    this.eastHarborWaterMesh.position.set(167.0, OCEAN_WATER_Y, 6.0);
+    this.scene.add(this.eastHarborWaterMesh);
+
+    const makeHarborDock = (
+      id: string,
+      minX: number,
+      maxX: number,
+      minZ: number,
+      maxZ: number,
+      withTipRail: boolean
+    ) => {
+      const cx = (minX + maxX) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      const w = maxX - minX;
+      const d = maxZ - minZ;
+      const deckY = 0.24;
+
+      const planks = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.22, d), deckWoodMat));
+      planks.position.set(cx, deckY - 0.11, cz);
+      this.scene.add(planks);
+
+      // Underwater support pilings
+      for (let px = minX + 1.0; px <= maxX - 0.5; px += 3.5) {
+        for (const pz of [minZ + 0.35, maxZ - 0.35]) {
+          const piling = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 1.8, 7), railWoodMat));
+          piling.position.set(px, deckY - 0.9, pz);
+          this.scene.add(piling);
+        }
+      }
+
+      // North & South railings with vertical posts connecting cleanly down to the deck
+      for (const side of [-1, 1]) {
+        const rz = side < 0 ? minZ + 0.12 : maxZ - 0.12;
+        const rail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, 0.15), railWoodMat));
+        rail.position.set(cx, deckY + 0.82, rz);
+        const midRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.12), railWoodMat));
+        midRail.position.set(cx, deckY + 0.44, rz);
+        this.scene.add(rail, midRail);
+
+        for (let px = minX + 0.25; px <= maxX - 0.15; px += 2.2) {
+          const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.94, 0.15), railWoodMat));
+          post.position.set(px, deckY + 0.42, rz);
+          this.scene.add(post);
+        }
+
+        this.worldCollision.addBox(cx, rz, w * 0.5, 0.18, 'dock_rail', 0, `${id}_rail_${side < 0 ? 'n' : 's'}`);
+      }
+      if (withTipRail) {
+        const tx = maxX - 0.12;
+        const tipRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, d), railWoodMat));
+        tipRail.position.set(tx, deckY + 0.82, cz);
+        const tipMidRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, d), railWoodMat));
+        tipMidRail.position.set(tx, deckY + 0.44, cz);
+        this.scene.add(tipRail, tipMidRail);
+
+        for (let pz = minZ + 0.2; pz <= maxZ - 0.15; pz += 1.9) {
+          const tPost = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.94, 0.15), railWoodMat));
+          tPost.position.set(tx, deckY + 0.42, pz);
+          this.scene.add(tPost);
+        }
+
+        this.worldCollision.addBox(tx, cz, 0.18, d * 0.5, 'dock_rail', 0, `${id}_tip_rail`);
+      }
+
+      this.worldCollision.addWalkableDeck({
+        id,
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+        deckY,
+        entryZones: [{ minX: minX - 1.2, maxX: minX + 1.0, minZ: minZ + 0.3, maxZ: maxZ - 0.3 }]
+      });
+    };
+
+    makeHarborDock('dawnport_main_dock', 119.0, 135.0, 2.6, 9.4, true);
+    makeHarborDock('dawnport_north_dock', 121.0, 133.0, -5.8, -1.8, true);
+    makeHarborDock('dawnport_south_dock', 121.0, 133.0, 13.8, 17.8, true);
+
+    // Moored Merchant Ship hull off main harbor pier
+    const hull = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 12.2), railWoodMat));
+    hull.position.set(139.2, 0.65, 6.0);
+    const mast = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 11.5, 8), timberMat));
+    mast.position.set(139.2, 6.4, 6.0);
+    const sail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.18, 5.8, 6.2), plasterMat));
+    sail.position.set(139.0, 7.2, 6.0);
+    this.scene.add(hull, mast, sail);
+
+    // Harbor Fishing Spots
+    const addFishingMarker = (x: number, z: number, nodeId: string, name: string) => {
+      const marker = new THREE.Mesh(
+        new THREE.RingGeometry(0.45, 0.72, 16),
+        new THREE.MeshBasicMaterial({ color: '#7dd3fc', side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+      );
+      marker.rotation.x = -Math.PI / 2;
+      marker.position.set(x, OCEAN_WATER_Y + 0.06, z);
+      this.scene.add(marker);
+      this.registerInteractive(marker, { type: 'gathering', id: nodeId, name });
+    };
+    addFishingMarker(126.5, 1.4, 'shrimp_spot', 'Harbor Shrimp Shallows');
+    addFishingMarker(129.0, 10.6, 'trout_spot', 'Harbor Trout Run');
+    addFishingMarker(134.5, -3.8, 'salmon_spot', 'Dawnport Salmon Shoal');
+    addFishingMarker(134.5, 15.8, 'lobster_spot', 'Dawnport Lobster Pots');
+
+    // 8. 3 New Dawnport NPCs (Harbormaster Selene, Innkeeper Bram, Master Artisan Corin)
+    const dawnportNpcSpecs: Array<{
+      id: string;
+      name: string;
+      x: number;
+      z: number;
+      robe: string;
+      trim: string;
+      questId?: string;
+    }> = [
+      { id: 'selene', name: 'Harbormaster Selene', x: 112.5, z: 6.0, robe: '#0f4c5c', trim: '#fbbf24', questId: 'dawnport_beacon' },
+      { id: 'bram', name: 'Innkeeper Bram', x: 96.5, z: 0.5, robe: '#7c2d12', trim: '#fde68a' },
+      { id: 'corin', name: 'Master Artisan Corin', x: 96.8, z: 12.2, robe: '#27272a', trim: '#38bdf8', questId: 'harbor_guild_charter' }
+    ];
+    for (const spec of dawnportNpcSpecs) {
+      const rig = createArticulatedNpc(spec, this.textures);
+      rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
+      this.scene.add(rig.root);
+      this.npcRigs.push(rig);
+      this.registerInteractive(rig.root, { type: 'npc', id: spec.id, name: spec.name });
+
+      if (spec.questId) {
+        const markerMat = new THREE.MeshStandardMaterial({
+          color: '#fbbf24',
+          emissive: '#d97706',
+          emissiveIntensity: 1.25,
+          roughness: 0.25,
+          metalness: 0.3
+        });
+        const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), markerMat);
+        marker.position.set(0, 2.28, 0);
+        rig.root.add(marker);
+        this.questMarkers.push({ questId: spec.questId, marker, mat: markerMat, baseY: 2.28 });
+      }
+    }
   }
 
   private buildRoamingMonsters(): void {
@@ -4895,22 +5622,35 @@ export class SceneShell {
     }
   }
 
+  private getSurfaceY(x: number, z: number): number {
+    const deck = this.worldCollision.findWalkableDeck(x, z);
+    if (deck) return deck.deckY;
+    return isOnCoastalDock(x, z) ? Math.max(0.24, getTerrainHeight(x, z)) : getTerrainHeight(x, z);
+  }
+
   private buildRouteWaypoints(destX: number, destZ: number): THREE.Vector3[] {
     let clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
     let clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
 
-    // Gently keep player out of the deep center of the courtyard pond or ocean (except railed decks!)
-    const destOnDock = isOnCoastalDock(clampedX, clampedZ);
+    // Gently keep player out of deep pond, ocean, or river (except railed decks!)
+    const destOnDock =
+      isOnCoastalDock(clampedX, clampedZ) ||
+      isOnRiverBridge(clampedX, clampedZ) ||
+      isOnDawnportDock(clampedX, clampedZ);
     if (!destOnDock && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
-      if (clampedZ > 24) {
+      if (clampedX > 119.5 && clampedZ >= -26 && clampedZ <= 38) {
+        clampedX = 118.8;
+      } else if (clampedZ > 24 && Math.abs(clampedX) <= 68) {
         if (Math.abs(clampedX) <= 3.0) {
           clampedZ = Math.min(clampedZ, 51.8);
         } else {
-          // Pull back to dry sandy shoreline above ocean plane
           while (clampedZ > 24 && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
             clampedZ -= 0.4;
           }
         }
+      } else if (clampedX > 46 && clampedX < 63) {
+        const riverX = getSilverbrookRiverCenterX(clampedZ);
+        clampedX = clampedX < riverX ? riverX - 4.6 : riverX + 4.6;
       } else {
         const dx = clampedX - POND_CENTER_X;
         const dz = clampedZ - POND_CENTER_Z;
@@ -4925,9 +5665,7 @@ export class SceneShell {
     let curZ = this.playerGroup.position.z;
 
     const pushWp = (wx: number, wz: number) => {
-      const wy = isOnCoastalDock(wx, wz)
-        ? Math.max(0.24, getTerrainHeight(wx, wz))
-        : getTerrainHeight(wx, wz);
+      const wy = this.getSurfaceY(wx, wz);
       waypoints.push(new THREE.Vector3(wx, wy, wz));
       curX = wx;
       curZ = wz;
@@ -4943,7 +5681,6 @@ export class SceneShell {
     const destOnMainPier = Math.abs(clampedX) <= 2.35 && clampedZ >= 31.0 && clampedZ <= 52.5;
     const destOnAnyDock = destOnWestWing || destOnEastWing || destOnMainPier;
 
-    // If navigating between wing piers / main pier / land, route via T-junctions & landward entrance
     if (startOnAnyDock && !destOnAnyDock) {
       if (startOnWestWing) pushWp(0, 43.65);
       if (startOnEastWing) pushWp(0, 45.65);
@@ -4957,6 +5694,38 @@ export class SceneShell {
       if (startOnEastWing && !destOnEastWing) pushWp(0, 45.65);
       if (!startOnWestWing && destOnWestWing) pushWp(0, 43.65);
       if (!startOnEastWing && destOnEastWing) pushWp(0, 45.65);
+    }
+
+    // Route through East Gatehouse arch (KEEP_HALF_X, 0) if crossing east keep wall outside arch gap
+    const crossesEastWall =
+      (curX < KEEP_HALF_X - 0.6 && clampedX > KEEP_HALF_X + 0.6) ||
+      (curX > KEEP_HALF_X + 0.6 && clampedX < KEEP_HALF_X - 0.6);
+    if (crossesEastWall) {
+      const t = (KEEP_HALF_X - curX) / (clampedX - curX);
+      const crossZ = curZ + (clampedZ - curZ) * t;
+      if (crossZ > NORTH_WALL_Z - 1.5 && crossZ < SOUTH_WALL_Z + 1.5 && Math.abs(crossZ) > EAST_ARCH_HALF_W - 0.3) {
+        const approachX = curX < KEEP_HALF_X ? KEEP_HALF_X - 2.0 : KEEP_HALF_X + 2.0;
+        const exitX = curX < KEEP_HALF_X ? KEEP_HALF_X + 2.0 : KEEP_HALF_X - 2.0;
+        pushWp(approachX, 0);
+        pushWp(exitX, 0);
+      }
+    }
+
+    // Route across Silverbrook River via nearest railed bridge (Main Trade z=-4.0 or South Footbridge z=15.8)
+    const crossesRiver =
+      (curX < SILVERBROOK_RIVER_X - 3.0 && clampedX > SILVERBROOK_RIVER_X + 3.0) ||
+      (curX > SILVERBROOK_RIVER_X + 3.0 && clampedX < SILVERBROOK_RIVER_X - 3.0);
+    if (crossesRiver && clampedZ > -70 && clampedZ < 55) {
+      const bridgeZ = Math.abs(clampedZ - 15.8) < Math.abs(clampedZ + 4.0) ? 15.8 : -4.0;
+      const westX = bridgeZ === -4.0 ? 48.2 : 49.2;
+      const eastX = bridgeZ === -4.0 ? 59.8 : 60.8;
+      if (curX < SILVERBROOK_RIVER_X) {
+        pushWp(westX, bridgeZ);
+        pushWp(eastX, bridgeZ);
+      } else {
+        pushWp(eastX, bridgeZ);
+        pushWp(westX, bridgeZ);
+      }
     }
 
     // Route through North Gatehouse arch (0, NORTH_WALL_Z) if crossing north keep wall outside arch gap
@@ -5032,9 +5801,7 @@ export class SceneShell {
   public setPlayerPosition(x: number, z: number): void {
     const cx = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, x));
     const cz = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, z));
-    const y = isOnCoastalDock(cx, cz)
-      ? Math.max(0.24, getTerrainHeight(cx, cz))
-      : getTerrainHeight(cx, cz);
+    const y = this.getSurfaceY(cx, cz);
     this.isPlayerWalking = false;
     this.moveWaypoints = [];
     this.pendingInteraction = null;
@@ -5727,6 +6494,8 @@ export class SceneShell {
 
     this.waterMesh?.update(dt);
     this.oceanWaterMesh?.update(dt);
+    this.riverWaterMesh?.update(dt);
+    this.eastHarborWaterMesh?.update(dt);
     this.fountainWaterMesh?.update(dt);
     if (this.lodestoneCrystal) {
       this.lodestoneCrystal.rotation.y += dt * 0.9;
@@ -5789,9 +6558,7 @@ export class SceneShell {
         this.playerGroup.position.x = res.x;
         this.playerGroup.position.z = res.z;
         this.walkTime += dt * (this.runEnabled ? 11.5 : 7.0);
-        this.playerGroup.position.y = isOnCoastalDock(res.x, res.z)
-          ? Math.max(0.24, getTerrainHeight(res.x, res.z))
-          : getTerrainHeight(res.x, res.z);
+        this.playerGroup.position.y = this.getSurfaceY(res.x, res.z);
         if (res.blocked && moved < 0.005) {
           if (this.moveWaypoints.length > 0) {
             this.playerTargetPos.copy(this.moveWaypoints.shift()!);
@@ -5812,9 +6579,7 @@ export class SceneShell {
         this.isPlayerWalking = false;
         const px = this.playerGroup.position.x;
         const pz = this.playerGroup.position.z;
-        this.playerGroup.position.y = isOnCoastalDock(px, pz)
-          ? Math.max(0.24, getTerrainHeight(px, pz))
-          : getTerrainHeight(px, pz);
+        this.playerGroup.position.y = this.getSurfaceY(px, pz);
         if (this.pendingInteraction) {
           const act = this.pendingInteraction;
           this.pendingInteraction = null;
@@ -5825,9 +6590,7 @@ export class SceneShell {
     } else {
       const px = this.playerGroup.position.x;
       const pz = this.playerGroup.position.z;
-      this.playerGroup.position.y = isOnCoastalDock(px, pz)
-        ? Math.max(0.24, getTerrainHeight(px, pz))
-        : getTerrainHeight(px, pz);
+      this.playerGroup.position.y = this.getSurfaceY(px, pz);
     }
 
     const gatherPulse =
@@ -5914,10 +6677,7 @@ export class SceneShell {
 
             m.curX = res.x;
             m.curZ = res.z;
-            const my = isOnCoastalDock(res.x, res.z)
-              ? Math.max(0.24, getTerrainHeight(res.x, res.z))
-              : getTerrainHeight(res.x, res.z);
-            m.rig.root.position.set(res.x, my, res.z);
+            m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
             m.rig.root.rotation.y = Math.atan2(dx, dz);
             m.movePhase += dt * (chaseSpeed * 2.8);
           } else {
@@ -5934,7 +6694,7 @@ export class SceneShell {
         if (distToHome <= 0.2) {
           m.curX = m.homeX;
           m.curZ = m.homeZ;
-          m.rig.root.position.set(m.homeX, getTerrainHeight(m.homeX, m.homeZ), m.homeZ);
+          m.rig.root.position.set(m.homeX, this.getSurfaceY(m.homeX, m.homeZ), m.homeZ);
           m.aiState = 'idle';
         } else {
           const returnSpeed = 2.0;
@@ -5945,11 +6705,28 @@ export class SceneShell {
 
           m.curX = res.x;
           m.curZ = res.z;
-          m.rig.root.position.set(res.x, getTerrainHeight(res.x, res.z), res.z);
+          m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
           m.rig.root.rotation.y = Math.atan2(dx, dz);
           m.movePhase += dt * (returnSpeed * 2.5);
         }
       } else {
+        // Proximity aggro ONLY for explicitly aggressive enemies during active gameplay
+        const enemyDef = getEnemyDef(m.enemyId);
+        if (
+          this.focusMode === 'gameplay' &&
+          enemyDef?.aggressive === true &&
+          this.playerCombatLevel <= enemyDef.combatLevel * 2
+        ) {
+          const distToPlayer = Math.hypot(
+            this.playerGroup.position.x - m.curX,
+            this.playerGroup.position.z - m.curZ
+          );
+          if (distToPlayer <= (enemyDef.aggroRadius ?? 3.5)) {
+            m.aiState = 'chasing';
+            this.lastPursuitSync.set(m.spawnId, `true:${distToPlayer <= 1.9}`);
+            this.onEnemyPursuitChange?.(m.spawnId, m.enemyId, true, distToPlayer <= 1.9);
+          }
+        }
         // Ambient idle patrol wander (constrained by water, rails, boulders, and walls)
         const ang = this.animTime * m.speed + m.phase;
         const wantX = m.homeX + Math.cos(ang) * m.radius;
@@ -5959,7 +6736,7 @@ export class SceneShell {
         const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
         m.curX = res.x;
         m.curZ = res.z;
-        m.rig.root.position.set(res.x, getTerrainHeight(res.x, res.z), res.z);
+        m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
         m.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
         m.movePhase += dt * (m.speed * 7.5);
       }

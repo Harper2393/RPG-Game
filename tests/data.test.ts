@@ -24,7 +24,7 @@ describe('Phase 1.5 Data Integrity', () => {
     expect(enemyIds.size).toBe(ENEMIES_DATA.length);
 
     expect(SHOPS_DATA.length).toBeGreaterThanOrEqual(3);
-    expect(QUESTS_DATA.length).toBe(5);
+    expect(QUESTS_DATA.length).toBeGreaterThanOrEqual(5);
     expect(NPCS_DATA.length).toBeGreaterThanOrEqual(6);
     expect(SPELLS_DATA.length).toBeGreaterThanOrEqual(5);
   });

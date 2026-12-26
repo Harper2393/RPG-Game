@@ -373,7 +373,7 @@ export class GameEngine {
       ensureShield();
       setCombatStyle(this.state, 'accurate');
     } else if (starterClass === 'archer') {
-      ensureWeaponCategory('oak_shortbow', 'ranged');
+      ensureWeaponCategory('shortbow', 'ranged');
       if (!this.state.equipment.ammo) {
         let ammoIdx = findItemSlot(this.state.inventory, 'bronze_arrow');
         if (ammoIdx < 0) {

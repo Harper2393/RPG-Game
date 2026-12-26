@@ -46,25 +46,35 @@ describe('28-Slot Inventory & Equipment Rules', () => {
     const state = createInitialGameState();
     addItem(state.inventory, 'iron_sword', 1);
     addItem(state.inventory, 'steel_body', 1);
+    addItem(state.inventory, 'black_sword', 1);
     addItem(state.inventory, 'mithril_helm', 1);
+    addItem(state.inventory, 'oak_shortbow', 1);
     addItem(state.inventory, 'willow_shortbow', 1);
     addItem(state.inventory, 'battlestaff', 1);
 
-    expect(equipItem(state, findItemSlot(state.inventory, 'iron_sword')).ok).toBe(false);
+    // Iron is Lv 1 Attack (equips on a fresh character)
+    expect(equipItem(state, findItemSlot(state.inventory, 'iron_sword')).ok).toBe(true);
+    // Higher tiers are locked at Lv 1
     expect(equipItem(state, findItemSlot(state.inventory, 'steel_body')).ok).toBe(false);
+    expect(equipItem(state, findItemSlot(state.inventory, 'black_sword')).ok).toBe(false);
     expect(equipItem(state, findItemSlot(state.inventory, 'mithril_helm')).ok).toBe(false);
+    expect(equipItem(state, findItemSlot(state.inventory, 'oak_shortbow')).ok).toBe(false);
     expect(equipItem(state, findItemSlot(state.inventory, 'willow_shortbow')).ok).toBe(false);
     expect(equipItem(state, findItemSlot(state.inventory, 'battlestaff')).ok).toBe(false);
 
     state.skills.attack = { level: 10, xp: xpForLevel(10) };
-    state.skills.defence = { level: 30, xp: xpForLevel(30) };
-    state.skills.ranged = { level: 15, xp: xpForLevel(15) };
+    state.skills.defence = { level: 20, xp: xpForLevel(20) };
+    state.skills.ranged = { level: 5, xp: xpForLevel(5) };
     state.skills.magic = { level: 20, xp: xpForLevel(20) };
 
-    expect(equipItem(state, findItemSlot(state.inventory, 'iron_sword')).ok).toBe(true);
     expect(equipItem(state, findItemSlot(state.inventory, 'steel_body')).ok).toBe(true);
+    expect(equipItem(state, findItemSlot(state.inventory, 'black_sword')).ok).toBe(true);
     expect(equipItem(state, findItemSlot(state.inventory, 'mithril_helm')).ok).toBe(true);
+    expect(equipItem(state, findItemSlot(state.inventory, 'oak_shortbow')).ok).toBe(true);
+    expect(equipItem(state, findItemSlot(state.inventory, 'willow_shortbow')).ok).toBe(false);
     expect(equipItem(state, findItemSlot(state.inventory, 'battlestaff')).ok).toBe(true);
+
+    state.skills.ranged = { level: 20, xp: xpForLevel(20) };
     expect(equipItem(state, findItemSlot(state.inventory, 'willow_shortbow')).ok).toBe(true);
   });
 
@@ -78,8 +88,8 @@ describe('28-Slot Inventory & Equipment Rules', () => {
       addItem(state.inventory, 'normal_logs', 1);
     }
 
-    // Equipping oak_shortbow (2H) would free 1 slot (itself) but needs 2 slots for sword + shield
-    const bowSlot = findItemSlot(state.inventory, 'oak_shortbow');
+    // Equipping shortbow (2H) would free 1 slot (itself) but needs 2 slots for sword + shield
+    const bowSlot = findItemSlot(state.inventory, 'shortbow');
     const rejected = equipItem(state, bowSlot);
     expect(rejected.ok).toBe(false);
     expect(state.equipment.weapon?.itemId).toBe('bronze_sword');
@@ -87,9 +97,9 @@ describe('28-Slot Inventory & Equipment Rules', () => {
 
     // Drop 1 log so there is 1 free slot (+ bow slot = 2 slots for sword + shield)
     dropItemFromSlot(state.inventory, findItemSlot(state.inventory, 'normal_logs'));
-    const swapped = equipItem(state, findItemSlot(state.inventory, 'oak_shortbow'));
+    const swapped = equipItem(state, findItemSlot(state.inventory, 'shortbow'));
     expect(swapped.ok).toBe(true);
-    expect(state.equipment.weapon?.itemId).toBe('oak_shortbow');
+    expect(state.equipment.weapon?.itemId).toBe('shortbow');
     expect(state.equipment.shield).toBeNull();
     expect(countItem(state.inventory, 'bronze_sword')).toBe(1);
     expect(countItem(state.inventory, 'wooden_shield')).toBe(1);
@@ -99,7 +109,7 @@ describe('28-Slot Inventory & Equipment Rules', () => {
     expect(shieldRes.ok).toBe(true);
     expect(state.equipment.shield?.itemId).toBe('wooden_shield');
     expect(state.equipment.weapon).toBeNull();
-    expect(countItem(state.inventory, 'oak_shortbow')).toBe(1);
+    expect(countItem(state.inventory, 'shortbow')).toBe(1);
   });
 
   it('aggregates offensive and defensive bonuses accurately and handles unequip', () => {

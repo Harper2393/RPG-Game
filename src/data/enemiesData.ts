@@ -2,12 +2,37 @@ import { EnemyDef } from '../engine/types';
 
 export const ENEMIES_DATA: readonly EnemyDef[] = [
   {
-    id: 'field_rat',
-    name: 'Field Rat',
-    combatLevel: 3,
-    maxHp: 8,
+    id: 'chicken',
+    name: 'Chicken',
+    combatLevel: 1,
+    maxHp: 3,
     attackSpeedTicks: 4,
     attackCategory: 'melee',
+    aggressive: false,
+    stats: { attack: 1, strength: 1, defence: 1, ranged: 1, magic: 1 },
+    bonuses: {
+      attackBonus: 0,
+      strengthBonus: 0,
+      meleeDefence: 0,
+      rangedDefence: 0,
+      magicDefence: 0
+    },
+    loot: [
+      { itemId: 'feather', minQty: 5, maxQty: 15, chance: 1.0 },
+      { itemId: 'raw_chicken', minQty: 1, maxQty: 1, chance: 0.9 },
+      { itemId: 'bones', minQty: 1, maxQty: 1, chance: 1.0 }
+    ],
+    location: 'Oakhaven Pasture',
+    color: '#e8dec8'
+  },
+  {
+    id: 'field_rat',
+    name: 'Field Rat',
+    combatLevel: 2,
+    maxHp: 5,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    aggressive: false,
     stats: { attack: 2, strength: 2, defence: 2, ranged: 1, magic: 1 },
     bonuses: {
       attackBonus: 0,
@@ -23,6 +48,55 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
     ],
     location: 'Granary Cellar',
     color: '#7a6855'
+  },
+  {
+    id: 'goblin',
+    name: 'Goblin',
+    combatLevel: 3,
+    maxHp: 6,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    aggressive: false,
+    stats: { attack: 3, strength: 3, defence: 2, ranged: 1, magic: 1 },
+    bonuses: {
+      attackBonus: 0,
+      strengthBonus: 0,
+      meleeDefence: 0,
+      rangedDefence: 0,
+      magicDefence: 0
+    },
+    loot: [
+      { itemId: 'coins', minQty: 4, maxQty: 14, chance: 0.92 },
+      { itemId: 'bones', minQty: 1, maxQty: 1, chance: 1.0 },
+      { itemId: 'mind_rune', minQty: 2, maxQty: 5, chance: 0.3 },
+      { itemId: 'bronze_dagger', minQty: 1, maxQty: 1, chance: 0.1 }
+    ],
+    location: 'Oakhaven Outskirts',
+    color: '#5f7d3a'
+  },
+  {
+    id: 'meadow_cow',
+    name: 'Pasture Cow',
+    combatLevel: 3,
+    maxHp: 8,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    aggressive: false,
+    stats: { attack: 2, strength: 2, defence: 2, ranged: 1, magic: 1 },
+    bonuses: {
+      attackBonus: 0,
+      strengthBonus: 0,
+      meleeDefence: 0,
+      rangedDefence: 0,
+      magicDefence: 0
+    },
+    loot: [
+      { itemId: 'raw_beef', minQty: 1, maxQty: 1, chance: 1.0 },
+      { itemId: 'cowhide', minQty: 1, maxQty: 1, chance: 1.0 },
+      { itemId: 'bones', minQty: 1, maxQty: 1, chance: 1.0 }
+    ],
+    location: 'Oakhaven Pasture',
+    color: '#f0ece4'
   },
   {
     id: 'goblin_raider',
@@ -313,16 +387,17 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
   {
     id: 'coastal_crab',
     name: 'Sandclaw Crab',
-    combatLevel: 7,
-    maxHp: 14,
+    combatLevel: 3,
+    maxHp: 8,
     attackSpeedTicks: 4,
     attackCategory: 'melee',
-    stats: { attack: 5, strength: 5, defence: 7, ranged: 1, magic: 1 },
+    aggressive: false,
+    stats: { attack: 3, strength: 3, defence: 4, ranged: 1, magic: 1 },
     bonuses: {
-      attackBonus: 2,
-      strengthBonus: 2,
-      meleeDefence: 6,
-      rangedDefence: 4,
+      attackBonus: 0,
+      strengthBonus: 0,
+      meleeDefence: 4,
+      rangedDefence: 3,
       magicDefence: -1
     },
     loot: [
@@ -333,6 +408,83 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
     ],
     location: 'Saltmere Cove',
     color: '#c95c3f'
+  },
+  {
+    id: 'young_wolf',
+    name: 'Young Wolf',
+    combatLevel: 6,
+    maxHp: 12,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    aggressive: true,
+    aggroRadius: 3.5,
+    stats: { attack: 6, strength: 7, defence: 5, ranged: 1, magic: 1 },
+    bonuses: {
+      attackBonus: 2,
+      strengthBonus: 2,
+      meleeDefence: 2,
+      rangedDefence: 2,
+      magicDefence: 0
+    },
+    loot: [
+      { itemId: 'wolf_pelt', minQty: 1, maxQty: 1, chance: 0.65 },
+      { itemId: 'bones', minQty: 1, maxQty: 1, chance: 1.0 },
+      { itemId: 'coins', minQty: 5, maxQty: 16, chance: 0.85 }
+    ],
+    location: 'Oakhaven Outskirts',
+    color: '#80796d'
+  },
+  {
+    id: 'road_highwayman',
+    name: 'Road Highwayman',
+    combatLevel: 7,
+    maxHp: 15,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    aggressive: true,
+    aggroRadius: 3.6,
+    stats: { attack: 7, strength: 8, defence: 6, ranged: 1, magic: 1 },
+    bonuses: {
+      attackBonus: 4,
+      strengthBonus: 4,
+      meleeDefence: 4,
+      rangedDefence: 3,
+      magicDefence: 0
+    },
+    loot: [
+      { itemId: 'coins', minQty: 8, maxQty: 22, chance: 0.92 },
+      { itemId: 'thread', minQty: 1, maxQty: 3, chance: 0.35 },
+      { itemId: 'feather', minQty: 3, maxQty: 8, chance: 0.3 },
+      { itemId: 'bronze_sword', minQty: 1, maxQty: 1, chance: 0.1 }
+    ],
+    location: 'Silverbrook Road',
+    color: '#5c4230'
+  },
+  {
+    id: 'coast_smuggler',
+    name: 'Coast Smuggler',
+    combatLevel: 9,
+    maxHp: 18,
+    attackSpeedTicks: 4,
+    attackCategory: 'melee',
+    aggressive: true,
+    aggroRadius: 3.8,
+    stats: { attack: 9, strength: 10, defence: 8, ranged: 1, magic: 1 },
+    bonuses: {
+      attackBonus: 6,
+      strengthBonus: 26,
+      meleeDefence: 5,
+      rangedDefence: 4,
+      magicDefence: 1
+    },
+    loot: [
+      { itemId: 'coins', minQty: 12, maxQty: 30, chance: 0.95 },
+      { itemId: 'cooked_shrimp', minQty: 1, maxQty: 2, chance: 0.4 },
+      { itemId: 'bronze_arrow', minQty: 4, maxQty: 10, chance: 0.35 },
+      { itemId: 'iron_ore', minQty: 1, maxQty: 1, chance: 0.2 }
+    ],
+    location: 'Saltmere Cove',
+    color: '#4d3a4a'
   },
   {
     id: 'cove_pirate',

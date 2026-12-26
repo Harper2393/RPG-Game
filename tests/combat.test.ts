@@ -107,7 +107,7 @@ describe('Tick-Based Combat', () => {
 
   it('consumes compatible arrows in Ranged combat and halts when out of ammo', () => {
     const state = createInitialGameState();
-    const bowSlot = findItemSlot(state.inventory, 'oak_shortbow');
+    const bowSlot = findItemSlot(state.inventory, 'shortbow');
     expect(equipItem(state, bowSlot).ok).toBe(true);
     state.equipment.ammo = { itemId: 'bronze_arrow', quantity: 1 };
     setCombatStyle(state, 'ranged_accurate');
@@ -127,7 +127,7 @@ describe('Tick-Based Combat', () => {
 
   it('rejects incompatible arrow tiers for Oak Shortbow', () => {
     const state = createInitialGameState();
-    const bowSlot = findItemSlot(state.inventory, 'oak_shortbow');
+    const bowSlot = findItemSlot(state.inventory, 'shortbow');
     equipItem(state, bowSlot);
     state.equipment.ammo = { itemId: 'mithril_arrow', quantity: 10 };
     setCombatStyle(state, 'ranged_accurate');
@@ -239,7 +239,7 @@ describe('Tick-Based Combat', () => {
     for (let i = 0; i < ENEMY_RESPAWN_TICKS; i++) {
       stepCombatTick(state, seqRng([0.5]));
     }
-    expect(state.combat?.enemyHp).toBe(8);
+    expect(state.combat?.enemyHp).toBe(5);
   });
 
   it('defaults autoRetaliate to true and honors triggerEnemyAggro toggle', () => {

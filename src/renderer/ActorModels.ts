@@ -517,11 +517,12 @@ function createSwordBladeGeometry(): THREE.ExtrudeGeometry {
   return geo;
 }
 
-// Tier metal colors (Bronze, Iron, Steel, Mithril, Adamant, Rune)
+// Tier metal colors (Bronze, Iron, Steel, Black, Mithril, Adamant, Rune)
 const TIER_METAL_COLORS: Record<string, string> = {
   bronze: '#b07645',
   iron: '#82888f',
   steel: '#c4ccd4',
+  black: '#2a2d34',
   mithril: '#3f63b5',
   adamant: '#3d7550',
   rune: '#38bfd4'
@@ -777,6 +778,7 @@ function buildBowGroup(itemId: string): { group: THREE.Group; nockedArrow: THREE
   group.name = `weapon_bow_${itemId}`;
   const isLongbow = itemId.includes('longbow');
   const woodColorMap: Record<string, string> = {
+    shortbow: '#9c7244',
     oak_shortbow: '#8c5e35',
     willow_shortbow: '#9d8958',
     maple_shortbow: '#a86432',
@@ -2519,7 +2521,134 @@ export function createArticulatedMonster(
 
   root.add(bodyPivot);
 
-  if (enemyId === 'field_rat') {
+  if (enemyId === 'chicken') {
+    hitRadius = 0.56;
+    hitHeight = 0.78;
+    barOffsetY = 1.45;
+    tagOffsetY = 1.92;
+    const featherMat = actorMat({ color: '#f2ece1', roughness: 0.86 }, 0.5, 0.38);
+    const combMat = actorMat({ color: '#c4322b', roughness: 0.65 }, 0.45, 0.35);
+    const beakMat = actorMat({ color: '#dfa12e', roughness: 0.55 }, 0.42, 0.35);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#140e0c' });
+
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), featherMat);
+    body.scale.set(0.95, 0.82, 1.25);
+    body.position.set(0, 0.36, 0);
+    bodyPivot.add(body);
+
+    const wingGeo = new THREE.SphereGeometry(0.14, 10, 8);
+    const wingL = new THREE.Mesh(wingGeo, featherMat);
+    wingL.scale.set(0.35, 0.72, 1.05);
+    wingL.position.set(-0.22, 0.38, -0.02);
+    wingL.rotation.z = 0.2;
+    const wingR = wingL.clone();
+    wingR.position.x = 0.22;
+    wingR.rotation.z = -0.2;
+    bodyPivot.add(wingL, wingR);
+
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.26, 6), featherMat);
+    tail.position.set(0, 0.49, -0.28);
+    tail.rotation.x = -0.78;
+    bodyPivot.add(tail);
+
+    headPivot.position.set(0, 0.52, 0.22);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), featherMat);
+    head.position.set(0, 0.08, 0.04);
+    const comb = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.14), combMat);
+    comb.position.set(0, 0.21, 0.04);
+    const wattle = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 6), combMat);
+    wattle.position.set(0, 0.01, 0.14);
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.12, 5), beakMat);
+    beak.rotation.x = Math.PI * 0.5;
+    beak.position.set(0, 0.07, 0.2);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), eyeMat);
+    eyeL.position.set(-0.085, 0.1, 0.12);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.085;
+    headPivot.add(head, comb, wattle, beak, eyeL, eyeR);
+    bodyPivot.add(headPivot);
+
+    const legGeo = new THREE.CylinderGeometry(0.02, 0.018, 0.22, 6);
+    const legL = new THREE.Group();
+    legL.position.set(-0.08, 0.22, 0);
+    const legLMesh = new THREE.Mesh(legGeo, beakMat);
+    legLMesh.position.y = -0.11;
+    const footL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.025, 0.12), beakMat);
+    footL.position.set(0, -0.21, 0.03);
+    legL.add(legLMesh, footL);
+
+    const legR = legL.clone();
+    legR.position.x = 0.08;
+    legs.push(legL, legR);
+    bodyPivot.add(legL, legR);
+  } else if (enemyId === 'meadow_cow') {
+    hitRadius = 1.05;
+    hitHeight = 1.45;
+    barOffsetY = 2.35;
+    tagOffsetY = 2.95;
+    const hideMat = actorMat({ color: '#f2ece2', roughness: 0.85 }, 0.45, 0.4);
+    const spotMat = actorMat({ color: '#2b241e', roughness: 0.88 }, 0.4, 0.42);
+    const snoutMat = actorMat({ color: '#dfb2aa', roughness: 0.78 }, 0.45, 0.36);
+    const hornMat = actorMat({ color: '#d7c8a5', roughness: 0.52 }, 0.48, 0.34);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#140e0c' });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.62, 1.24), hideMat);
+    body.position.set(0, 0.86, 0);
+    bodyPivot.add(body);
+
+    const spot1 = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.28, 0.36), spotMat);
+    spot1.position.set(0, 0.94, -0.18);
+    const spot2 = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.24, 0.28), spotMat);
+    spot2.position.set(0, 0.8, 0.32);
+    bodyPivot.add(spot1, spot2);
+
+    const udder = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), snoutMat);
+    udder.position.set(0, 0.54, -0.26);
+    bodyPivot.add(udder);
+
+    headPivot.position.set(0, 1.02, 0.66);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.46), hideMat);
+    head.position.set(0, 0.06, 0.2);
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.19, 0.16), snoutMat);
+    snout.position.set(0, -0.02, 0.44);
+    const hornGeo = new THREE.ConeGeometry(0.04, 0.22, 6);
+    const hornL = new THREE.Mesh(hornGeo, hornMat);
+    hornL.position.set(-0.2, 0.28, 0.12);
+    hornL.rotation.z = 0.52;
+    const hornR = hornL.clone();
+    hornR.position.x = 0.2;
+    hornR.rotation.z = -0.52;
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), eyeMat);
+    eyeL.position.set(-0.19, 0.12, 0.32);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.19;
+    headPivot.add(head, snout, hornL, hornR, eyeL, eyeR);
+    bodyPivot.add(headPivot);
+
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.02, 0.52, 6), hideMat);
+    tail.position.set(0, 0.78, -0.68);
+    tail.rotation.x = 0.26;
+    const tailTuft = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), spotMat);
+    tailTuft.position.set(0, 0.52, -0.75);
+    bodyPivot.add(tail, tailTuft);
+
+    const legGeo = new THREE.CylinderGeometry(0.075, 0.06, 0.58, 7);
+    const fl = new THREE.Group();
+    fl.position.set(-0.22, 0.58, 0.42);
+    const flMesh = new THREE.Mesh(legGeo, hideMat);
+    flMesh.position.y = -0.29;
+    const hoofL = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.072, 0.08, 7), spotMat);
+    hoofL.position.y = -0.56;
+    fl.add(flMesh, hoofL);
+    const fr = fl.clone();
+    fr.position.x = 0.22;
+    const bl = fl.clone();
+    bl.position.set(-0.22, 0.58, -0.44);
+    const br = fl.clone();
+    br.position.set(0.22, 0.58, -0.44);
+    legs.push(fl, fr, bl, br);
+    bodyPivot.add(fl, fr, bl, br);
+  } else if (enemyId === 'field_rat') {
     hitRadius = 0.72;
     hitHeight = 0.95;
     barOffsetY = 1.95;
@@ -2603,7 +2732,7 @@ export function createArticulatedMonster(
     const tailMesh = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 18, 0.03, 10, false), earMat);
     tailPivot.add(tailMesh);
     bodyPivot.add(tailPivot);
-  } else if (enemyId === 'goblin_raider') {
+  } else if (enemyId === 'goblin_raider' || enemyId === 'goblin') {
     hitRadius = 0.72;
     hitHeight = 1.45;
     barOffsetY = 2.28;
@@ -2700,7 +2829,7 @@ export function createArticulatedMonster(
       bodyPivot.add(ap);
       arms.push(ap);
     }
-  } else if (enemyId === 'dire_wolf') {
+  } else if (enemyId === 'dire_wolf' || enemyId === 'young_wolf') {
     hitRadius = 0.82;
     hitHeight = 1.3;
     barOffsetY = 2.2;
@@ -3138,7 +3267,7 @@ export function createArticulatedMonster(
       bodyPivot.add(ap);
       arms.push(ap);
     }
-  } else if (enemyId === 'cove_pirate') {
+  } else if (enemyId === 'cove_pirate' || enemyId === 'coast_smuggler') {
     hitRadius = 0.52;
     hitHeight = 1.9;
     barOffsetY = 2.15;

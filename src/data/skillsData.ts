@@ -140,6 +140,18 @@ export const GATHERING_NODES_DATA: readonly GatheringNodeDef[] = [
     successChanceBase: 0.45,
     location: 'Whisperwood Edge'
   },
+  {
+    id: 'magic_tree',
+    skill: 'woodcutting',
+    name: 'Magic Tree',
+    levelReq: 75,
+    xp: 250,
+    itemId: 'magic_logs',
+    requiredTool: 'axe',
+    baseTicks: 7,
+    successChanceBase: 0.32,
+    location: 'Silverbrook Valley'
+  },
 
   // Mining
   {
@@ -316,6 +328,30 @@ export const COOKING_RECIPES_DATA: readonly CookingRecipeDef[] = [
     levelReq: 1,
     stopBurnLevel: 34,
     baseBurnChance: 0.4,
+    xp: 30,
+    ticks: 3
+  },
+  {
+    id: 'cook_chicken',
+    name: 'Cook Chicken',
+    rawItemId: 'raw_chicken',
+    cookedItemId: 'cooked_chicken',
+    burntItemId: 'burnt_fish',
+    levelReq: 1,
+    stopBurnLevel: 30,
+    baseBurnChance: 0.35,
+    xp: 30,
+    ticks: 3
+  },
+  {
+    id: 'cook_beef',
+    name: 'Cook Beef',
+    rawItemId: 'raw_beef',
+    cookedItemId: 'cooked_beef',
+    burntItemId: 'burnt_fish',
+    levelReq: 1,
+    stopBurnLevel: 32,
+    baseBurnChance: 0.38,
     xp: 30,
     ticks: 3
   },

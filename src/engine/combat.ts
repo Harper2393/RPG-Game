@@ -854,6 +854,28 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
   return false;
 }
 
+/**
+ * Computes an enemy's exact maximum hit using the same formula as `performEnemyAttack`.
+ */
+export function getEnemyMaxHit(enemy: EnemyDef): number {
+  if (enemy.attackCategory === 'ranged') {
+    return calculateMaxHit(
+      calculateEffectiveLevel(enemy.stats.ranged, 0),
+      enemy.bonuses.strengthBonus
+    );
+  }
+  if (enemy.attackCategory === 'magic') {
+    return calculateMaxHit(
+      calculateEffectiveLevel(enemy.stats.magic, 0),
+      enemy.bonuses.strengthBonus
+    );
+  }
+  return calculateMaxHit(
+    calculateEffectiveLevel(enemy.stats.strength, 0),
+    enemy.bonuses.strengthBonus
+  );
+}
+
 function performEnemyAttack(state: GameState, enemy: EnemyDef, rng: RngFn): void {
   const bonuses = getEquipmentBonuses(state.equipment);
   const stance = getStanceBonuses(state.combatStyle);

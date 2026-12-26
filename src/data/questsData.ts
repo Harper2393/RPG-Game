@@ -287,6 +287,110 @@ export const QUESTS_DATA: readonly QuestDef[] = [
         ]
       }
     }
+  },
+  {
+    id: 'dawnport_beacon',
+    title: 'Light the Dawnport Beacon',
+    summary:
+      'Harbormaster Selene needs timber and rations to relight the harbor beacon and drive smugglers off the eastern road.',
+    giverNpcId: 'selene',
+    steps: [
+      {
+        stepIndex: 0,
+        title: 'Report to Harbormaster Selene',
+        description: 'Meet Harbormaster Selene on the Dawnport Harbor plaza.',
+        objectives: [{ kind: 'talk', npcId: 'selene', label: 'Speak with Harbormaster Selene' }],
+        completeOnNpcId: 'selene'
+      },
+      {
+        stepIndex: 1,
+        title: 'Supply the Beacon Crew',
+        description: 'Deliver 2 Oak Logs and 2 Cooked Chicken to Innkeeper Bram at The Gilded Anchor.',
+        objectives: [
+          {
+            kind: 'items',
+            items: [
+              { itemId: 'oak_logs', quantity: 2 },
+              { itemId: 'cooked_chicken', quantity: 2 }
+            ],
+            consumeOnComplete: true,
+            label: 'Deliver 2 Oak Logs & 2 Cooked Chicken to Bram'
+          }
+        ],
+        completeOnNpcId: 'bram'
+      },
+      {
+        stepIndex: 2,
+        title: 'Clear the Eastern Smugglers',
+        description: 'Defeat 2 Coast Smugglers harassing harbor supply wagons, then report back to Selene.',
+        objectives: [
+          {
+            kind: 'kill',
+            enemyId: 'coast_smuggler',
+            count: 2,
+            label: 'Defeat 2 Coast Smugglers'
+          }
+        ],
+        completeOnNpcId: 'selene'
+      }
+    ],
+    rewards: {
+      coins: 420,
+      xp: { woodcutting: 180, cooking: 150, attack: 220 },
+      items: [{ itemId: 'cooked_lobster', quantity: 2 }]
+    }
+  },
+  {
+    id: 'harbor_guild_charter',
+    title: 'Artisans’ Guild Charter',
+    summary:
+      'Master Artisan Corin is forging Dawnport’s black-iron watch gear and needs smelted steel and tanned hides from the valley.',
+    giverNpcId: 'corin',
+    steps: [
+      {
+        stepIndex: 0,
+        title: 'Speak with Master Artisan Corin',
+        description: 'Visit the Artisans’ Guildhall in Dawnport Harbor.',
+        objectives: [{ kind: 'talk', npcId: 'corin', label: 'Speak with Master Artisan Corin' }],
+        completeOnNpcId: 'corin'
+      },
+      {
+        stepIndex: 1,
+        title: 'Deliver Hide & Steel',
+        description: 'Bring 2 Cowhides and 2 Steel Bars to Corin for the harbor charter.',
+        objectives: [
+          {
+            kind: 'items',
+            items: [
+              { itemId: 'cowhide', quantity: 2 },
+              { itemId: 'steel_bar', quantity: 2 }
+            ],
+            consumeOnComplete: true,
+            label: 'Deliver 2 Cowhides & 2 Steel Bars'
+          }
+        ],
+        completeOnNpcId: 'corin'
+      },
+      {
+        stepIndex: 2,
+        title: 'Verify Harbor Safety',
+        description: 'Drive off 2 Road Highwaymen along Silverbrook Road and report back to Corin.',
+        objectives: [
+          {
+            kind: 'kill',
+            enemyId: 'road_highwayman',
+            count: 2,
+            label: 'Defeat 2 Road Highwaymen'
+          }
+        ],
+        completeOnNpcId: 'corin'
+      }
+    ],
+    rewards: {
+      coins: 500,
+      xp: { smithing: 260, crafting: 220, defence: 180 },
+      items: [{ itemId: 'black_sword', quantity: 1 }]
+    }
   }
 ];
 
@@ -942,6 +1046,228 @@ export const NPCS_DATA: readonly NpcDef[] = [
         speaker: 'Merchant Garrick',
         text: "Defeat 2 Highway Bandits on the King's Road to recover the Corrupted Ledger, then decide between me and Captain Aldric.",
         choices: [{ id: 'close_g_hint', label: 'Understood.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'selene',
+    name: 'Harbormaster Selene',
+    title: 'Harbormaster of Dawnport',
+    location: 'Dawnport Harbor',
+    description: 'Oversees the eastern docks, merchant galleys, and the great harbor beacon.',
+    initialNodeId: 'selene_root',
+    nodes: {
+      selene_root: {
+        id: 'selene_root',
+        speaker: 'Harbormaster Selene',
+        text: 'Fair winds to you, traveler. You crossed Silverbrook Valley in good time—our eastern beacon has gone dark since the smugglers moved in.',
+        choices: [
+          {
+            id: 'start_beacon',
+            label: 'How can I help relight the Dawnport Beacon?',
+            nextNodeId: 'selene_offer',
+            condition: { questId: 'dawnport_beacon', status: 'not_started' }
+          },
+          {
+            id: 'beacon_brief',
+            label: 'I am ready to help the beacon crew.',
+            nextNodeId: 'selene_supplies_hint',
+            condition: { questId: 'dawnport_beacon', status: 'in_progress', stepIndex: 0 },
+            effect: { advanceQuestId: 'dawnport_beacon' }
+          },
+          {
+            id: 'turnin_beacon',
+            label: 'The Coast Smugglers on the eastern road are defeated.',
+            nextNodeId: 'selene_complete',
+            condition: {
+              questId: 'dawnport_beacon',
+              status: 'in_progress',
+              stepIndex: 2,
+              requiresKills: { enemyId: 'coast_smuggler', count: 2 }
+            },
+            effect: { completeQuestId: 'dawnport_beacon' }
+          },
+          {
+            id: 'remind_beacon',
+            label: 'Remind me what the beacon needs.',
+            nextNodeId: 'selene_supplies_hint',
+            condition: { questId: 'dawnport_beacon', status: 'in_progress' }
+          },
+          { id: 'selene_bye', label: 'Fair winds, Harbormaster.', close: true }
+        ]
+      },
+      selene_offer: {
+        id: 'selene_offer',
+        speaker: 'Harbormaster Selene',
+        text: 'Bring 2 Oak Logs and 2 Cooked Chicken to Innkeeper Bram at The Gilded Anchor, then drive off 2 Coast Smugglers threatening our harbor road.',
+        choices: [
+          {
+            id: 'accept_beacon',
+            label: 'I will see the beacon lit.',
+            nextNodeId: 'selene_supplies_hint',
+            effect: { startQuestId: 'dawnport_beacon' }
+          },
+          { id: 'decline_beacon', label: 'Not right now.', close: true }
+        ]
+      },
+      selene_supplies_hint: {
+        id: 'selene_supplies_hint',
+        speaker: 'Harbormaster Selene',
+        text: 'Find Innkeeper Bram at The Gilded Anchor just off the fountain plaza with 2 Oak Logs and 2 Cooked Chicken, then clear 2 Coast Smugglers.',
+        choices: [{ id: 'close_s_hint', label: 'On it.', close: true }]
+      },
+      selene_complete: {
+        id: 'selene_complete',
+        speaker: 'Harbormaster Selene',
+        text: 'The beacon blazes bright across the eastern sea! Take these crowns and freshly boiled lobsters with Dawnport’s gratitude.',
+        choices: [{ id: 'close_s_done', label: 'Glad to help.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'bram',
+    name: 'Innkeeper Bram',
+    title: 'Keeper of The Gilded Anchor',
+    location: 'Dawnport Harbor',
+    description: 'Serves hearty sea fare and keeps the harbor tavern hearth roaring.',
+    initialNodeId: 'bram_root',
+    nodes: {
+      bram_root: {
+        id: 'bram_root',
+        speaker: 'Innkeeper Bram',
+        text: 'Pull up a stool! The Gilded Anchor hearth is always warm for travelers off the Silverbrook road.',
+        choices: [
+          {
+            id: 'deliver_beacon_supplies',
+            label: 'Harbormaster Selene sent 2 Oak Logs and 2 Cooked Chicken for the beacon crew.',
+            nextNodeId: 'bram_thanks',
+            condition: {
+              questId: 'dawnport_beacon',
+              status: 'in_progress',
+              stepIndex: 1,
+              requiresItems: [
+                { itemId: 'oak_logs', quantity: 2 },
+                { itemId: 'cooked_chicken', quantity: 2 }
+              ]
+            },
+            effect: {
+              advanceQuestId: 'dawnport_beacon',
+              deliverItems: [
+                { itemId: 'oak_logs', quantity: 2 },
+                { itemId: 'cooked_chicken', quantity: 2 }
+              ]
+            }
+          },
+          { id: 'bram_bye', label: 'Thanks, Bram.', close: true }
+        ]
+      },
+      bram_thanks: {
+        id: 'bram_thanks',
+        speaker: 'Innkeeper Bram',
+        text: 'Much obliged! The crew will carry this timber straight up the lighthouse. Now clear 2 Coast Smugglers and report back to Selene.',
+        choices: [{ id: 'close_b_done', label: 'Will do.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'corin',
+    name: 'Master Artisan Corin',
+    title: 'Guildmaster of Dawnport',
+    location: 'Dawnport Harbor',
+    description: 'Forges blackened guard armor and guides the Artisans’ Guildhall.',
+    initialNodeId: 'corin_root',
+    nodes: {
+      corin_root: {
+        id: 'corin_root',
+        speaker: 'Master Artisan Corin',
+        text: 'Welcome to the Artisans’ Guildhall. Our blast furnace turns out the finest black-iron plate on the eastern coast.',
+        choices: [
+          {
+            id: 'start_charter',
+            label: 'Do you have work for the Guild Charter?',
+            nextNodeId: 'corin_offer',
+            condition: { questId: 'harbor_guild_charter', status: 'not_started' }
+          },
+          {
+            id: 'charter_brief',
+            label: 'I am ready to help with the Guild Charter.',
+            nextNodeId: 'corin_hint',
+            condition: { questId: 'harbor_guild_charter', status: 'in_progress', stepIndex: 0 },
+            effect: { advanceQuestId: 'harbor_guild_charter' }
+          },
+          {
+            id: 'deliver_charter_mats',
+            label: 'Here are 2 Cowhides and 2 Steel Bars.',
+            nextNodeId: 'corin_highwaymen',
+            condition: {
+              questId: 'harbor_guild_charter',
+              status: 'in_progress',
+              stepIndex: 1,
+              requiresItems: [
+                { itemId: 'cowhide', quantity: 2 },
+                { itemId: 'steel_bar', quantity: 2 }
+              ]
+            },
+            effect: {
+              advanceQuestId: 'harbor_guild_charter',
+              deliverItems: [
+                { itemId: 'cowhide', quantity: 2 },
+                { itemId: 'steel_bar', quantity: 2 }
+              ]
+            }
+          },
+          {
+            id: 'turnin_charter',
+            label: 'I drove off 2 Road Highwaymen along Silverbrook Road.',
+            nextNodeId: 'corin_complete',
+            condition: {
+              questId: 'harbor_guild_charter',
+              status: 'in_progress',
+              stepIndex: 2,
+              requiresKills: { enemyId: 'road_highwayman', count: 2 }
+            },
+            effect: { completeQuestId: 'harbor_guild_charter' }
+          },
+          {
+            id: 'remind_charter',
+            label: 'What did the Guild Charter require?',
+            nextNodeId: 'corin_hint',
+            condition: { questId: 'harbor_guild_charter', status: 'in_progress' }
+          },
+          { id: 'corin_bye', label: 'Keep the forge hot, Corin.', close: true }
+        ]
+      },
+      corin_offer: {
+        id: 'corin_offer',
+        speaker: 'Master Artisan Corin',
+        text: 'Bring me 2 Cowhides and 2 Steel Bars so we can fit out the harbor watch, then clear 2 Road Highwaymen off Silverbrook Road.',
+        choices: [
+          {
+            id: 'accept_charter',
+            label: 'I will fulfill the charter.',
+            nextNodeId: 'corin_hint',
+            effect: { startQuestId: 'harbor_guild_charter' }
+          },
+          { id: 'decline_charter', label: 'Maybe later.', close: true }
+        ]
+      },
+      corin_hint: {
+        id: 'corin_hint',
+        speaker: 'Master Artisan Corin',
+        text: 'Deliver 2 Cowhides and 2 Steel Bars, then defeat 2 Road Highwaymen along Silverbrook Road.',
+        choices: [{ id: 'close_c_hint', label: 'Understood.', close: true }]
+      },
+      corin_highwaymen: {
+        id: 'corin_highwaymen',
+        speaker: 'Master Artisan Corin',
+        text: 'Fine hide and clean steel! Now clear 2 Road Highwaymen from Silverbrook Road so our caravans can move freely.',
+        choices: [{ id: 'close_c_step', label: 'I will clear the road.', close: true }]
+      },
+      corin_complete: {
+        id: 'corin_complete',
+        speaker: 'Master Artisan Corin',
+        text: 'The Guild Charter is fulfilled! Accept these crowns and a forged Black Sword crafted right here in Dawnport.',
+        choices: [{ id: 'close_c_done', label: 'Thank you, Corin.', close: true }]
       }
     }
   }

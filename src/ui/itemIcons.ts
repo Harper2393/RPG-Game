@@ -11,11 +11,13 @@ const TIER_PALETTES: Record<string, TierPalette> = {
   bronze: { main: '#b87333', light: '#e2a86f', dark: '#6d3f16', edge: '#2b1a0c' },
   iron: { main: '#8a9199', light: '#c3c9d0', dark: '#4c5259', edge: '#1e2226' },
   steel: { main: '#b0bac4', light: '#e4edf5', dark: '#66707a', edge: '#222830' },
+  black: { main: '#2a2d34', light: '#585f6d', dark: '#15171b', edge: '#090a0c' },
   silver: { main: '#cfd8e3', light: '#f4f8fc', dark: '#7e8b9b', edge: '#2a323c' },
   gold: { main: '#d8ab35', light: '#fae084', dark: '#8c6614', edge: '#332406' },
   mithril: { main: '#4674b8', light: '#8cb6f0', dark: '#233f6b', edge: '#101d33' },
   adamant: { main: '#447e56', light: '#7dc091', dark: '#24472e', edge: '#102216' },
   rune: { main: '#3ca3b8', light: '#8ae3f2', dark: '#1c5a68', edge: '#0c2930' },
+  magic: { main: '#3c7fc4', light: '#8de4ff', dark: '#1a3f68', edge: '#0c1b2e' },
   oak: { main: '#8d6238', light: '#be8f5e', dark: '#54381c', edge: '#24170a' },
   willow: { main: '#6b7548', light: '#99a471', dark: '#3d4427', edge: '#1d2111' },
   maple: { main: '#b45a2d', light: '#e59256', dark: '#6e3214', edge: '#2d1407' },
@@ -554,6 +556,48 @@ export function getItemIconSvg(itemId: string, quantity = 1): string {
     itemId.includes('lobster')
   ) {
     svg = renderFish(itemId);
+  } else if (itemId === 'raw_chicken' || itemId === 'cooked_chicken') {
+    const cooked = itemId === 'cooked_chicken';
+    const bodyFill = cooked ? '#c47b34' : '#f0c4bc';
+    const hiFill = cooked ? '#e8a85e' : '#fae0da';
+    const edge = cooked ? '#522c0c' : '#804d46';
+    svg = wrapSvg(
+      `${dropShadowEllipse(18, 30, 10, 2.4)}
+      <path d="M12 24 L8 28 M12 24 L10 29" stroke="#ece6d8" stroke-width="2.4" stroke-linecap="round"/>
+      <ellipse cx="19" cy="18" rx="9" ry="7.2" transform="rotate(-18 19 18)" fill="${bodyFill}" stroke="${edge}" stroke-width="1.5"/>
+      <ellipse cx="18" cy="15.5" rx="5.5" ry="3" transform="rotate(-18 18 15.5)" fill="${hiFill}" opacity="0.65"/>
+      <circle cx="9.2" cy="27.5" r="2" fill="#ece6d8" stroke="#6b6355" stroke-width="1"/>`
+    );
+  } else if (itemId === 'raw_beef' || itemId === 'cooked_beef') {
+    const cooked = itemId === 'cooked_beef';
+    const bodyFill = cooked ? '#6e3d20' : '#b83232';
+    const rimFill = cooked ? '#42210e' : '#f2dbd4';
+    const edge = cooked ? '#261206' : '#521111';
+    svg = wrapSvg(
+      `${dropShadowEllipse(18, 30, 10, 2.5)}
+      <path d="M8 20 C7 13 13 9 21 10 C27 11 29 17 26 23 C23 27 12 28 8 20 Z" fill="${bodyFill}" stroke="${edge}" stroke-width="1.5"/>
+      <path d="M11 18 C12 13 18 12 23 14 C24 16 22 20 17 21 C13 21 11 20 11 18 Z" fill="${rimFill}" opacity="${cooked ? '0.28' : '0.68'}"/>
+      <ellipse cx="20.5" cy="17.5" rx="2.6" ry="1.8" fill="#efe9da" stroke="#756b59" stroke-width="1"/>`
+    );
+  } else if (itemId === 'cowhide') {
+    svg = wrapSvg(
+      `${dropShadowEllipse(18, 30, 10.5, 2.5)}
+      <path d="M9 11 L15 9 L18 12 L21 9 L27 11 L25 18 L28 25 L21 27 L18 24 L15 27 L8 25 L11 18 Z" fill="#f0ebe1" stroke="#473c30" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M12 14 C14 13 16 15 15 18 C13 19 11 17 12 14 Z" fill="#3a2f26"/>
+      <path d="M20 19 C22 18 25 20 24 23 C21 24 19 22 20 19 Z" fill="#3a2f26"/>
+      <circle cx="21" cy="13" r="1.8" fill="#3a2f26"/>`
+    );
+  } else if (itemId === 'bones') {
+    svg = wrapSvg(
+      `${dropShadowEllipse(18, 30, 9.5, 2.2)}
+      <g transform="rotate(-38 18 18)">
+        <rect x="10" y="15.5" width="16" height="5" rx="1.8" fill="#ebe6d8" stroke="#5c5344" stroke-width="1.3"/>
+        <circle cx="9.5" cy="15.2" r="2.6" fill="#ebe6d8" stroke="#5c5344" stroke-width="1.2"/>
+        <circle cx="9.5" cy="20.6" r="2.6" fill="#ebe6d8" stroke="#5c5344" stroke-width="1.2"/>
+        <circle cx="26.5" cy="15.2" r="2.6" fill="#ebe6d8" stroke="#5c5344" stroke-width="1.2"/>
+        <circle cx="26.5" cy="20.6" r="2.6" fill="#ebe6d8" stroke="#5c5344" stroke-width="1.2"/>
+      </g>`
+    );
   } else if (itemId.includes('sapphire') || itemId.includes('emerald') || itemId.includes('ruby') || itemId.includes('diamond')) {
     const gKey = itemId.includes('sapphire')
       ? 'sapphire'

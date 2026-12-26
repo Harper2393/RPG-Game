@@ -500,7 +500,7 @@ export function loadGame(storage: StorageLike): LoadResult {
   fresh.equipment = p.equipment;
   fresh.worldEnemies =
     p.worldEnemies && Object.keys(p.worldEnemies).length > 0
-      ? p.worldEnemies
+      ? { ...createInitialWorldEnemies(), ...p.worldEnemies }
       : createInitialWorldEnemies();
   fresh.quests = p.quests;
   fresh.killCounts = p.killCounts;

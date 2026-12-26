@@ -56,7 +56,7 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
   addItem(inventory, 'bronze_axe', 1);
   addItem(inventory, 'bronze_pickaxe', 1);
   addItem(inventory, 'small_fishing_net', 1);
-  addItem(inventory, 'oak_shortbow', 1);
+  addItem(inventory, 'shortbow', 1);
   addItem(inventory, 'apprentice_staff', 1);
   addItem(inventory, 'cooked_shrimp', 4);
   addItem(inventory, 'raw_shrimp', 2);
