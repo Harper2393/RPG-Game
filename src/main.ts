@@ -42,6 +42,7 @@ declare global {
       isContextMenuOpen: () => boolean;
       moveToPosition: (x: number, z: number) => void;
       setPlayerPosition: (x: number, z: number) => void;
+      getPlayerEquipmentVisual: () => ReturnType<SceneShell['getPlayerEquipmentVisual']> | undefined;
     };
   }
 }
@@ -260,7 +261,8 @@ function bootstrap(): void {
     getMonsterInstance: (spawnId: string) => sceneShell?.getMonsterInstance(spawnId),
     isContextMenuOpen: () => sceneShell?.isContextMenuOpen() ?? false,
     moveToPosition: (x: number, z: number) => sceneShell?.moveToPosition(x, z),
-    setPlayerPosition: (x: number, z: number) => sceneShell?.setPlayerPosition(x, z)
+    setPlayerPosition: (x: number, z: number) => sceneShell?.setPlayerPosition(x, z),
+    getPlayerEquipmentVisual: () => sceneShell?.getPlayerEquipmentVisual()
   };
 
   if (loaded.recoveredFromError) {

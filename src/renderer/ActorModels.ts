@@ -1,8 +1,17 @@
 import * as THREE from 'three';
+import { getItemDef } from '../engine/items';
 import { DEFAULT_CHARACTER_APPEARANCE } from '../engine/state';
-import { CharacterAppearance, CombatStyle, EnemyDef, HairStyle } from '../engine/types';
+import {
+  CharacterAppearance,
+  CombatStyle,
+  EnemyDef,
+  EquipmentState,
+  HairStyle
+} from '../engine/types';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 import { applyTwilightShader } from './TwilightShader';
+
+export type WeaponAnimKind = 'melee' | 'bow' | 'staff' | 'unarmed';
 
 export interface ArticulatedPlayerRig {
   root: THREE.Group;
@@ -14,10 +23,20 @@ export interface ArticulatedPlayerRig {
   leftArmPivot: THREE.Group;
   rightArmPivot: THREE.Group;
   weaponMount: THREE.Group;
+  rightHandSocket: THREE.Group;
+  leftHandSocket: THREE.Group;
+  headSocket: THREE.Group;
+  torsoSocket: THREE.Group;
+  legsSocket: THREE.Group;
+  capeSocket: THREE.Group;
+  leftLegArmorGroup: THREE.Group;
+  rightLegArmorGroup: THREE.Group;
+  templeLocksGroup: THREE.Group;
   swordGroup: THREE.Group;
   bowGroup: THREE.Group;
   staffGroup: THREE.Group;
-  staffOrb: THREE.Mesh;
+  staffOrb: THREE.Mesh | null;
+  nockedArrow: THREE.Object3D | null;
   shieldGroup: THREE.Group;
   tunicMat: THREE.MeshStandardMaterial;
   capeMat: THREE.MeshStandardMaterial;
@@ -28,9 +47,19 @@ export interface ArticulatedPlayerRig {
   helmGroup: THREE.Group;
   hairGroup: THREE.Group;
   hairStyles: Record<HairStyle, THREE.Group>;
-  capeMesh: THREE.Mesh;
-  capeBasePositions: Float32Array;
+  capeMesh: THREE.Mesh | null;
+  capeBasePositions: Float32Array | null;
   hoodLiningMat?: THREE.MeshStandardMaterial;
+  preferredHeadgear: CharacterAppearance['headgear'];
+  equippedWeaponKind: WeaponAnimKind | null;
+  equipmentSignatures: {
+    weapon: string;
+    shield: string;
+    head: string;
+    body: string;
+    legs: string;
+    cape: string;
+  };
 }
 
 export interface PlayerAnimOptions {
@@ -41,6 +70,7 @@ export interface PlayerAnimOptions {
   combatStyle: CombatStyle;
   attackPulse: number;
   gatherPulse: number;
+  equippedWeaponKind?: WeaponAnimKind;
 }
 
 export interface NpcModelSpec {
@@ -487,13 +517,862 @@ function createSwordBladeGeometry(): THREE.ExtrudeGeometry {
   return geo;
 }
 
+// Tier metal colors (Bronze, Iron, Steel, Mithril, Adamant, Rune)
+const TIER_METAL_COLORS: Record<string, string> = {
+  bronze: '#b07645',
+  iron: '#82888f',
+  steel: '#c4ccd4',
+  mithril: '#3f63b5',
+  adamant: '#3d7550',
+  rune: '#38bfd4'
+};
+
+function resolveMetalTierKey(itemId: string): string | null {
+  for (const key of Object.keys(TIER_METAL_COLORS)) {
+    if (itemId.startsWith(`${key}_`)) return key;
+  }
+  return null;
+}
+
+function resolveMetalTierColor(itemId: string, fallback = '#c4ccd4'): string {
+  const key = resolveMetalTierKey(itemId);
+  return key ? TIER_METAL_COLORS[key] : fallback;
+}
+
+function makeEquipMat(
+  params: THREE.MeshStandardMaterialParameters,
+  rimStrength = 0.56,
+  rimPower = 0.36,
+  wrap = 0.16
+): THREE.MeshStandardMaterial {
+  const mat = actorMat(params, rimStrength, rimPower, wrap);
+  mat.userData.ownedByEquip = true;
+  return mat;
+}
+
+function disposeGroupChildren(group: THREE.Group): void {
+  for (const child of [...group.children]) {
+    child.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && m.userData?.ownedByEquip) {
+            m.dispose();
+          }
+        }
+      }
+    });
+    group.remove(child);
+  }
+}
+
+function createDaggerBladeGeometry(): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.38);
+  shape.lineTo(0.032, 0.22);
+  shape.lineTo(0.04, 0.0);
+  shape.lineTo(-0.04, 0.0);
+  shape.lineTo(-0.032, 0.22);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.01,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.006,
+    bevelThickness: 0.006
+  });
+  geo.translate(0, 0, -0.005);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createScimitarBladeGeometry(): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.042, 0);
+  shape.quadraticCurveTo(-0.015, 0.35, 0.075, 0.68);
+  shape.quadraticCurveTo(0.14, 0.88, 0.175, 0.94);
+  shape.quadraticCurveTo(0.18, 0.72, 0.11, 0.42);
+  shape.quadraticCurveTo(0.07, 0.18, 0.048, 0);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.011,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.007,
+    bevelThickness: 0.007
+  });
+  geo.translate(0, 0, -0.0055);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createGreatswordBladeGeometry(): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 1.32);
+  shape.lineTo(0.068, 1.06);
+  shape.lineTo(0.082, 0.0);
+  shape.lineTo(-0.082, 0.0);
+  shape.lineTo(-0.068, 1.06);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.016,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.011,
+    bevelThickness: 0.011
+  });
+  geo.translate(0, 0, -0.008);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildMeleeWeaponGroup(itemId: string): THREE.Group {
+  const group = new THREE.Group();
+  const metalColor = resolveMetalTierColor(itemId, '#c4ccd4');
+  const darkMetalColor = new THREE.Color(metalColor).multiplyScalar(0.58).getStyle();
+  const metalMat = makeEquipMat({ color: metalColor, metalness: 0.84, roughness: 0.24 }, 0.64, 0.32);
+  const darkMat = makeEquipMat({ color: darkMetalColor, metalness: 0.78, roughness: 0.34 }, 0.5, 0.38);
+  const goldMat = makeEquipMat({ color: '#e8bc52', metalness: 0.82, roughness: 0.26 }, 0.64, 0.3);
+  const leatherMat = makeEquipMat({ color: '#573620', roughness: 0.82 }, 0.44, 0.42);
+  const woodMat = makeEquipMat({ color: '#7a5230', roughness: 0.78 }, 0.44, 0.38);
+  const gemMat = new THREE.MeshStandardMaterial({
+    color: itemId.startsWith('rune_') ? '#67e8f9' : '#38bdf8',
+    emissive: itemId.startsWith('rune_') ? '#06b6d4' : '#0284c7',
+    emissiveIntensity: itemId.startsWith('rune_') ? 1.45 : 0.65,
+    roughness: 0.16,
+    metalness: 0.25
+  });
+  gemMat.userData.ownedByEquip = true;
+
+  if (itemId.includes('dagger')) {
+    group.name = `weapon_dagger_${itemId}`;
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 0.18, 10), leatherMat);
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), goldMat);
+    pommel.position.y = -0.11;
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.026, 0.034), goldMat);
+    guard.position.y = 0.095;
+    const blade = new THREE.Mesh(createDaggerBladeGeometry(), metalMat);
+    blade.position.y = 0.105;
+    group.add(grip, pommel, guard, blade);
+  } else if (itemId.includes('scimitar')) {
+    group.name = `weapon_scimitar_${itemId}`;
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.027, 0.22, 12), leatherMat);
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), goldMat);
+    pommel.position.y = -0.13;
+    const guard = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.014, 8, 16, Math.PI * 1.15), goldMat);
+    guard.rotation.z = -Math.PI * 0.52;
+    guard.position.set(0.035, 0.02, 0);
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.028, 0.038), goldMat);
+    cross.position.set(0.01, 0.1, 0);
+    const blade = new THREE.Mesh(createScimitarBladeGeometry(), metalMat);
+    blade.position.y = 0.11;
+    group.add(grip, pommel, guard, cross, blade);
+  } else if (itemId.includes('greatsword')) {
+    group.name = `weapon_greatsword_${itemId}`;
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.34, 12), leatherMat);
+    grip.position.y = -0.06;
+    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.056, 1), goldMat);
+    pommel.position.y = -0.25;
+    const guard = new THREE.Mesh(createWingedCrossguardGeometry(), goldMat);
+    guard.scale.set(1.38, 1.15, 1.2);
+    guard.position.y = 0.11;
+    const hiltGem = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), gemMat);
+    hiltGem.position.set(0, 0.115, 0.038);
+    const blade = new THREE.Mesh(createGreatswordBladeGeometry(), metalMat);
+    blade.position.y = 0.12;
+    const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.88, 0.042), darkMat);
+    fuller.position.y = 0.58;
+    group.add(grip, pommel, guard, hiltGem, blade, fuller);
+  } else if (itemId.includes('pickaxe')) {
+    group.name = `weapon_pickaxe_${itemId}`;
+    const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.84, 10), woodMat);
+    haft.position.y = 0.28;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.09, 10), darkMat);
+    collar.position.y = 0.66;
+    const pickCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.34, 0.54, 0),
+      new THREE.Vector3(-0.18, 0.67, 0),
+      new THREE.Vector3(0, 0.7, 0),
+      new THREE.Vector3(0.18, 0.67, 0),
+      new THREE.Vector3(0.34, 0.54, 0)
+    ]);
+    const pickHead = new THREE.Mesh(new THREE.TubeGeometry(pickCurve, 18, 0.03, 8, false), metalMat);
+    const tipL = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.16, 6), metalMat);
+    tipL.position.set(-0.38, 0.49, 0);
+    tipL.rotation.z = 2.35;
+    const tipR = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.16, 6), metalMat);
+    tipR.position.set(0.38, 0.49, 0);
+    tipR.rotation.z = -2.35;
+    group.add(haft, collar, pickHead, tipL, tipR);
+  } else if (itemId.includes('axe')) {
+    group.name = `weapon_axe_${itemId}`;
+    const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.84, 10), woodMat);
+    haft.position.y = 0.28;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.11, 10), darkMat);
+    collar.position.y = 0.64;
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(0, 0.06);
+    bladeShape.lineTo(0.22, 0.17);
+    bladeShape.quadraticCurveTo(0.28, 0, 0.22, -0.17);
+    bladeShape.lineTo(0, -0.06);
+    bladeShape.closePath();
+    const axeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.022,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.008,
+      bevelThickness: 0.008
+    });
+    axeGeo.translate(0.02, 0.64, -0.011);
+    const axeBlade = new THREE.Mesh(axeGeo, metalMat);
+    const backSpike = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.11, 6), darkMat);
+    backSpike.rotation.z = Math.PI / 2;
+    backSpike.position.set(-0.08, 0.64, 0);
+    group.add(haft, collar, axeBlade, backSpike);
+  } else {
+    // Classic sword
+    group.name = `weapon_sword_${itemId}`;
+    const gripPts = [
+      new THREE.Vector2(0.024, -0.14),
+      new THREE.Vector2(0.029, -0.08),
+      new THREE.Vector2(0.025, -0.02),
+      new THREE.Vector2(0.029, 0.04),
+      new THREE.Vector2(0.024, 0.09)
+    ];
+    const grip = new THREE.Mesh(new THREE.LatheGeometry(gripPts, 12), leatherMat);
+    const pommelPts = [
+      new THREE.Vector2(0.0, -0.22),
+      new THREE.Vector2(0.048, -0.18),
+      new THREE.Vector2(0.036, -0.14),
+      new THREE.Vector2(0.0, -0.13)
+    ];
+    const pommel = new THREE.Mesh(new THREE.LatheGeometry(pommelPts, 12), goldMat);
+    const crossguard = new THREE.Mesh(createWingedCrossguardGeometry(), goldMat);
+    crossguard.position.y = 0.1;
+    const hiltGem = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), gemMat);
+    hiltGem.scale.set(0.85, 1.15, 0.85);
+    hiltGem.position.set(0, 0.105, 0.03);
+    const hiltGemBack = hiltGem.clone();
+    hiltGemBack.position.z = -0.03;
+    const blade = new THREE.Mesh(createSwordBladeGeometry(), metalMat);
+    blade.position.y = 0.11;
+    const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.62, 0.032), darkMat);
+    fuller.position.y = 0.44;
+    group.add(grip, pommel, crossguard, hiltGem, hiltGemBack, blade, fuller);
+  }
+
+  applyShadowRecursive(group);
+  return group;
+}
+
+function buildBowGroup(itemId: string): { group: THREE.Group; nockedArrow: THREE.Group } {
+  const group = new THREE.Group();
+  group.name = `weapon_bow_${itemId}`;
+  const isLongbow = itemId.includes('longbow');
+  const woodColorMap: Record<string, string> = {
+    oak_shortbow: '#8c5e35',
+    willow_shortbow: '#9d8958',
+    maple_shortbow: '#a86432',
+    yew_shortbow: '#4e3322',
+    magic_longbow: '#385ea8'
+  };
+  const staveColor = woodColorMap[itemId] ?? '#8c5e35';
+  const staveMat = makeEquipMat(
+    {
+      color: staveColor,
+      roughness: isLongbow ? 0.42 : 0.76,
+      metalness: isLongbow ? 0.25 : 0.05
+    },
+    isLongbow ? 0.7 : 0.46,
+    0.38
+  );
+  const leatherMat = makeEquipMat({ color: '#4d301c', roughness: 0.84 }, 0.42, 0.42);
+  const tipMat = makeEquipMat(
+    itemId === 'magic_longbow'
+      ? { color: '#67e8f9', emissive: '#06b6d4', emissiveIntensity: 1.2, roughness: 0.2 }
+      : { color: '#e8bc52', metalness: 0.8, roughness: 0.26 },
+    0.64,
+    0.3
+  );
+  const stringMat = new THREE.MeshBasicMaterial({ color: '#ece6da' });
+  stringMat.userData.ownedByEquip = true;
+  const arrowWoodMat = makeEquipMat({ color: '#a07246', roughness: 0.8 }, 0.44, 0.4);
+  const arrowSteelMat = makeEquipMat({ color: '#c4ccd4', metalness: 0.85, roughness: 0.25 }, 0.62, 0.34);
+  const fletchMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0', side: THREE.DoubleSide });
+  fletchMat.userData.ownedByEquip = true;
+
+  const span = isLongbow ? 0.7 : 0.54;
+  const arcZ = isLongbow ? 0.23 : 0.19;
+  const backZ = isLongbow ? -0.19 : -0.16;
+
+  const bowCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -span, backZ),
+    new THREE.Vector3(0, -span * 0.65, -0.02),
+    new THREE.Vector3(0, -span * 0.34, arcZ * 0.74),
+    new THREE.Vector3(0, 0, arcZ),
+    new THREE.Vector3(0, span * 0.34, arcZ * 0.74),
+    new THREE.Vector3(0, span * 0.65, -0.02),
+    new THREE.Vector3(0, span, backZ)
+  ]);
+  const bowLimb = new THREE.Mesh(new THREE.TubeGeometry(bowCurve, 26, isLongbow ? 0.028 : 0.026, 10, false), staveMat);
+  const bowGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.16, 12), leatherMat);
+  bowGrip.position.set(0, 0, arcZ);
+
+  const bowTipTop = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.09, 10), tipMat);
+  bowTipTop.position.set(0, span + 0.02, backZ - 0.01);
+  bowTipTop.rotation.x = -0.8;
+  const bowTipBot = bowTipTop.clone();
+  bowTipBot.position.y = -(span + 0.02);
+  bowTipBot.rotation.x = Math.PI + 0.8;
+
+  const bowString = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, span * 2.02, 6), stringMat);
+  bowString.position.set(0, 0, backZ);
+
+  // Visible nocked arrow group (shifted slightly back during draw animation)
+  const nockedArrow = new THREE.Group();
+  nockedArrow.name = 'nocked_arrow';
+  const arrowShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.7, 8), arrowWoodMat);
+  arrowShaft.rotation.x = Math.PI / 2;
+  arrowShaft.position.set(0, 0, 0.16);
+  const arrowTip = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.11, 6), arrowSteelMat);
+  arrowTip.rotation.x = Math.PI / 2;
+  arrowTip.position.set(0, 0, 0.52);
+  const fletchA = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.11), fletchMat);
+  fletchA.position.set(0, 0, -0.14);
+  fletchA.rotation.y = Math.PI / 2;
+  const fletchB = fletchA.clone();
+  fletchB.rotation.z = Math.PI / 2;
+  nockedArrow.add(arrowShaft, arrowTip, fletchA, fletchB);
+
+  group.add(bowLimb, bowGrip, bowTipTop, bowTipBot, bowString, nockedArrow);
+  group.position.set(0.02, 0.06, 0.14);
+  applyShadowRecursive(group);
+  return { group, nockedArrow };
+}
+
+function buildStaffGroup(itemId: string): { group: THREE.Group; orb: THREE.Mesh } {
+  const group = new THREE.Group();
+  group.name = `weapon_staff_${itemId}`;
+
+  const specs: Record<
+    string,
+    { shaft: string; metal: string; orb: string; emissive: string; scale: number; height: number }
+  > = {
+    apprentice_staff: {
+      shaft: '#7a5230',
+      metal: '#b07645',
+      orb: '#7dd3fc',
+      emissive: '#0284c7',
+      scale: 0.85,
+      height: 1.18
+    },
+    battlestaff: {
+      shaft: '#4a3525',
+      metal: '#82888f',
+      orb: '#67e8f9',
+      emissive: '#06b6d4',
+      scale: 1.0,
+      height: 1.24
+    },
+    elemental_staff: {
+      shaft: '#8e7c58',
+      metal: '#c4ccd4',
+      orb: '#fbbf24',
+      emissive: '#d97706',
+      scale: 1.08,
+      height: 1.26
+    },
+    eldorian_staff: {
+      shaft: '#4e3322',
+      metal: '#e8bc52',
+      orb: '#f87171',
+      emissive: '#dc2626',
+      scale: 1.18,
+      height: 1.32
+    },
+    runic_sceptre: {
+      shaft: '#294854',
+      metal: '#38bfd4',
+      orb: '#67e8f9',
+      emissive: '#0891b2',
+      scale: 1.12,
+      height: 1.04
+    }
+  };
+  const spec = specs[itemId] ?? specs.battlestaff;
+
+  const shaftMat = makeEquipMat({ color: spec.shaft, roughness: 0.8 }, 0.46, 0.42);
+  const metalMat = makeEquipMat({ color: spec.metal, metalness: 0.82, roughness: 0.25 }, 0.64, 0.3);
+  const orbMat = new THREE.MeshStandardMaterial({
+    color: spec.orb,
+    emissive: spec.emissive,
+    emissiveIntensity: 1.65,
+    roughness: 0.14,
+    metalness: 0.2
+  });
+  orbMat.userData.ownedByEquip = true;
+  const haloMat = new THREE.MeshBasicMaterial({ color: spec.orb });
+  haloMat.userData.ownedByEquip = true;
+
+  const h = spec.height;
+  const shaftCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.38, 0),
+    new THREE.Vector3(0.032, h * 0.1, 0.02),
+    new THREE.Vector3(-0.038, h * 0.5, -0.02),
+    new THREE.Vector3(0.026, h * 0.82, 0.02),
+    new THREE.Vector3(0, h, 0)
+  ]);
+  const shaft = new THREE.Mesh(new THREE.TubeGeometry(shaftCurve, 22, 0.03, 10, false), shaftMat);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.018, 10, 18), metalMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = h - 0.06;
+
+  for (let p = 0; p < 3; p++) {
+    const a = (p / 3) * Math.PI * 2;
+    const prongCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.cos(a) * 0.045, h - 0.08, Math.sin(a) * 0.045),
+      new THREE.Vector3(Math.cos(a) * 0.135, h + 0.08, Math.sin(a) * 0.135),
+      new THREE.Vector3(Math.cos(a) * 0.075, h + 0.24, Math.sin(a) * 0.075)
+    ]);
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(prongCurve, 10, 0.016, 8, false), metalMat));
+  }
+
+  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.105 * spec.scale, 1), orbMat);
+  orb.position.y = h + 0.1;
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.17 * spec.scale, 0.01, 8, 22), haloMat);
+  halo.position.y = h + 0.1;
+  halo.rotation.x = 0.6;
+
+  group.add(shaft, collar, orb, halo);
+  applyShadowRecursive(group);
+  return { group, orb };
+}
+
+function buildShieldGroup(itemId: string): THREE.Group {
+  const group = new THREE.Group();
+  group.name = `shield_${itemId}`;
+  const isWood = itemId === 'wooden_shield';
+  const bodyColor = isWood ? '#7a5230' : resolveMetalTierColor(itemId, '#82888f');
+  const trimColor = isWood ? '#b07645' : '#e8bc52';
+
+  const bodyMat = makeEquipMat(
+    { color: bodyColor, roughness: isWood ? 0.78 : 0.28, metalness: isWood ? 0.08 : 0.8 },
+    0.58,
+    0.34
+  );
+  const trimMat = makeEquipMat({ color: trimColor, metalness: 0.82, roughness: 0.26 }, 0.64, 0.3);
+  const rivetMat = makeEquipMat({ color: '#c4ccd4', metalness: 0.82, roughness: 0.26 }, 0.6, 0.34);
+
+  if (isWood) {
+    // Round wooden buckler
+    const buckler = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.04, 18), bodyMat);
+    buckler.rotation.x = Math.PI / 2;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.275, 0.022, 8, 22), trimMat);
+    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), trimMat);
+    boss.scale.set(1, 1, 0.55);
+    boss.position.z = 0.026;
+    group.add(buckler, rim, boss);
+  } else {
+    // Curved heraldic kiteshield
+    const shieldGeo = createCurvedShieldGeometry();
+    const shieldBody = new THREE.Mesh(shieldGeo, bodyMat);
+    const shieldRim = new THREE.Mesh(shieldGeo, trimMat);
+    shieldRim.scale.set(1.08, 1.07, 0.6);
+    shieldRim.position.z = -0.012;
+
+    const emblemShape = new THREE.Shape();
+    emblemShape.moveTo(0, 0.18);
+    emblemShape.lineTo(0.07, 0.04);
+    emblemShape.lineTo(0.15, 0.12);
+    emblemShape.lineTo(0.09, -0.06);
+    emblemShape.lineTo(0, -0.18);
+    emblemShape.lineTo(-0.09, -0.06);
+    emblemShape.lineTo(-0.15, 0.12);
+    emblemShape.lineTo(-0.07, 0.04);
+    emblemShape.closePath();
+    const emblemGeo = new THREE.ExtrudeGeometry(emblemShape, {
+      depth: 0.018,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.004,
+      bevelThickness: 0.004
+    });
+    emblemGeo.center();
+    const shieldEmblem = new THREE.Mesh(emblemGeo, trimMat);
+    shieldEmblem.position.z = 0.042;
+    const shieldBoss = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 10), trimMat);
+    shieldBoss.scale.set(1, 1, 0.5);
+    shieldBoss.position.z = 0.052;
+    for (const [rx, ry] of [
+      [-0.19, 0.22],
+      [0.19, 0.22],
+      [-0.18, -0.05],
+      [0.18, -0.05],
+      [0, -0.3]
+    ]) {
+      const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), rivetMat);
+      rivet.position.set(rx, ry, 0.025);
+      group.add(rivet);
+    }
+    group.add(shieldRim, shieldBody, shieldEmblem, shieldBoss);
+  }
+
+  group.position.set(-0.12, -0.28, 0.17);
+  group.rotation.y = -0.38;
+  applyShadowRecursive(group);
+  return group;
+}
+
+function buildHeadArmorGroup(itemId: string): THREE.Group {
+  const group = new THREE.Group();
+  group.name = `head_${itemId}`;
+
+  if (itemId === 'leather_cowl') {
+    const leatherMat = makeEquipMat({ color: '#6b4528', roughness: 0.85, side: THREE.DoubleSide }, 0.48, 0.4);
+    const trimMat = makeEquipMat({ color: '#a07246', roughness: 0.8 }, 0.48, 0.4);
+    const cowlPts = [
+      new THREE.Vector2(0.185, 0.08),
+      new THREE.Vector2(0.222, 0.18),
+      new THREE.Vector2(0.232, 0.3),
+      new THREE.Vector2(0.205, 0.39),
+      new THREE.Vector2(0.13, 0.45),
+      new THREE.Vector2(0.0, 0.475)
+    ];
+    const shell = new THREE.Mesh(new THREE.LatheGeometry(cowlPts, 20, Math.PI * 0.34, Math.PI * 1.32), leatherMat);
+    shell.scale.set(0.98, 1.0, 1.08);
+    shell.position.set(0, 0.025, -0.012);
+    const neckCollar = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.042, 10, 20), trimMat);
+    neckCollar.rotation.x = Math.PI / 2;
+    neckCollar.position.set(0, 0.06, -0.01);
+    const browTrim = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.018, 8, 22), trimMat);
+    browTrim.rotation.x = Math.PI / 2 - 0.12;
+    browTrim.position.set(0, 0.31, 0.01);
+    group.add(shell, neckCollar, browTrim);
+  } else if (itemId === 'mystic_hat') {
+    const clothMat = makeEquipMat({ color: '#2b3e7a', roughness: 0.82, side: THREE.DoubleSide }, 0.56, 0.4);
+    const goldMat = makeEquipMat({ color: '#e8bc52', metalness: 0.72, roughness: 0.32 }, 0.62, 0.32);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.032, 24), clothMat);
+    brim.position.set(0, 0.31, -0.01);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.48, 20), clothMat);
+    cone.position.set(0, 0.54, -0.03);
+    cone.rotation.x = -0.18;
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.022, 8, 22), goldMat);
+    band.rotation.x = Math.PI / 2;
+    band.position.set(0, 0.34, -0.01);
+    group.add(brim, cone, band);
+  } else {
+    // Metal bascinet / crested helm tinted by tier
+    const tierKey = resolveMetalTierKey(itemId);
+    const metalColor = resolveMetalTierColor(itemId, '#c4ccd4');
+    const metalMat = makeEquipMat({ color: metalColor, metalness: 0.84, roughness: 0.24 }, 0.64, 0.32);
+    const goldMat = makeEquipMat({ color: '#e8bc52', metalness: 0.82, roughness: 0.26 }, 0.64, 0.3);
+    const plumeMat = makeEquipMat(
+      { color: tierKey === 'rune' ? '#38bfd4' : tierKey === 'adamant' ? '#3d7550' : tierKey === 'mithril' ? '#3f63b5' : '#8e2430', roughness: 0.82 },
+      0.56,
+      0.4
+    );
+    const helmPts = [
+      new THREE.Vector2(0.198, 0.2),
+      new THREE.Vector2(0.228, 0.26),
+      new THREE.Vector2(0.226, 0.34),
+      new THREE.Vector2(0.19, 0.42),
+      new THREE.Vector2(0.108, 0.472),
+      new THREE.Vector2(0.0, 0.492)
+    ];
+    const helmDome = new THREE.Mesh(new THREE.LatheGeometry(helmPts, 20), metalMat);
+    helmDome.position.set(0, 0.015, -0.012);
+    const helmBand = new THREE.Mesh(new THREE.TorusGeometry(0.212, 0.022, 10, 24), goldMat);
+    helmBand.rotation.x = Math.PI / 2;
+    helmBand.position.set(0, 0.275, -0.006);
+    const nasal = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.1, 6, 8), goldMat);
+    nasal.position.set(0, 0.22, 0.212);
+    const crestCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.39, 0.17),
+      new THREE.Vector3(0, 0.51, 0.01),
+      new THREE.Vector3(0, 0.44, -0.22)
+    ]);
+    const crest = new THREE.Mesh(new THREE.TubeGeometry(crestCurve, 14, 0.026, 8, false), goldMat);
+    group.add(helmDome, helmBand, nasal, crest);
+
+    if (tierKey !== 'bronze' && tierKey !== 'iron') {
+      const plumeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.49, -0.08),
+        new THREE.Vector3(0, 0.46, -0.28),
+        new THREE.Vector3(0, 0.32, -0.44),
+        new THREE.Vector3(0, 0.16, -0.5)
+      ]);
+      const plume = new THREE.Mesh(new THREE.TubeGeometry(plumeCurve, 14, 0.052, 8, false), plumeMat);
+      plume.scale.set(0.65, 1.0, 1.0);
+      group.add(plume);
+    }
+    for (const side of [-1, 1] as const) {
+      const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), metalMat);
+      cheek.scale.set(0.45, 1.05, 0.88);
+      cheek.position.set(side * 0.18, 0.16, 0.02);
+      group.add(cheek);
+    }
+  }
+
+  applyShadowRecursive(group);
+  return group;
+}
+
+function buildBodyArmorGroup(itemId: string): THREE.Group {
+  const group = new THREE.Group();
+  group.name = `body_${itemId}`;
+  const isRobe = itemId === 'mystic_robe_top';
+  const isLeather = itemId === 'leather_body' || itemId === 'hard_leather_body' || itemId === 'wyrmhide_body';
+
+  if (isRobe) {
+    const robeMat = makeEquipMat({ color: '#2b3e7a', roughness: 0.84, side: THREE.DoubleSide }, 0.56, 0.4);
+    const goldMat = makeEquipMat({ color: '#e8bc52', metalness: 0.72, roughness: 0.3 }, 0.62, 0.32);
+    const robePts = [
+      new THREE.Vector2(0.0, 0.08),
+      new THREE.Vector2(0.255, 0.12),
+      new THREE.Vector2(0.275, 0.36),
+      new THREE.Vector2(0.295, 0.54),
+      new THREE.Vector2(0.2, 0.65)
+    ];
+    const overlay = new THREE.Mesh(new THREE.LatheGeometry(robePts, 18), robeMat);
+    overlay.scale.set(1.06, 1.0, 0.86);
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.022, 8, 22), goldMat);
+    trim.rotation.x = Math.PI / 2;
+    trim.position.y = 0.64;
+    const runeSigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), goldMat);
+    runeSigil.position.set(0, 0.42, 0.26);
+    group.add(overlay, trim, runeSigil);
+  } else if (isLeather) {
+    const hideColor =
+      itemId === 'wyrmhide_body' ? '#7a2822' : itemId === 'hard_leather_body' ? '#54341e' : '#7c5130';
+    const hideMat = makeEquipMat({ color: hideColor, roughness: 0.82, side: THREE.DoubleSide }, 0.48, 0.4);
+    const strapMat = makeEquipMat({ color: '#3b2416', roughness: 0.84 }, 0.42, 0.42);
+    const pts = [
+      new THREE.Vector2(0.0, 0.15),
+      new THREE.Vector2(0.23, 0.19),
+      new THREE.Vector2(0.265, 0.38),
+      new THREE.Vector2(0.285, 0.53),
+      new THREE.Vector2(0.19, 0.63)
+    ];
+    const jerkin = new THREE.Mesh(new THREE.LatheGeometry(pts, 18), hideMat);
+    jerkin.scale.set(1.06, 1.0, 0.86);
+    const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.46, 0.025), strapMat);
+    strapL.position.set(-0.11, 0.38, 0.22);
+    const strapR = strapL.clone();
+    strapR.position.x = 0.11;
+    group.add(jerkin, strapL, strapR);
+    for (const side of [-1, 1] as const) {
+      const shoulder = new THREE.Mesh(
+        new THREE.SphereGeometry(0.15, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        hideMat
+      );
+      shoulder.scale.set(1.05, 0.78, 1.0);
+      shoulder.rotation.z = side * -0.4;
+      shoulder.position.set(side * 0.32, 0.58, 0);
+      group.add(shoulder);
+    }
+  } else {
+    // Metal platebody cuirass + layered pauldrons tinted by tier
+    const metalColor = resolveMetalTierColor(itemId, '#c4ccd4');
+    const darkColor = new THREE.Color(metalColor).multiplyScalar(0.68).getStyle();
+    const metalMat = makeEquipMat({ color: metalColor, metalness: 0.84, roughness: 0.24 }, 0.64, 0.32);
+    const darkMat = makeEquipMat({ color: darkColor, metalness: 0.78, roughness: 0.32 }, 0.52, 0.36);
+    const goldMat = makeEquipMat({ color: '#e8bc52', metalness: 0.82, roughness: 0.26 }, 0.64, 0.3);
+
+    const plackartPts = [
+      new THREE.Vector2(0.0, 0.16),
+      new THREE.Vector2(0.225, 0.2),
+      new THREE.Vector2(0.268, 0.38),
+      new THREE.Vector2(0.288, 0.52),
+      new THREE.Vector2(0.19, 0.62)
+    ];
+    const cuirass = new THREE.Mesh(new THREE.LatheGeometry(plackartPts, 18), darkMat);
+    cuirass.scale.set(1.06, 1.0, 0.86);
+    cuirass.position.z = 0.008;
+
+    const plackartTrimCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.23, 0.52, 0.118),
+      new THREE.Vector3(-0.17, 0.28, 0.212),
+      new THREE.Vector3(0, 0.195, 0.236),
+      new THREE.Vector3(0.17, 0.28, 0.212),
+      new THREE.Vector3(0.23, 0.52, 0.118)
+    ]);
+    const trim = new THREE.Mesh(new THREE.TubeGeometry(plackartTrimCurve, 20, 0.013, 8, false), goldMat);
+    group.add(cuirass, trim);
+
+    for (const side of [-1, 1] as const) {
+      const p = new THREE.Group();
+      const upperDome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.168, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        darkMat
+      );
+      upperDome.scale.set(1.08, 0.88, 1.04);
+      upperDome.rotation.z = side * -0.42;
+      const upperRim = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.02, 10, 20), goldMat);
+      upperRim.rotation.x = Math.PI / 2;
+      upperRim.rotation.y = side * 0.42;
+      upperRim.position.y = -0.006;
+
+      const lowerPlate = new THREE.Mesh(
+        new THREE.SphereGeometry(0.145, 14, 10, 0, Math.PI * 2, Math.PI * 0.15, Math.PI * 0.42),
+        metalMat
+      );
+      lowerPlate.scale.set(1.06, 0.85, 1.0);
+      lowerPlate.position.set(side * 0.04, -0.075, 0);
+      lowerPlate.rotation.z = side * -0.48;
+      const lowerRim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.012, 8, 18), goldMat);
+      lowerRim.rotation.x = Math.PI / 2;
+      lowerRim.rotation.y = side * 0.48;
+      lowerRim.position.set(side * 0.048, -0.088, 0);
+
+      p.add(lowerPlate, lowerRim, upperDome, upperRim);
+      p.position.set(side * 0.325, 0.6, 0);
+      group.add(p);
+    }
+  }
+
+  applyShadowRecursive(group);
+  return group;
+}
+
+function buildLegsArmorGroups(itemId: string): {
+  waistGroup: THREE.Group;
+  leftLegGroup: THREE.Group;
+  rightLegGroup: THREE.Group;
+} {
+  const waistGroup = new THREE.Group();
+  waistGroup.name = `legs_waist_${itemId}`;
+  const leftLegGroup = new THREE.Group();
+  const rightLegGroup = new THREE.Group();
+  const isRobe = itemId === 'mystic_robe_bottom';
+  const isLeather = itemId === 'leather_chaps' || itemId === 'wyrmhide_chaps';
+
+  const makeSingleLegArmor = (): THREE.Group => {
+    const g = new THREE.Group();
+    if (isRobe) {
+      const mat = makeEquipMat({ color: '#2b3e7a', roughness: 0.84 }, 0.54, 0.4);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.125, 0.36, 14), mat);
+      cuff.position.y = -0.22;
+      g.add(cuff);
+    } else if (isLeather) {
+      const color = itemId === 'wyrmhide_chaps' ? '#7a2822' : '#7c5130';
+      const mat = makeEquipMat({ color, roughness: 0.82 }, 0.48, 0.4);
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.098, 0.32, 14), mat);
+      thigh.position.y = -0.17;
+      const knee = new THREE.Mesh(new THREE.SphereGeometry(0.094, 12, 8), mat);
+      knee.scale.set(0.95, 0.88, 1.05);
+      knee.position.set(0, -0.33, 0.022);
+      g.add(thigh, knee);
+    } else {
+      const metalColor = resolveMetalTierColor(itemId, '#c4ccd4');
+      const metalMat = makeEquipMat({ color: metalColor, metalness: 0.84, roughness: 0.24 }, 0.64, 0.32);
+      const cuisse = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.098, 0.3, 14), metalMat);
+      cuisse.position.y = -0.16;
+      const kneeCop = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), metalMat);
+      kneeCop.scale.set(0.96, 0.92, 1.1);
+      kneeCop.position.set(0, -0.33, 0.026);
+      const greavePts = [
+        new THREE.Vector2(0.078, -0.61),
+        new THREE.Vector2(0.09, -0.48),
+        new THREE.Vector2(0.102, -0.34)
+      ];
+      const greave = new THREE.Mesh(new THREE.LatheGeometry(greavePts, 14), metalMat);
+      g.add(cuisse, kneeCop, greave);
+    }
+    return g;
+  };
+
+  if (isRobe) {
+    const robeMat = makeEquipMat({ color: '#2b3e7a', roughness: 0.84, side: THREE.DoubleSide }, 0.54, 0.4);
+    const goldMat = makeEquipMat({ color: '#e8bc52', metalness: 0.72, roughness: 0.3 }, 0.62, 0.32);
+    const skirtPts = [
+      new THREE.Vector2(0.32, -0.48),
+      new THREE.Vector2(0.285, -0.22),
+      new THREE.Vector2(0.25, 0.08)
+    ];
+    const skirt = new THREE.Mesh(new THREE.LatheGeometry(skirtPts, 20), robeMat);
+    skirt.scale.set(1.06, 1.0, 0.86);
+    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.018, 8, 22), goldMat);
+    hem.rotation.x = Math.PI / 2;
+    hem.scale.set(1.06, 0.86, 1);
+    hem.position.y = -0.47;
+    waistGroup.add(skirt, hem);
+  } else {
+    const color = isLeather
+      ? itemId === 'wyrmhide_chaps'
+        ? '#7a2822'
+        : '#7c5130'
+      : resolveMetalTierColor(itemId, '#c4ccd4');
+    const mat = makeEquipMat(
+      { color, metalness: isLeather ? 0.1 : 0.82, roughness: isLeather ? 0.82 : 0.26 },
+      0.6,
+      0.34
+    );
+    const tasset = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.38), mat);
+    tasset.position.y = 0.04;
+    waistGroup.add(tasset);
+  }
+
+  leftLegGroup.add(makeSingleLegArmor());
+  rightLegGroup.add(makeSingleLegArmor());
+  applyShadowRecursive(waistGroup);
+  applyShadowRecursive(leftLegGroup);
+  applyShadowRecursive(rightLegGroup);
+  return { waistGroup, leftLegGroup, rightLegGroup };
+}
+
+function buildCapeGroup(
+  itemId: string,
+  baseCapeColor: string
+): { group: THREE.Group; capeMesh: THREE.Mesh; basePositions: Float32Array } {
+  const group = new THREE.Group();
+  group.name = `cape_${itemId}`;
+  const isWarden = itemId === 'warden_cape';
+  const capeColor = isWarden ? '#6e1f2a' : itemId === 'travelers_cape' ? '#2e5939' : baseCapeColor;
+  const mat = makeEquipMat({ color: capeColor, roughness: 0.84, side: THREE.DoubleSide }, 0.6, 0.42);
+  const goldMat = makeEquipMat({ color: '#e8bc52', metalness: 0.82, roughness: 0.26 }, 0.64, 0.3);
+
+  const { geo: capeGeo, basePositions } = createDetailedCapeGeometry(isWarden ? 0.68 : 0.62, isWarden ? 0.98 : 0.94);
+  const capeMesh = new THREE.Mesh(capeGeo, mat);
+  capeMesh.position.set(0, -0.45, -0.045);
+
+  const claspL = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), goldMat);
+  claspL.position.set(-0.185, 0.02, 0.1);
+  const claspR = claspL.clone();
+  claspR.position.x = 0.185;
+  group.add(capeMesh, claspL, claspR);
+
+  if (isWarden) {
+    const trimBar = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.04, 0.02), goldMat);
+    trimBar.position.set(0, -0.02, -0.03);
+    group.add(trimBar);
+  }
+
+  applyShadowRecursive(group);
+  return { group, capeMesh, basePositions };
+}
+
+export function getWeaponAnimKind(equipment?: EquipmentState | null): WeaponAnimKind {
+  const weaponId = equipment?.weapon?.itemId;
+  if (!weaponId) return 'unarmed';
+  const def = getItemDef(weaponId);
+  if (def?.attackCategory === 'ranged') return 'bow';
+  if (def?.attackCategory === 'magic') return 'staff';
+  if (def?.attackCategory === 'melee') return 'melee';
+  return 'unarmed';
+}
+
 export function createArticulatedPlayer(textures: ProceduralTextureLibrary): ArticulatedPlayerRig {
   const root = new THREE.Group();
   const fab = fabricMaps(textures);
   const timber = woodMaps(textures, 'timber');
-  const bark = woodMaps(textures, 'bark');
 
-  const steelMat = actorMat({ color: '#c8d2de', metalness: 0.82, roughness: 0.24 }, 0.62, 0.34);
   const darkSteelMat = actorMat({ color: '#535c6b', metalness: 0.76, roughness: 0.32 }, 0.5, 0.38);
   const goldMat = actorMat({ color: '#e8bc52', metalness: 0.8, roughness: 0.25 }, 0.64, 0.3);
   const tunicMat = actorMat(
@@ -524,8 +1403,6 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   );
   const hairMat = actorMat({ color: DEFAULT_CHARACTER_APPEARANCE.hairColor, roughness: 0.72 }, 0.5, 0.38, 0.22);
   const bootMat = actorMat({ color: '#3b2416', roughness: 0.76, ...timber }, 0.42, 0.42);
-  const woodMat = actorMat({ color: '#7d522f', roughness: 0.78, ...timber }, 0.44, 0.38);
-  const gnarlMat = actorMat({ color: '#664329', roughness: 0.86, ...bark }, 0.46, 0.42);
   const crystalMat = new THREE.MeshStandardMaterial({
     color: '#67e8f9',
     emissive: '#06b6d4',
@@ -534,8 +1411,8 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     metalness: 0.22
   });
 
-  // Sculpted Legs (hips at y = 0.72)
-  const buildLeg = (side: -1 | 1): THREE.Group => {
+  // Sculpted Bare Legs — trousers & leather boots only (no baked knee cops or plate greaves)
+  const buildLeg = (side: -1 | 1): { pivot: THREE.Group; armorGroup: THREE.Group } => {
     const legPivot = new THREE.Group();
     legPivot.position.set(side * 0.145, 0.72, 0);
 
@@ -545,36 +1422,40 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
       new THREE.Vector2(0.112, -0.14),
       new THREE.Vector2(0.105, 0.0)
     ];
-    const thigh = new THREE.Mesh(new THREE.LatheGeometry(thighPts, 16), tunicMat);
-    const kneeCop = new THREE.Mesh(new THREE.SphereGeometry(0.092, 14, 10), steelMat);
-    kneeCop.scale.set(0.95, 0.92, 1.08);
-    kneeCop.position.set(0, -0.33, 0.024);
+    const thigh = new THREE.Mesh(new THREE.LatheGeometry(thighPts, 18), tunicMat);
 
-    const greavePts = [
+    const bootShaftPts = [
       new THREE.Vector2(0.072, -0.62),
       new THREE.Vector2(0.084, -0.49),
       new THREE.Vector2(0.096, -0.34)
     ];
-    const greave = new THREE.Mesh(new THREE.LatheGeometry(greavePts, 16), bootMat);
+    const bootShaft = new THREE.Mesh(new THREE.LatheGeometry(bootShaftPts, 18), bootMat);
     const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.018, 10, 18), leatherMat);
     cuff.rotation.x = Math.PI / 2;
     cuff.position.y = -0.38;
 
-    const bootBase = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.14, 8, 14), bootMat);
+    const bootBase = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.14, 10, 16), bootMat);
     bootBase.rotation.x = Math.PI / 2;
     bootBase.scale.set(1.02, 1.0, 0.86);
     bootBase.position.set(0, -0.66, 0.055);
     const sole = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.032, 0.24), darkSteelMat);
     sole.position.set(0, -0.71, 0.055);
 
-    legPivot.add(thigh, kneeCop, greave, cuff, bootBase, sole);
-    return legPivot;
+    const armorGroup = new THREE.Group();
+    armorGroup.name = side < 0 ? 'leftLegArmorGroup' : 'rightLegArmorGroup';
+
+    legPivot.add(thigh, bootShaft, cuff, bootBase, sole, armorGroup);
+    return { pivot: legPivot, armorGroup };
   };
-  const leftLegPivot = buildLeg(-1);
-  const rightLegPivot = buildLeg(1);
+  const leftLeg = buildLeg(-1);
+  const rightLeg = buildLeg(1);
+  const leftLegPivot = leftLeg.pivot;
+  const rightLegPivot = rightLeg.pivot;
+  const leftLegArmorGroup = leftLeg.armorGroup;
+  const rightLegArmorGroup = rightLeg.armorGroup;
   root.add(leftLegPivot, rightLegPivot);
 
-  // Torso Pivot (y = 0.72)
+  // Torso Pivot (y = 0.72) — base tunic & belt only (no baked plackart or pauldrons)
   const torsoPivot = new THREE.Group();
   torsoPivot.position.set(0, 0.72, 0);
   root.add(torsoPivot);
@@ -619,22 +1500,6 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const pouchStud = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), goldMat);
   pouchStud.position.set(0.24, 0.095, 0.168);
 
-  // Cross-chest leather baldric strap (back hugged tight so cape never clips it)
-  const baldricCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.2, 0.64, 0.135),
-    new THREE.Vector3(-0.04, 0.42, 0.26),
-    new THREE.Vector3(0.18, 0.16, 0.205),
-    new THREE.Vector3(0.21, 0.15, -0.07),
-    new THREE.Vector3(0.02, 0.42, -0.195),
-    new THREE.Vector3(-0.18, 0.64, -0.125)
-  ]);
-  const baldric = new THREE.Mesh(new THREE.TubeGeometry(baldricCurve, 28, 0.025, 8, true), leatherMat);
-  const chestClasp = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.011, 8, 16), goldMat);
-  chestClasp.position.set(-0.03, 0.42, 0.27);
-  const chestGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 1), crystalMat);
-  chestGem.position.set(-0.03, 0.42, 0.28);
-
-  // Layered armored plackart/cuirass chest accent over dyed surcoat + embossed gold V-neck trim
   const vNeckCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.14, 0.655, 0.155),
     new THREE.Vector3(-0.075, 0.54, 0.245),
@@ -644,99 +1509,32 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   ]);
   const vNeckTrim = new THREE.Mesh(new THREE.TubeGeometry(vNeckCurve, 16, 0.015, 8, false), goldMat);
 
-  const plackartPts = [
-    new THREE.Vector2(0.0, 0.16),
-    new THREE.Vector2(0.215, 0.2),
-    new THREE.Vector2(0.258, 0.38),
-    new THREE.Vector2(0.278, 0.52),
-    new THREE.Vector2(0.18, 0.62)
-  ];
-  const plackart = new THREE.Mesh(
-    new THREE.LatheGeometry(plackartPts, 16, -Math.PI * 0.34, Math.PI * 0.68),
-    darkSteelMat
-  );
-  plackart.scale.set(1.06, 1.0, 0.855);
-  plackart.position.z = 0.008;
+  // Named sockets for dynamic body/legs equipment
+  const torsoSocket = new THREE.Group();
+  torsoSocket.name = 'torsoSocket';
+  const legsSocket = new THREE.Group();
+  legsSocket.name = 'legsSocket';
 
-  const plackartTrimCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.225, 0.52, 0.115),
-    new THREE.Vector3(-0.165, 0.28, 0.205),
-    new THREE.Vector3(0, 0.195, 0.226),
-    new THREE.Vector3(0.165, 0.28, 0.205),
-    new THREE.Vector3(0.225, 0.52, 0.115)
-  ]);
-  const plackartTrim = new THREE.Mesh(new THREE.TubeGeometry(plackartTrimCurve, 20, 0.012, 8, false), goldMat);
-
-  // Double-layered articulated steel-and-gold pauldrons
-  const buildPauldron = (side: -1 | 1): THREE.Group => {
-    const p = new THREE.Group();
-    const upperDome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.168, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      darkSteelMat
-    );
-    upperDome.scale.set(1.08, 0.88, 1.04);
-    upperDome.rotation.z = side * -0.42;
-    const upperRim = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.02, 10, 22), goldMat);
-    upperRim.rotation.x = Math.PI / 2;
-    upperRim.rotation.y = side * 0.42;
-    upperRim.position.y = -0.006;
-
-    const lowerPlate = new THREE.Mesh(
-      new THREE.SphereGeometry(0.145, 16, 10, 0, Math.PI * 2, Math.PI * 0.15, Math.PI * 0.42),
-      steelMat
-    );
-    lowerPlate.scale.set(1.06, 0.85, 1.0);
-    lowerPlate.position.set(side * 0.04, -0.075, 0);
-    lowerPlate.rotation.z = side * -0.48;
-    const lowerRim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.012, 8, 18), goldMat);
-    lowerRim.rotation.x = Math.PI / 2;
-    lowerRim.rotation.y = side * 0.48;
-    lowerRim.position.set(side * 0.048, -0.088, 0);
-
-    p.add(lowerPlate, lowerRim, upperDome, upperRim);
-    p.position.set(side * 0.325, 0.6, 0);
-    return p;
-  };
   torsoPivot.add(
     tunic,
     skirtHem,
     collarTrim,
     vNeckTrim,
-    plackart,
-    plackartTrim,
     belt,
     buckle,
     pouch,
     pouchStud,
-    baldric,
-    chestClasp,
-    chestGem,
-    buildPauldron(-1),
-    buildPauldron(1)
+    torsoSocket,
+    legsSocket
   );
 
-  // Flowing 12x16 Animated Cloth Cape (set clearly behind torso & baldric)
+  // Cape Pivot & empty capeSocket (no default cape baked in)
   const capePivot = new THREE.Group();
   capePivot.position.set(0, 0.64, -0.245);
-  const { geo: capeGeo, basePositions: capeBasePositions } = createDetailedCapeGeometry(0.62, 0.94);
-  const capeMesh = new THREE.Mesh(capeGeo, capeMat);
-  capeMesh.position.set(0, -0.45, -0.045);
-  capePivot.add(capeMesh);
-
-  // Fixed clasps & chest chain on torsoPivot so walking cape swing doesn't yank them into neck
-  const claspL = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), goldMat);
-  claspL.position.set(-0.185, 0.66, -0.145);
-  const claspR = claspL.clone();
-  claspR.position.x = 0.185;
-  const chainCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.185, 0.65, -0.12),
-    new THREE.Vector3(-0.16, 0.62, 0.13),
-    new THREE.Vector3(0, 0.595, 0.255),
-    new THREE.Vector3(0.16, 0.62, 0.13),
-    new THREE.Vector3(0.185, 0.65, -0.12)
-  ]);
-  const capeChain = new THREE.Mesh(new THREE.TubeGeometry(chainCurve, 20, 0.01, 6, false), goldMat);
-  torsoPivot.add(capePivot, claspL, claspR, capeChain);
+  const capeSocket = new THREE.Group();
+  capeSocket.name = 'capeSocket';
+  capePivot.add(capeSocket);
+  torsoPivot.add(capePivot);
 
   // Sculpted Head Pivot
   const headPivot = new THREE.Group();
@@ -748,7 +1546,9 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   headPivot.add(neck, headMesh);
   const { browMat } = addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
 
-  // Tucked tapered temple side locks kept neatly inside hood opening (|x| <= 0.125)
+  // Tucked temple locks hidden whenever a helmet is equipped
+  const templeLocksGroup = new THREE.Group();
+  templeLocksGroup.name = 'templeLocksGroup';
   for (const side of [-1, 1] as const) {
     const lockCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(side * 0.105, 0.34, 0.115),
@@ -756,11 +1556,11 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
       new THREE.Vector3(side * 0.12, 0.13, 0.068),
       new THREE.Vector3(side * 0.108, 0.04, 0.055)
     ]);
-    const lock = new THREE.Mesh(createTaperedHairLockGeo(lockCurve, 0.048, 0.032, 10), hairMat);
-    headPivot.add(lock);
+    templeLocksGroup.add(new THREE.Mesh(createTaperedHairLockGeo(lockCurve, 0.048, 0.032, 10), hairMat));
   }
+  headPivot.add(templeLocksGroup);
 
-  // Switchable Headgear 1: Twilight Princess Adventurer's Pointed Hood & Draped Cowl
+  // Switchable Headgear 1: Adventurer's Pointed Hood (appearance option when no head armor is equipped)
   const hoodGroup = new THREE.Group();
   const hoodLiningMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(DEFAULT_CHARACTER_APPEARANCE.tunicColor).multiplyScalar(0.75),
@@ -785,7 +1585,6 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   hoodLiner.scale.set(0.93, 0.985, 1.04);
   hoodLiner.position.set(0, 0.03, -0.012);
 
-  // Soft brown fringe/hairline peaking naturally beneath the top arch of the hood
   for (const [fx0, fy0, fz0, fx1, fy1, fz1] of [
     [-0.1, 0.365, 0.115, -0.115, 0.285, 0.15],
     [-0.03, 0.375, 0.125, -0.045, 0.305, 0.162],
@@ -805,7 +1604,6 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   cowl.scale.set(1.06, 0.94, 1.0);
   cowl.position.set(0, 0.032, -0.01);
 
-  // Naturally draped pointed hood tail curving softly along the cape shoulders
   const hoodTailCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0.41, -0.06),
     new THREE.Vector3(0, 0.34, -0.22),
@@ -829,44 +1627,13 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   hoodGroup.add(hoodShell, hoodLiner, cowl, hoodTail, hoodTip, hoodTrim);
   headPivot.add(hoodGroup);
 
-  // Switchable Headgear 2: Sculpted Steel Bascinet / Crest Helm
+  // Switchable Headgear 2: Empty helmGroup hosting dynamic headSocket (no baked bascinet)
   const helmGroup = new THREE.Group();
-  const helmPts = [
-    new THREE.Vector2(0.198, 0.2),
-    new THREE.Vector2(0.225, 0.26),
-    new THREE.Vector2(0.222, 0.34),
-    new THREE.Vector2(0.185, 0.415),
-    new THREE.Vector2(0.105, 0.468),
-    new THREE.Vector2(0.0, 0.488)
-  ];
-  const helmDome = new THREE.Mesh(new THREE.LatheGeometry(helmPts, 20), steelMat);
-  helmDome.position.set(0, 0.015, -0.012);
-  const helmBand = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.022, 10, 24), goldMat);
-  helmBand.rotation.x = Math.PI / 2;
-  helmBand.position.set(0, 0.275, -0.006);
-  const nasal = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.1, 6, 8), goldMat);
-  nasal.position.set(0, 0.22, 0.212);
-  const crestCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.39, 0.17),
-    new THREE.Vector3(0, 0.51, 0.01),
-    new THREE.Vector3(0, 0.44, -0.22)
-  ]);
-  const crest = new THREE.Mesh(new THREE.TubeGeometry(crestCurve, 14, 0.026, 8, false), goldMat);
-  const plumeCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.49, -0.08),
-    new THREE.Vector3(0, 0.46, -0.28),
-    new THREE.Vector3(0, 0.32, -0.44),
-    new THREE.Vector3(0, 0.16, -0.5)
-  ]);
-  const plume = new THREE.Mesh(new THREE.TubeGeometry(plumeCurve, 16, 0.056, 10, false), capeMat);
-  plume.scale.set(0.65, 1.0, 1.0);
-  helmGroup.add(helmDome, helmBand, nasal, crest, plume);
-  for (const side of [-1, 1] as const) {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), steelMat);
-    cheek.scale.set(0.45, 1.05, 0.88);
-    cheek.position.set(side * 0.18, 0.16, 0.02);
-    helmGroup.add(cheek);
-  }
+  helmGroup.name = 'helmGroup';
+  const headSocket = new THREE.Group();
+  headSocket.name = 'headSocket';
+  helmGroup.add(headSocket);
+  helmGroup.visible = false;
   headPivot.add(helmGroup);
 
   // Switchable Headgear 3: 4 Distinct Sculpted Lenticular Blade Hairstyles
@@ -877,11 +1644,10 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   ): void => {
     for (const s of specs) {
       const c = new THREE.CatmullRomCurve3(s.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-      parent.add(new THREE.Mesh(createTaperedHairLockGeo(c, s.w, s.t, 10), hairMat));
+      parent.add(new THREE.Mesh(createTaperedHairLockGeo(c, s.w, s.t, 12), hairMat));
     }
   };
 
-  // Crown base shared by hairstyles (raised cleanly above brows)
   const makeCrownDome = (thetaLen = Math.PI * 0.46, yPos = 0.278): THREE.Mesh => {
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(0.206, 20, 14, 0, Math.PI * 2, 0, thetaLen),
@@ -892,7 +1658,6 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     return dome;
   };
 
-  // Style A: 'swept' (classic parted hero bangs above brows, cheek locks, feathered back)
   const hairSwept = new THREE.Group();
   hairSwept.add(makeCrownDome(Math.PI * 0.46, 0.28));
   const sweptBand = new THREE.Mesh(new THREE.TorusGeometry(0.194, 0.013, 10, 24), goldMat);
@@ -909,7 +1674,6 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     { pts: [[0.12, 0.39, -0.08], [0.155, 0.24, -0.19], [0.12, 0.06, -0.22]], w: 0.095, t: 0.042 }
   ]);
 
-  // Style B: 'short' (tousled layered warrior crop + tapered sideburns)
   const hairShort = new THREE.Group();
   hairShort.add(makeCrownDome(Math.PI * 0.44, 0.284));
   addLocks(hairShort, [
@@ -924,7 +1688,6 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     { pts: [[0.09, 0.34, -0.12], [0.1, 0.22, -0.185], [0.08, 0.14, -0.175]], w: 0.086, t: 0.038 }
   ]);
 
-  // Style C: 'long' (flowing shoulder-length layered locks + gold headband circlet)
   const hairLong = new THREE.Group();
   hairLong.add(makeCrownDome(Math.PI * 0.48, 0.278));
   const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.197, 0.015, 10, 26), goldMat);
@@ -942,7 +1705,6 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     { pts: [[0.14, 0.36, -0.06], [0.185, 0.18, -0.17], [0.19, -0.06, -0.21]], w: 0.11, t: 0.044 }
   ]);
 
-  // Style D: 'ponytail' (swept-back crown, framing temple strands, gold hair cuff, flared warrior tail)
   const hairPonytail = new THREE.Group();
   hairPonytail.add(makeCrownDome(Math.PI * 0.46, 0.28));
   const tailCuff = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.018, 10, 18), goldMat);
@@ -969,10 +1731,10 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   headPivot.add(hairGroup);
   torsoPivot.add(headPivot);
 
-  // Right Arm + Sculpted Bracer, Hand & Swappable Weapons
+  // Right Arm + Sculpted Bracer, Hand & empty rightHandSocket (no default weapon)
   const rightArmPivot = new THREE.Group();
   rightArmPivot.position.set(0.355, 0.56, 0);
-  const rUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.18, 8, 14), tunicMat);
+  const rUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.18, 10, 14), tunicMat);
   rUpper.position.y = -0.13;
   const rElbow = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), darkSteelMat);
   rElbow.position.set(0, -0.24, 0.01);
@@ -994,117 +1756,26 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const weaponMount = new THREE.Group();
   weaponMount.position.set(0.06, -0.44, 0.18);
   weaponMount.rotation.set(0.68, 0.18, -0.32);
-  rightArmPivot.add(weaponMount);
-
-  // 1) Twilight-Inspired Bevel-Edged Longsword
+  const rightHandSocket = new THREE.Group();
+  rightHandSocket.name = 'rightHandSocket';
   const swordGroup = new THREE.Group();
-  const gripPts = [
-    new THREE.Vector2(0.024, -0.14),
-    new THREE.Vector2(0.029, -0.08),
-    new THREE.Vector2(0.025, -0.02),
-    new THREE.Vector2(0.029, 0.04),
-    new THREE.Vector2(0.024, 0.09)
-  ];
-  const grip = new THREE.Mesh(new THREE.LatheGeometry(gripPts, 14), leatherMat);
-  const pommelPts = [
-    new THREE.Vector2(0.0, -0.22),
-    new THREE.Vector2(0.048, -0.18),
-    new THREE.Vector2(0.036, -0.14),
-    new THREE.Vector2(0.0, -0.13)
-  ];
-  const pommel = new THREE.Mesh(new THREE.LatheGeometry(pommelPts, 12), goldMat);
-  const crossguard = new THREE.Mesh(createWingedCrossguardGeometry(), goldMat);
-  crossguard.position.y = 0.1;
-  const hiltGem = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), crystalMat);
-  hiltGem.scale.set(0.85, 1.15, 0.85);
-  hiltGem.position.set(0, 0.105, 0.03);
-  const hiltGemBack = hiltGem.clone();
-  hiltGemBack.position.z = -0.03;
-
-  const blade = new THREE.Mesh(createSwordBladeGeometry(), steelMat);
-  blade.position.y = 0.11;
-  const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.62, 0.032), darkSteelMat);
-  fuller.position.y = 0.44;
-  swordGroup.add(grip, pommel, crossguard, hiltGem, hiltGemBack, blade, fuller);
-  weaponMount.add(swordGroup);
-
-  // 2) Recurve Bow
+  swordGroup.name = 'swordGroup';
+  swordGroup.visible = false;
   const bowGroup = new THREE.Group();
-  const bowCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.52, -0.16),
-    new THREE.Vector3(0, -0.34, -0.02),
-    new THREE.Vector3(0, -0.18, 0.14),
-    new THREE.Vector3(0, 0, 0.19),
-    new THREE.Vector3(0, 0.18, 0.14),
-    new THREE.Vector3(0, 0.34, -0.02),
-    new THREE.Vector3(0, 0.52, -0.16)
-  ]);
-  const bowLimb = new THREE.Mesh(new THREE.TubeGeometry(bowCurve, 26, 0.026, 10, false), woodMat);
-  const bowGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.16, 12), leatherMat);
-  bowGrip.position.set(0, 0, 0.19);
-  const bowTipTop = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.09, 10), goldMat);
-  bowTipTop.position.set(0, 0.54, -0.17);
-  bowTipTop.rotation.x = -0.8;
-  const bowTipBot = bowTipTop.clone();
-  bowTipBot.position.y = -0.54;
-  bowTipBot.rotation.x = Math.PI + 0.8;
-  const bowString = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.006, 0.006, 1.04, 6),
-    new THREE.MeshBasicMaterial({ color: '#ece6da' })
-  );
-  bowString.position.set(0, 0, -0.16);
-  const nockedArrow = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.68, 8), woodMat);
-  nockedArrow.rotation.x = Math.PI / 2;
-  nockedArrow.position.set(0, 0, 0.14);
-  const arrowTip = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.11, 6), steelMat);
-  arrowTip.rotation.x = Math.PI / 2;
-  arrowTip.position.set(0, 0, 0.5);
-  bowGroup.add(bowLimb, bowGrip, bowTipTop, bowTipBot, bowString, nockedArrow, arrowTip);
-  bowGroup.position.set(0.02, 0.06, 0.14);
+  bowGroup.name = 'bowGroup';
   bowGroup.visible = false;
-  weaponMount.add(bowGroup);
-
-  // 3) Gnarled Runic Crystal Staff
   const staffGroup = new THREE.Group();
-  const shaftCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.4, 0),
-    new THREE.Vector3(0.035, 0.1, 0.02),
-    new THREE.Vector3(-0.04, 0.62, -0.02),
-    new THREE.Vector3(0.03, 1.02, 0.02),
-    new THREE.Vector3(0, 1.24, 0)
-  ]);
-  const shaft = new THREE.Mesh(new THREE.TubeGeometry(shaftCurve, 22, 0.031, 10, false), gnarlMat);
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.018, 10, 18), goldMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.18;
-  for (let p = 0; p < 3; p++) {
-    const a = (p / 3) * Math.PI * 2;
-    const prongCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(a) * 0.045, 1.16, Math.sin(a) * 0.045),
-      new THREE.Vector3(Math.cos(a) * 0.14, 1.32, Math.sin(a) * 0.14),
-      new THREE.Vector3(Math.cos(a) * 0.075, 1.48, Math.sin(a) * 0.075)
-    ]);
-    const prong = new THREE.Mesh(new THREE.TubeGeometry(prongCurve, 10, 0.016, 8, false), goldMat);
-    staffGroup.add(prong);
-  }
-  const staffOrb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.115, 1), crystalMat);
-  staffOrb.position.y = 1.34;
-  const halo = new THREE.Mesh(
-    new THREE.TorusGeometry(0.18, 0.011, 8, 24),
-    new THREE.MeshBasicMaterial({ color: '#a5f3fc' })
-  );
-  halo.position.y = 1.34;
-  halo.rotation.x = 0.6;
-  staffGroup.add(shaft, collar, staffOrb, halo);
+  staffGroup.name = 'staffGroup';
   staffGroup.visible = false;
-  weaponMount.add(staffGroup);
-
+  rightHandSocket.add(swordGroup, bowGroup, staffGroup);
+  weaponMount.add(rightHandSocket);
+  rightArmPivot.add(weaponMount);
   torsoPivot.add(rightArmPivot);
 
-  // Left Arm + Curved Heraldic Shield
+  // Left Arm + Hand & empty leftHandSocket (no default shield)
   const leftArmPivot = new THREE.Group();
   leftArmPivot.position.set(-0.355, 0.56, 0);
-  const lUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.18, 8, 14), tunicMat);
+  const lUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.18, 10, 14), tunicMat);
   lUpper.position.y = -0.13;
   const lElbow = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), darkSteelMat);
   lElbow.position.set(0, -0.24, 0.01);
@@ -1115,53 +1786,14 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const lHand = createSculptedHand(skinMat);
   lHand.position.set(0, -0.46, 0.165);
 
+  const leftHandSocket = new THREE.Group();
+  leftHandSocket.name = 'leftHandSocket';
   const shieldGroup = new THREE.Group();
-  const shieldWoodMat = actorMat({ color: '#6b4326', roughness: 0.72, ...timber }, 0.48, 0.36);
-  const shieldGeo = createCurvedShieldGeometry();
-  const shieldBody = new THREE.Mesh(shieldGeo, shieldWoodMat);
-  const shieldRim = new THREE.Mesh(shieldGeo, goldMat);
-  shieldRim.scale.set(1.08, 1.07, 0.6);
-  shieldRim.position.z = -0.012;
+  shieldGroup.name = 'shieldGroup';
+  shieldGroup.visible = false;
+  leftHandSocket.add(shieldGroup);
 
-  const emblemShape = new THREE.Shape();
-  emblemShape.moveTo(0, 0.18);
-  emblemShape.lineTo(0.07, 0.04);
-  emblemShape.lineTo(0.15, 0.12);
-  emblemShape.lineTo(0.09, -0.06);
-  emblemShape.lineTo(0, -0.18);
-  emblemShape.lineTo(-0.09, -0.06);
-  emblemShape.lineTo(-0.15, 0.12);
-  emblemShape.lineTo(-0.07, 0.04);
-  emblemShape.closePath();
-  const emblemGeo = new THREE.ExtrudeGeometry(emblemShape, {
-    depth: 0.018,
-    bevelEnabled: true,
-    bevelSegments: 1,
-    bevelSize: 0.004,
-    bevelThickness: 0.004
-  });
-  emblemGeo.center();
-  const shieldEmblem = new THREE.Mesh(emblemGeo, goldMat);
-  shieldEmblem.position.z = 0.042;
-  const shieldBoss = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 10), goldMat);
-  shieldBoss.scale.set(1, 1, 0.5);
-  shieldBoss.position.z = 0.052;
-  for (const [rx, ry] of [
-    [-0.19, 0.22],
-    [0.19, 0.22],
-    [-0.18, -0.05],
-    [0.18, -0.05],
-    [0, -0.3]
-  ]) {
-    const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), steelMat);
-    rivet.position.set(rx, ry, 0.025);
-    shieldGroup.add(rivet);
-  }
-  shieldGroup.add(shieldRim, shieldBody, shieldEmblem, shieldBoss);
-  shieldGroup.position.set(-0.12, -0.28, 0.17);
-  shieldGroup.rotation.y = -0.38;
-
-  leftArmPivot.add(lUpper, lElbow, lBracer, lTrim, lHand, shieldGroup);
+  leftArmPivot.add(lUpper, lElbow, lBracer, lTrim, lHand, leftHandSocket);
   torsoPivot.add(leftArmPivot);
 
   applyShadowRecursive(root);
@@ -1176,10 +1808,20 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     leftArmPivot,
     rightArmPivot,
     weaponMount,
+    rightHandSocket,
+    leftHandSocket,
+    headSocket,
+    torsoSocket,
+    legsSocket,
+    capeSocket,
+    leftLegArmorGroup,
+    rightLegArmorGroup,
+    templeLocksGroup,
     swordGroup,
     bowGroup,
     staffGroup,
-    staffOrb,
+    staffOrb: null,
+    nockedArrow: null,
     shieldGroup,
     tunicMat,
     capeMat,
@@ -1190,9 +1832,19 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     helmGroup,
     hairGroup,
     hairStyles,
-    capeMesh,
-    capeBasePositions,
-    hoodLiningMat
+    capeMesh: null,
+    capeBasePositions: null,
+    hoodLiningMat,
+    preferredHeadgear: DEFAULT_CHARACTER_APPEARANCE.headgear,
+    equippedWeaponKind: null,
+    equipmentSignatures: {
+      weapon: '__init__',
+      shield: '__init__',
+      head: '__init__',
+      body: '__init__',
+      legs: '__init__',
+      cape: '__init__'
+    }
   };
   applyPlayerAppearance(rig, DEFAULT_CHARACTER_APPEARANCE);
   return rig;
@@ -1202,9 +1854,19 @@ export function applyPlayerAppearance(
   rig: ArticulatedPlayerRig,
   appearance: CharacterAppearance
 ): void {
-  rig.hoodGroup.visible = appearance.headgear === 'hood';
-  rig.helmGroup.visible = appearance.headgear === 'helm';
-  rig.hairGroup.visible = appearance.headgear === 'hair';
+  rig.preferredHeadgear = appearance.headgear;
+  const hasEquippedHead = rig.headSocket.children.length > 0;
+  if (hasEquippedHead) {
+    rig.hoodGroup.visible = false;
+    rig.hairGroup.visible = false;
+    rig.templeLocksGroup.visible = false;
+    rig.helmGroup.visible = true;
+  } else {
+    rig.hoodGroup.visible = appearance.headgear === 'hood';
+    rig.helmGroup.visible = appearance.headgear === 'helm';
+    rig.hairGroup.visible = appearance.headgear === 'hair';
+    rig.templeLocksGroup.visible = appearance.headgear !== 'helm';
+  }
   (Object.keys(rig.hairStyles) as HairStyle[]).forEach((style) => {
     rig.hairStyles[style].visible = appearance.hairStyle === style;
   });
@@ -1219,17 +1881,142 @@ export function applyPlayerAppearance(
   }
 }
 
+export function syncPlayerEquipmentMeshes(
+  rig: ArticulatedPlayerRig,
+  equipment: EquipmentState
+): void {
+  const weaponId = equipment.weapon?.itemId ?? null;
+  const weaponDef = weaponId ? getItemDef(weaponId) : undefined;
+  const isTwoHanded = Boolean(weaponDef?.twoHanded);
+  const shieldId = isTwoHanded ? null : (equipment.shield?.itemId ?? null);
+  const headId = equipment.head?.itemId ?? null;
+  const bodyId = equipment.body?.itemId ?? null;
+  const legsId = equipment.legs?.itemId ?? null;
+  const capeId = equipment.cape?.itemId ?? null;
+
+  const sigs = rig.equipmentSignatures;
+
+  // 1) Weapon (rightHandSocket)
+  const weaponSig = weaponId ?? '';
+  if (sigs.weapon !== weaponSig) {
+    sigs.weapon = weaponSig;
+    disposeGroupChildren(rig.swordGroup);
+    disposeGroupChildren(rig.bowGroup);
+    disposeGroupChildren(rig.staffGroup);
+    rig.swordGroup.visible = false;
+    rig.bowGroup.visible = false;
+    rig.staffGroup.visible = false;
+    rig.staffOrb = null;
+    rig.nockedArrow = null;
+
+    if (weaponId) {
+      const kind = getWeaponAnimKind(equipment);
+      if (kind === 'bow') {
+        const built = buildBowGroup(weaponId);
+        rig.bowGroup.add(built.group);
+        rig.nockedArrow = built.nockedArrow;
+        rig.bowGroup.visible = true;
+      } else if (kind === 'staff') {
+        const built = buildStaffGroup(weaponId);
+        rig.staffGroup.add(built.group);
+        rig.staffOrb = built.orb;
+        rig.staffGroup.visible = true;
+      } else {
+        const built = buildMeleeWeaponGroup(weaponId);
+        rig.swordGroup.add(built);
+        rig.swordGroup.visible = true;
+      }
+    }
+  }
+  rig.equippedWeaponKind = getWeaponAnimKind(equipment);
+
+  // 2) Shield (leftHandSocket) — automatically hidden when 2H weapon is equipped
+  const shieldSig = shieldId ?? '';
+  if (sigs.shield !== shieldSig) {
+    sigs.shield = shieldSig;
+    disposeGroupChildren(rig.shieldGroup);
+    rig.shieldGroup.visible = false;
+    if (shieldId) {
+      rig.shieldGroup.add(buildShieldGroup(shieldId));
+      rig.shieldGroup.visible = true;
+    }
+  }
+
+  // 3) Head (headSocket inside helmGroup) — hides hair & hood when equipped
+  const headSig = headId ?? '';
+  if (sigs.head !== headSig) {
+    sigs.head = headSig;
+    disposeGroupChildren(rig.headSocket);
+    if (headId) {
+      rig.headSocket.add(buildHeadArmorGroup(headId));
+      rig.helmGroup.visible = true;
+      rig.hoodGroup.visible = false;
+      rig.hairGroup.visible = false;
+      rig.templeLocksGroup.visible = false;
+    } else {
+      rig.helmGroup.visible = false;
+      rig.hoodGroup.visible = rig.preferredHeadgear === 'hood';
+      rig.hairGroup.visible = rig.preferredHeadgear === 'hair';
+      rig.templeLocksGroup.visible = true;
+    }
+  }
+
+  // 4) Body (torsoSocket)
+  const bodySig = bodyId ?? '';
+  if (sigs.body !== bodySig) {
+    sigs.body = bodySig;
+    disposeGroupChildren(rig.torsoSocket);
+    if (bodyId) {
+      rig.torsoSocket.add(buildBodyArmorGroup(bodyId));
+    }
+  }
+
+  // 5) Legs (legsSocket + left/right leg armor overlays)
+  const legsSig = legsId ?? '';
+  if (sigs.legs !== legsSig) {
+    sigs.legs = legsSig;
+    disposeGroupChildren(rig.legsSocket);
+    disposeGroupChildren(rig.leftLegArmorGroup);
+    disposeGroupChildren(rig.rightLegArmorGroup);
+    if (legsId) {
+      const built = buildLegsArmorGroups(legsId);
+      rig.legsSocket.add(built.waistGroup);
+      rig.leftLegArmorGroup.add(built.leftLegGroup);
+      rig.rightLegArmorGroup.add(built.rightLegGroup);
+    }
+  }
+
+  // 6) Cape (capeSocket)
+  const capeSig = capeId ?? '';
+  if (sigs.cape !== capeSig) {
+    sigs.cape = capeSig;
+    disposeGroupChildren(rig.capeSocket);
+    rig.capeMesh = null;
+    rig.capeBasePositions = null;
+    if (capeId) {
+      const built = buildCapeGroup(capeId, `#${rig.capeMat.color.getHexString()}`);
+      rig.capeSocket.add(built.group);
+      rig.capeMesh = built.capeMesh;
+      rig.capeBasePositions = built.basePositions;
+    }
+  }
+}
+
 export function animatePlayer(rig: ArticulatedPlayerRig, opts: PlayerAnimOptions): void {
   const { time, isWalking, walkPhase, combatStyle, attackPulse, gatherPulse } = opts;
 
-  const isRanged = combatStyle === 'ranged_accurate' || combatStyle === 'longrange';
-  const isMagic = combatStyle === 'magic_autocast';
-  rig.swordGroup.visible = !isRanged && !isMagic;
-  rig.shieldGroup.visible = !isRanged && !isMagic;
-  rig.bowGroup.visible = isRanged;
-  rig.staffGroup.visible = isMagic;
+  const fallbackKind: WeaponAnimKind =
+    combatStyle === 'ranged_accurate' || combatStyle === 'longrange'
+      ? 'bow'
+      : combatStyle === 'magic_autocast'
+        ? 'staff'
+        : 'melee';
+  const weaponKind: WeaponAnimKind = opts.equippedWeaponKind ?? rig.equippedWeaponKind ?? fallbackKind;
+  const isRanged = weaponKind === 'bow';
+  const isMagic = weaponKind === 'staff';
+  const isUnarmed = weaponKind === 'unarmed';
 
-  // Idle breathing & animated flowing cloth cape ripples
+  // Idle breathing & animated flowing cloth cape ripples (only when cape is equipped)
   const breath = Math.sin(time * 2.4);
   rig.torsoPivot.position.y =
     0.72 + (isWalking ? Math.abs(Math.sin(walkPhase)) * 0.055 : breath * 0.016);
@@ -1237,25 +2024,31 @@ export function animatePlayer(rig: ArticulatedPlayerRig, opts: PlayerAnimOptions
     0.12 + (isWalking ? 0.34 + Math.sin(walkPhase * 2) * 0.07 : Math.sin(time * 1.8) * 0.045);
   rig.headPivot.rotation.y = Math.sin(time * 0.85) * 0.05;
 
-  // Traveling sinusoidal vertex cloth ripples — always outward (-Z) so cape never clips torso/baldric
-  const posAttr = rig.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
-  const base = rig.capeBasePositions;
-  const speedAmp = isWalking ? 0.085 : 0.028;
-  const freq = isWalking ? 6.8 : 2.6;
-  const height = 0.94;
-  for (let i = 0; i < posAttr.count; i++) {
-    const i3 = i * 3;
-    const bx = base[i3];
-    const by = base[i3 + 1];
-    const bz = base[i3 + 2];
-    const downT = Math.max(0, Math.min(1, 1 - (by + height * 0.5) / height));
-    const wave =
-      Math.sin(time * freq - downT * 4.4 + bx * 3.1) * speedAmp * downT +
-      Math.cos(time * (freq * 0.65) - downT * 3.2 - bx * 2.0) * (speedAmp * 0.45) * downT;
-    posAttr.setXYZ(i, bx, by, bz - Math.abs(wave) - (isWalking ? downT * downT * 0.16 : 0.015 * downT));
+  if (rig.capeMesh && rig.capeBasePositions && rig.capeSocket.children.length > 0) {
+    const posAttr = rig.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
+    const base = rig.capeBasePositions;
+    const speedAmp = isWalking ? 0.085 : 0.028;
+    const freq = isWalking ? 6.8 : 2.6;
+    const height = 0.94;
+    for (let i = 0; i < posAttr.count; i++) {
+      const i3 = i * 3;
+      const bx = base[i3];
+      const by = base[i3 + 1];
+      const bz = base[i3 + 2];
+      const downT = Math.max(0, Math.min(1, 1 - (by + height * 0.5) / height));
+      const wave =
+        Math.sin(time * freq - downT * 4.4 + bx * 3.1) * speedAmp * downT +
+        Math.cos(time * (freq * 0.65) - downT * 3.2 - bx * 2.0) * (speedAmp * 0.45) * downT;
+      posAttr.setXYZ(
+        i,
+        bx,
+        by,
+        bz - Math.abs(wave) - (isWalking ? downT * downT * 0.16 : 0.015 * downT)
+      );
+    }
+    posAttr.needsUpdate = true;
+    rig.capeMesh.geometry.computeVertexNormals();
   }
-  posAttr.needsUpdate = true;
-  rig.capeMesh.geometry.computeVertexNormals();
 
   if (isWalking) {
     const stride = Math.sin(walkPhase);
@@ -1275,14 +2068,28 @@ export function animatePlayer(rig: ArticulatedPlayerRig, opts: PlayerAnimOptions
   if (attackPulse > 0.01) {
     const swing = Math.sin(attackPulse * Math.PI);
     if (isRanged) {
+      // Draw pose: bow arm steady, drawing hand pulls back, nocked arrow draws taut
       rig.rightArmPivot.rotation.x = -1.25 - swing * 0.25;
       rig.leftArmPivot.rotation.x = -1.2;
       rig.torsoPivot.rotation.y = -0.32 * swing;
+      if (rig.nockedArrow) {
+        rig.nockedArrow.visible = true;
+        rig.nockedArrow.position.z = -0.14 * swing;
+      }
     } else if (isMagic) {
       rig.rightArmPivot.rotation.x = -1.05 * swing;
-      rig.staffOrb.scale.setScalar(1 + swing * 0.65);
+      if (rig.staffOrb && rig.staffGroup.visible) {
+        rig.staffOrb.scale.setScalar(1 + swing * 0.65);
+      }
       rig.torsoPivot.rotation.y = 0.22 * swing;
+    } else if (isUnarmed) {
+      // Quick forward punch jab
+      rig.rightArmPivot.rotation.x = -1.45 * swing;
+      rig.rightArmPivot.rotation.z = -0.1 * swing;
+      rig.leftArmPivot.rotation.x = -0.5 * swing;
+      rig.torsoPivot.rotation.y = -0.28 * swing;
     } else {
+      // Melee slash
       rig.rightArmPivot.rotation.x = -1.75 * swing + 0.35 * (1 - swing);
       rig.rightArmPivot.rotation.z = -0.45 * swing;
       rig.leftArmPivot.rotation.x = -0.48 * swing;
@@ -1294,11 +2101,15 @@ export function animatePlayer(rig: ArticulatedPlayerRig, opts: PlayerAnimOptions
     rig.leftArmPivot.rotation.x = -0.25 - chop * 0.3;
     rig.torsoPivot.rotation.x = 0.12 * chop;
     rig.torsoPivot.rotation.y = 0;
-    rig.staffOrb.scale.setScalar(1);
+    if (rig.staffOrb && rig.staffGroup.visible) rig.staffOrb.scale.setScalar(1);
+    if (rig.nockedArrow) rig.nockedArrow.position.z = 0;
   } else {
     rig.rightArmPivot.rotation.z = -0.06;
     rig.torsoPivot.rotation.y = 0;
-    rig.staffOrb.scale.setScalar(1 + Math.sin(time * 4.2) * 0.08);
+    if (rig.staffOrb && rig.staffGroup.visible) {
+      rig.staffOrb.scale.setScalar(1 + Math.sin(time * 4.2) * 0.08);
+    }
+    if (rig.nockedArrow) rig.nockedArrow.position.z = 0;
   }
 }
 

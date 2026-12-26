@@ -21,7 +21,8 @@ import {
   applyPlayerAppearance,
   createArticulatedMonster,
   createArticulatedNpc,
-  createArticulatedPlayer
+  createArticulatedPlayer,
+  syncPlayerEquipmentMeshes
 } from '../src/renderer/ActorModels';
 import { HitsplatManager } from '../src/renderer/HitsplatManager';
 import {
@@ -326,6 +327,17 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
     expect(playerRig.helmGroup.visible).toBe(true);
     expect(playerRig.hairGroup.visible).toBe(false);
 
+    const emptyEq = {
+      head: null,
+      cape: null,
+      body: null,
+      legs: null,
+      weapon: { itemId: 'oak_shortbow', quantity: 1 },
+      shield: null,
+      ammo: null,
+      ring: null
+    };
+    syncPlayerEquipmentMeshes(playerRig, emptyEq);
     expect(() =>
       animatePlayer(playerRig, {
         dt: 0.016,

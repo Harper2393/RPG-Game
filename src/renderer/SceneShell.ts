@@ -16,13 +16,16 @@ import {
   ArticulatedMonsterRig,
   ArticulatedNpcRig,
   ArticulatedPlayerRig,
+  WeaponAnimKind,
   animateMonster,
   animateNpc,
   animatePlayer,
   applyPlayerAppearance,
   createArticulatedMonster,
   createArticulatedNpc,
-  createArticulatedPlayer
+  createArticulatedPlayer,
+  getWeaponAnimKind,
+  syncPlayerEquipmentMeshes
 } from './ActorModels';
 import { HitsplatManager } from './HitsplatManager';
 import { ProceduralTextureLibrary, createProceduralTextures } from './ProceduralTextures';
@@ -564,6 +567,7 @@ export class SceneShell {
   private targetedSpawnId: string | null = null;
   private hoveredSpawnId: string | null = null;
   private currentCombatStyle: CombatStyle = 'accurate';
+  private lastSyncedEquipment: GameState['equipment'] | null = null;
   private playerCombatLevel = 3;
   private runEnabled = true;
   private playerAttackPulse = 0;
@@ -5210,6 +5214,8 @@ export class SceneShell {
     if (state.appearance) {
       applyPlayerAppearance(this.playerRig, state.appearance);
     }
+    this.lastSyncedEquipment = state.equipment;
+    syncPlayerEquipmentMeshes(this.playerRig, state.equipment);
 
     const task = state.activeTask;
     let stationKey = 'idle';
@@ -5401,9 +5407,14 @@ export class SceneShell {
   }
 
   private handleGameEvent(evt: GameEvent, state: GameState): void {
+    const weaponKind = getWeaponAnimKind(state.equipment);
     const isRanged =
-      state.combatStyle === 'ranged_accurate' || state.combatStyle === 'longrange';
-    const isMagic = state.combatStyle === 'magic_autocast';
+      weaponKind === 'bow' ||
+      (weaponKind === 'unarmed' &&
+        (state.combatStyle === 'ranged_accurate' || state.combatStyle === 'longrange'));
+    const isMagic =
+      weaponKind === 'staff' ||
+      (weaponKind === 'unarmed' && state.combatStyle === 'magic_autocast');
     const target = this.getTargetedMonster();
     const targetPos = target ? target.rig.root.position : this.playerGroup.position.clone().add(new THREE.Vector3(1.5, 0, 0));
 
@@ -5631,6 +5642,73 @@ export class SceneShell {
     };
   }
 
+  public getPlayerEquipmentVisual(): {
+    weaponItemId: string | null;
+    shieldItemId: string | null;
+    headItemId: string | null;
+    bodyItemId: string | null;
+    legsItemId: string | null;
+    capeItemId: string | null;
+    weaponAnimKind: WeaponAnimKind;
+    swordVisible: boolean;
+    bowVisible: boolean;
+    staffVisible: boolean;
+    shieldVisible: boolean;
+    helmVisible: boolean;
+    hairVisible: boolean;
+    hoodVisible: boolean;
+    capeVisible: boolean;
+    rightHandChildren: number;
+    leftHandChildren: number;
+    headSocketChildren: number;
+    torsoSocketChildren: number;
+    legsSocketChildren: number;
+    capeSocketChildren: number;
+    sockets: {
+      rightHandSocket: boolean;
+      leftHandSocket: boolean;
+      headSocket: boolean;
+      torsoSocket: boolean;
+      legsSocket: boolean;
+      capeSocket: boolean;
+    };
+  } {
+    const rig = this.playerRig;
+    const eq = this.lastSyncedEquipment;
+    return {
+      weaponItemId: eq?.weapon?.itemId ?? null,
+      shieldItemId: eq?.shield?.itemId ?? null,
+      headItemId: eq?.head?.itemId ?? null,
+      bodyItemId: eq?.body?.itemId ?? null,
+      legsItemId: eq?.legs?.itemId ?? null,
+      capeItemId: eq?.cape?.itemId ?? null,
+      weaponAnimKind: rig.equippedWeaponKind ?? getWeaponAnimKind(eq),
+      swordVisible: rig.swordGroup.visible && rig.swordGroup.children.length > 0,
+      bowVisible: rig.bowGroup.visible && rig.bowGroup.children.length > 0,
+      staffVisible: rig.staffGroup.visible && rig.staffGroup.children.length > 0,
+      shieldVisible: rig.shieldGroup.visible && rig.shieldGroup.children.length > 0,
+      helmVisible: rig.helmGroup.visible && rig.headSocket.children.length > 0,
+      hairVisible: rig.hairGroup.visible,
+      hoodVisible: rig.hoodGroup.visible,
+      capeVisible: rig.capeSocket.children.length > 0 && rig.capeMesh !== null,
+      rightHandChildren:
+        rig.swordGroup.children.length + rig.bowGroup.children.length + rig.staffGroup.children.length,
+      leftHandChildren: rig.shieldGroup.children.length,
+      headSocketChildren: rig.headSocket.children.length,
+      torsoSocketChildren: rig.torsoSocket.children.length,
+      legsSocketChildren: rig.legsSocket.children.length,
+      capeSocketChildren: rig.capeSocket.children.length,
+      sockets: {
+        rightHandSocket: rig.rightHandSocket.name === 'rightHandSocket',
+        leftHandSocket: rig.leftHandSocket.name === 'leftHandSocket',
+        headSocket: rig.headSocket.name === 'headSocket',
+        torsoSocket: rig.torsoSocket.name === 'torsoSocket',
+        legsSocket: rig.legsSocket.name === 'legsSocket',
+        capeSocket: rig.capeSocket.name === 'capeSocket'
+      }
+    };
+  }
+
   public render(deltaMs: number): void {
     const dt = Math.min(0.1, Math.max(0.001, deltaMs / 1000));
     this.animTime += dt;
@@ -5766,7 +5844,8 @@ export class SceneShell {
       walkPhase: this.walkTime,
       combatStyle: this.currentCombatStyle,
       attackPulse: this.playerAttackPulse,
-      gatherPulse
+      gatherPulse,
+      equippedWeaponKind: this.playerRig.equippedWeaponKind ?? getWeaponAnimKind(this.lastSyncedEquipment)
     });
 
     // NPC breathing animations
