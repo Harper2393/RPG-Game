@@ -1703,8 +1703,8 @@ export class HudController {
               .join(' · ');
             return `
               <div class="quest-step ${step.state}">
-                <strong>${step.stepIndex + 1}. ${escapeHtml(step.title)}</strong>
-                <div>${escapeHtml(objText)}</div>
+                <strong>${escapeHtml(step.title)}</strong>
+                <div class="quest-note">${escapeHtml(objText)}</div>
               </div>
             `;
           })
