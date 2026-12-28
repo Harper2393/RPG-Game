@@ -1388,6 +1388,115 @@ button.btn-danger {
 .shop-price { color: #fde047; }
 .shop-sell { color: #86efac; }
 
+/* =========================================================================
+   Bank Modal (inventory <-> bank deposit/withdraw)
+   ========================================================================= */
+.bank-modal {
+  width: min(560px, 92vw);
+  max-height: 82dvh;
+  background: rgba(24, 19, 28, 0.94);
+  border: 2px solid var(--border-brass);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bank-body {
+  padding: 0;
+  gap: 0;
+}
+
+.bank-columns {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bank-side {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.bank-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.bank-slot {
+  position: relative;
+  min-height: 42px;
+  padding: 3px 2px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  background: var(--stone-surface);
+  border: 1px solid var(--border-iron);
+  border-radius: 3px;
+}
+
+.bank-slot.empty {
+  opacity: 0.35;
+}
+
+.bank-slot.selected {
+  border-color: var(--brass-bright);
+  background: #4f3d26;
+}
+
+.bank-qty {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px;
+  background: rgba(34, 26, 36, 0.92);
+  border-top: 1px solid var(--border-iron);
+  border-bottom: 1px solid var(--border-iron);
+  flex-shrink: 0;
+}
+
+.bank-actions {
+  display: flex;
+  gap: 4px;
+  padding: 7px 10px;
+  background: rgba(24, 19, 26, 0.96);
+  border-top: 1px solid var(--border-iron);
+  flex-shrink: 0;
+}
+
+.bank-actions button {
+  flex: 1;
+  min-height: 26px;
+  font-size: 9.5px;
+}
+
+/* Portrait: stack bank columns vertically */
+@media (max-width: 520px) {
+  .bank-columns {
+    flex-direction: column;
+    padding: 8px 10px 4px;
+  }
+  .bank-grid {
+    max-height: 200px;
+  }
+}
+
 /* Portrait Rotate-Device Overlay */
 .rotate-overlay {
   display: none;

@@ -80,6 +80,7 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
     autoRetaliate: true,
     inventory,
     equipment,
+    bank: [],
     groundLoot: [],
     nextLootId: 1,
     activeTask: { kind: 'idle' },

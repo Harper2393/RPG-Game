@@ -84,6 +84,7 @@ export interface SceneInteraction {
     | 'crafting'
     | 'npc'
     | 'shop'
+    | 'bank'
     | 'loot'
     | 'move';
   id?: string;
@@ -2488,6 +2489,7 @@ export class SceneShell {
     this.scene.add(guildGroup);
     this.worldCollision.addBox(ghX, ghZ, 2.35, 1.65, 'building', 0, 'guildhall_bank');
     this.worldCollision.addBox(ghX + 2.9, ghZ + 1.05, 0.95, 0.48, 'bank_counter', 0, 'bank_teller');
+    this.registerInteractive(tellerCounter, { type: 'bank', id: 'oakhaven_bank', name: 'Bank Booth' });
 
     // Artisan Crafting Workbench (`craft_arrow_shafts`) — NW Market Square
     const wbX = -8.8;
@@ -4437,6 +4439,20 @@ export class SceneShell {
     addMarketStall(108.5, 15.8, 'dawnport_chandlery', 'Dawnport Harbor Chandlery', '#1f6f8b');
     addMarketStall(114.2, 15.8, 'dawnport_armory', 'Dawnport Black-Iron Armory', '#333740');
 
+    // Dawnport Bank Chest (eastern square, beside the market stalls)
+    const bankChest = new THREE.Group();
+    bankChest.position.set(102.0, townY, 22.0);
+    const chestBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 1.0), darkStoneMat));
+    chestBase.position.y = 0.45;
+    const chestLid = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 1.1), darkMetalMat));
+    chestLid.position.y = 0.95;
+    const chestTrim = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.08, 1.15), stoneMat));
+    chestTrim.position.y = 1.08;
+    bankChest.add(chestBase, chestLid, chestTrim);
+    this.scene.add(bankChest);
+    this.worldCollision.addBox(102.0, 22.0, 0.9, 0.9, 'station', 0, 'dawnport_bank');
+    this.registerInteractive(bankChest, { type: 'bank', id: 'dawnport_bank', name: 'Bank Chest' });
+
     // 7. Eastern Harbor Sea & Wooden Harbor Docks (x in [119, 135])
     this.eastHarborWaterMesh = createWaterMesh({
       width: 96,
@@ -5122,6 +5138,15 @@ export class SceneShell {
         const name = interaction.name ?? 'Shop';
         return {
           label: `Trade ${name}`,
+          priority: 3,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      case 'bank': {
+        return {
+          label: `Use Bank`,
           priority: 3,
           interaction,
           point,

@@ -78,6 +78,7 @@ export interface SavePayloadV1 {
   autoRetaliate?: boolean;
   inventory: (InventorySlot | null)[];
   equipment: GameState['equipment'];
+  bank: InventorySlot[];
   worldEnemies?: Record<string, WorldEnemyState>;
   quests: Record<string, QuestProgressState>;
   killCounts: Record<string, number>;
@@ -139,6 +140,7 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
       slot ? { itemId: slot.itemId, quantity: slot.quantity } : null
     ),
     equipment: structuredClone(state.equipment),
+    bank: state.bank.map((slot) => ({ itemId: slot.itemId, quantity: slot.quantity })),
     worldEnemies: structuredClone(state.worldEnemies ?? {}),
     quests: structuredClone(state.quests),
     killCounts: { ...state.killCounts },
@@ -258,6 +260,27 @@ export function validateSaveData(raw: unknown):
       return { ok: false, error: `Invalid equipment slot "${eqSlot}".` };
     }
     equipment[eqSlot] = { itemId: entry.itemId, quantity: Math.floor(entry.quantity) };
+  }
+
+  let bank: InventorySlot[] = [];
+  if (raw.bank !== undefined) {
+    if (!Array.isArray(raw.bank)) {
+      return { ok: false, error: 'Invalid bank array.' };
+    }
+    bank = [];
+    for (let i = 0; i < raw.bank.length; i++) {
+      const slot = raw.bank[i];
+      if (
+        !isPlainObject(slot) ||
+        typeof slot.itemId !== 'string' ||
+        !isValidItemId(slot.itemId) ||
+        !isFiniteNonNegative(slot.quantity) ||
+        Math.floor(slot.quantity) < 1
+      ) {
+        return { ok: false, error: `Invalid bank slot at index ${i}.` };
+      }
+      bank.push({ itemId: slot.itemId, quantity: Math.floor(slot.quantity) });
+    }
   }
 
   if (!isPlainObject(raw.quests)) {
@@ -417,6 +440,7 @@ export function validateSaveData(raw: unknown):
       autoRetaliate: base.autoRetaliate,
       inventory,
       equipment,
+      bank,
       worldEnemies: Object.keys(worldEnemies).length > 0 ? worldEnemies : undefined,
       quests,
       killCounts,
@@ -498,6 +522,7 @@ export function loadGame(storage: StorageLike): LoadResult {
   fresh.autoRetaliate = p.autoRetaliate ?? true;
   fresh.inventory = p.inventory;
   fresh.equipment = p.equipment;
+  fresh.bank = p.bank;
   fresh.worldEnemies =
     p.worldEnemies && Object.keys(p.worldEnemies).length > 0
       ? { ...createInitialWorldEnemies(), ...p.worldEnemies }
