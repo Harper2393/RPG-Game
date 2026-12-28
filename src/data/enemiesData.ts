@@ -416,8 +416,7 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
     maxHp: 12,
     attackSpeedTicks: 4,
     attackCategory: 'melee',
-    aggressive: true,
-    aggroRadius: 3.5,
+    aggressive: false,
     stats: { attack: 6, strength: 7, defence: 5, ranged: 1, magic: 1 },
     bonuses: {
       attackBonus: 2,
@@ -441,8 +440,7 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
     maxHp: 15,
     attackSpeedTicks: 4,
     attackCategory: 'melee',
-    aggressive: true,
-    aggroRadius: 3.6,
+    aggressive: false,
     stats: { attack: 7, strength: 8, defence: 6, ranged: 1, magic: 1 },
     bonuses: {
       attackBonus: 4,
@@ -467,8 +465,7 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
     maxHp: 18,
     attackSpeedTicks: 4,
     attackCategory: 'melee',
-    aggressive: true,
-    aggroRadius: 3.8,
+    aggressive: false,
     stats: { attack: 9, strength: 10, defence: 8, ranged: 1, magic: 1 },
     bonuses: {
       attackBonus: 6,
