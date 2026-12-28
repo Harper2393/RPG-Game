@@ -827,7 +827,7 @@ export class HudController {
   }
 
   private slotIndex(slotEl: HTMLElement): number | null {
-    const idx = Number(slotEl.getAttribute('data-slot'));
+    const idx = Number(slotEl.getAttribute('data-slot-index') ?? slotEl.getAttribute('data-slot'));
     return Number.isInteger(idx) ? idx : null;
   }
 
@@ -906,11 +906,13 @@ export class HudController {
 
   private onRootPointerMove(event: PointerEvent): void {
     if (this.isDragging) {
+      event.preventDefault();
       if (this.dragIconEl) {
         this.dragIconEl.style.left = `${event.clientX}px`;
         this.dragIconEl.style.top = `${event.clientY}px`;
       }
-      this.updateDragHover(event.target as HTMLElement | null);
+      const under = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+      this.updateDragHover(under);
       return;
     }
     if (!this.dragCandidate) return;
@@ -929,7 +931,7 @@ export class HudController {
       this.dragHover = null;
     }
     if (!target || !this.dragSourceEl) return;
-    const under = (target.closest('.inv-slot, .bank-slot') as HTMLElement | null);
+    const under = (target?.closest('[data-slot-index], [data-slot], .inv-slot, .bank-slot') as HTMLElement | null);
     if (!under) return;
     const index = this.slotIndex(under);
     if (index === null) return;
@@ -947,7 +949,8 @@ export class HudController {
     // (select-slot detail, or bank select) on the slot under the pointer,
     // mirroring the synthesized click that short taps produce on real devices.
     if (this.dragCandidate) {
-      const upSlot = ((event.target as HTMLElement | null)?.closest('.inv-slot, .bank-slot') as HTMLElement | null);
+      const upUnder = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+      const upSlot = (upUnder?.closest('[data-slot-index], [data-slot], .inv-slot, .bank-slot') as HTMLElement | null);
       this.dragCandidate = null;
       if (upSlot) this.handleSlotTap(upSlot);
     }
@@ -980,9 +983,10 @@ export class HudController {
   private completeDrag(event: PointerEvent): void {
     const source = this.dragSource;
     const sourceEl = this.dragSourceEl;
+    const under = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
     const target =
       this.dragHover?.el ??
-      ((event.target as HTMLElement | null)?.closest('.inv-slot, .bank-slot') as HTMLElement | null) ??
+      (under?.closest('[data-slot-index], [data-slot], .inv-slot, .bank-slot') as HTMLElement | null) ??
       null;
     this.endDrag();
     if (!source || !sourceEl || !target) return;
