@@ -334,6 +334,38 @@ export class GameEngine {
     this.emit();
   }
 
+  /**
+   * Reorders two inventory slots by swapping their contents. Used by
+   * hold-to-lift item dragging; the new order is persisted by the HUD layer.
+   */
+  swapInventorySlots(fromIndex: number, toIndex: number): void {
+    const inv = this.state.inventory;
+    if (!this.isValidSlotIndex(inv, fromIndex) || !this.isValidSlotIndex(inv, toIndex)) return;
+    if (fromIndex === toIndex) return;
+    const tmp = inv[fromIndex];
+    inv[fromIndex] = inv[toIndex];
+    inv[toIndex] = tmp;
+    this.emit();
+  }
+
+  /**
+   * Reorders two bank slots by swapping their contents. Used by
+   * hold-to-lift item dragging; the new order is persisted by the HUD layer.
+   */
+  swapBankSlots(fromIndex: number, toIndex: number): void {
+    const bank = this.state.bank;
+    if (!this.isValidSlotIndex(bank, fromIndex) || !this.isValidSlotIndex(bank, toIndex)) return;
+    if (fromIndex === toIndex) return;
+    const tmp = bank[fromIndex];
+    bank[fromIndex] = bank[toIndex];
+    bank[toIndex] = tmp;
+    this.emit();
+  }
+
+  private isValidSlotIndex<T>(slots: readonly T[], index: number): index is number {
+    return Number.isInteger(index) && index >= 0 && index < slots.length;
+  }
+
   setCombatStyle(style: CombatStyle): void {
     setCombatStyle(this.state, style);
     this.emit();

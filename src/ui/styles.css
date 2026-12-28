@@ -861,6 +861,42 @@ button.btn-danger {
   font-size: 9.5px;
 }
 
+/* OSRS hold-to-lift item drag (Inventory & Bank grids) */
+.inv-drag-icon {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 28px;
+  height: 28px;
+  z-index: 2000;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--brass-bright);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 2px;
+  opacity: 0.95;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.75));
+  touch-action: none;
+}
+
+.inv-drag-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.inv-slot.is-dragging {
+  opacity: 0.45;
+}
+
+.inv-slot.is-drag-over {
+  outline: 2px solid var(--brass-bright);
+  outline-offset: -2px;
+}
+
 /* 2-Column 12-Skill Grid */
 .skills-grid {
   display: grid;
