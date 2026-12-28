@@ -718,6 +718,9 @@ export class SceneShell {
   private pointerNdc = new THREE.Vector2();
   private lastHoveredLabel: string | null = null;
 
+  // World-space bank markers (for minimap / signage). Populated in buildWorld().
+  private bankMarkers: Array<{ id: string; name: string; x: number; z: number }> = [];
+
   // Destination ring (gold) & Target ring (OSRS red)
   private destRing!: THREE.Mesh;
   private destRingTimer = 999;
@@ -2388,9 +2391,9 @@ export class SceneShell {
       this.worldCollision.addCircle(lx, lz, 0.28, 'lantern_post');
     }
 
-    // 3. Half-Timbered Oakhaven Bank & Guildhall (Northwest Market Square)
-    const ghX = -15.2;
-    const ghZ = -9.8;
+    // 3. Half-Timbered Oakhaven Bank & Guildhall (East Courtyard Edge)
+    const ghX = 16.0;
+    const ghZ = 1.0;
     const guildGroup = new THREE.Group();
     guildGroup.position.set(ghX, getTerrainHeight(ghX, ghZ), ghZ);
 
@@ -2485,11 +2488,22 @@ export class SceneShell {
     vaultBox.position.set(-1.3, 0.28, 1.85);
     const vaultTrim = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.56), goldMat);
     vaultTrim.position.set(-1.3, 0.58, 1.85);
-    guildGroup.add(awningRoof, awnPost1, awnPost2, tellerCounter, tellerBrass, vaultBox, vaultTrim);
+    // Gold coin emblem mounted above the bank teller booth (world-space bank signage)
+    const bankY = getTerrainHeight(ghX, ghZ);
+    const coinEmblem = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 16), goldMat));
+    coinEmblem.position.set(ghX + 2.9, bankY + 1.9, ghZ + 1.05);
+    guildGroup.add(awningRoof, awnPost1, awnPost2, tellerCounter, tellerBrass, vaultBox, vaultTrim, coinEmblem);
     this.scene.add(guildGroup);
     this.worldCollision.addBox(ghX, ghZ, 2.35, 1.65, 'building', 0, 'guildhall_bank');
     this.worldCollision.addBox(ghX + 2.9, ghZ + 1.05, 0.95, 0.48, 'bank_counter', 0, 'bank_teller');
     this.registerInteractive(tellerCounter, { type: 'bank', id: 'oakhaven_bank', name: 'Bank Booth' });
+    this.bankMarkers.push({ id: 'oakhaven_bank', name: 'Bank Booth', x: ghX + 2.9, z: ghZ + 1.05 });
+
+    // Warm lantern light above the Oakhaven bank booth (diegetic signage, not a shader change)
+    const bankLight = new THREE.PointLight('#fde047', 3.4, 13);
+    bankLight.position.set(ghX + 2.9, bankY + 2.55, ghZ + 1.05);
+    this.scene.add(bankLight);
+    this.addGlowHalo(new THREE.Vector3(ghX + 2.9, bankY + 2.55, ghZ + 1.05), '#fde047', 1.7, 4.2);
 
     // Artisan Crafting Workbench (`craft_arrow_shafts`) — NW Market Square
     const wbX = -8.8;
@@ -4439,19 +4453,30 @@ export class SceneShell {
     addMarketStall(108.5, 15.8, 'dawnport_chandlery', 'Dawnport Harbor Chandlery', '#1f6f8b');
     addMarketStall(114.2, 15.8, 'dawnport_armory', 'Dawnport Black-Iron Armory', '#333740');
 
-    // Dawnport Bank Chest (eastern square, beside the market stalls)
+    // Dawnport Bank Chest (town center, beside the fountain & market stalls)
     const bankChest = new THREE.Group();
-    bankChest.position.set(102.0, townY, 22.0);
+    bankChest.position.set(102.0, townY, 12.0);
     const chestBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 1.0), darkStoneMat));
     chestBase.position.y = 0.45;
     const chestLid = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 1.1), darkMetalMat));
     chestLid.position.y = 0.95;
     const chestTrim = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.08, 1.15), stoneMat));
     chestTrim.position.y = 1.08;
-    bankChest.add(chestBase, chestLid, chestTrim);
+    // Gold chest emblem on top of the bank chest (world-space bank signage)
+    const bankGoldMat = new THREE.MeshStandardMaterial({ color: '#e5b84c', metalness: 0.74, roughness: 0.32 });
+    const chestEmblem = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.05, 16), bankGoldMat));
+    chestEmblem.position.set(0, 1.18, 0);
+    bankChest.add(chestBase, chestLid, chestTrim, chestEmblem);
     this.scene.add(bankChest);
-    this.worldCollision.addBox(102.0, 22.0, 0.9, 0.9, 'station', 0, 'dawnport_bank');
+    this.worldCollision.addBox(102.0, 12.0, 0.9, 0.9, 'station', 0, 'dawnport_bank');
     this.registerInteractive(bankChest, { type: 'bank', id: 'dawnport_bank', name: 'Bank Chest' });
+    this.bankMarkers.push({ id: 'dawnport_bank', name: 'Bank Chest', x: 102.0, z: 12.0 });
+
+    // Warm lantern light above the Dawnport bank chest (diegetic signage, not a shader change)
+    const chestLight = new THREE.PointLight('#fde047', 3.2, 12);
+    chestLight.position.set(102.0, townY + 2.55, 12.0);
+    this.scene.add(chestLight);
+    this.addGlowHalo(new THREE.Vector3(102.0, townY + 2.55, 12.0), '#fde047', 1.6, 5.0);
 
     // 7. Eastern Harbor Sea & Wooden Harbor Docks (x in [119, 135])
     this.eastHarborWaterMesh = createWaterMesh({
@@ -6432,6 +6457,10 @@ export class SceneShell {
       playerX: this.playerGroup.position.x,
       playerZ: this.playerGroup.position.z
     };
+  }
+
+  public getBankMarkers(): readonly { id: string; name: string; x: number; z: number }[] {
+    return this.bankMarkers;
   }
 
   public getPlayerEquipmentVisual(): {

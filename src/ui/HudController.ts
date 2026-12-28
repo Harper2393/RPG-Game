@@ -58,6 +58,10 @@ export interface HudOptions {
   onCameraFocusChange?: (mode: HudCameraFocusMode, npcId?: string, immediate?: boolean) => void;
   onZoomChange?: (distance: number) => void;
   initialZoomDistance?: number;
+  /** World position of the player (x, z), used for the minimap player dot. */
+  getPlayerPosition?: () => { x: number; z: number } | null;
+  /** Fixed bank world positions (x, z), rendered as gold markers on the minimap. */
+  getBankMarkers?: () => readonly { id: string; name: string; x: number; z: number }[];
 }
 
 const ZOOM_MIN = 2.2;
@@ -221,6 +225,9 @@ export class HudController {
   private lastEventLogSig = '';
   private lastRightPanelSig = '';
   private unsubscribe: (() => void) | null = null;
+  private readonly getPlayerPosition?: () => { x: number; z: number } | null;
+  private readonly getBankMarkers?: () => readonly { id: string; name: string; x: number; z: number }[];
+  private minimapMarkersReady = false;
 
   private hudRoot!: HTMLElement;
   private stageEl!: HTMLElement;
@@ -243,6 +250,8 @@ export class HudController {
     this.onRunToggle = options.onRunToggle;
     this.onCameraFocusChange = options.onCameraFocusChange;
     this.onZoomChange = options.onZoomChange;
+    this.getPlayerPosition = options.getPlayerPosition;
+    this.getBankMarkers = options.getBankMarkers;
     this.currentZoomDistance = Math.max(
       ZOOM_MIN,
       Math.min(ZOOM_MAX, options.initialZoomDistance ?? ZOOM_DEFAULT)
@@ -955,6 +964,13 @@ export class HudController {
           </div>
         </div>
         <div class="stage-hint-pill" data-role="stage-hint">${escapeHtml(hintText)}</div>
+        <div class="minimap" data-role="minimap" title="World Map">
+          <div class="minimap-label">Map</div>
+          <div class="minimap-view" data-role="minimap-view">
+            <div class="minimap-player" data-role="minimap-player"></div>
+            <div class="minimap-markers" data-role="minimap-markers">${this.renderMinimapMarkers()}</div>
+          </div>
+        </div>
       `;
       return;
     }
@@ -984,6 +1000,46 @@ export class HudController {
     if (goldVal) goldVal.textContent = String(gold);
     const hintEl = this.topLeftEl.querySelector('[data-role="stage-hint"]');
     if (hintEl) hintEl.textContent = hintText;
+  }
+
+  private renderMinimapMarkers(): string {
+    const markers = this.getBankMarkers?.() ?? [];
+    const size = 130;
+    const pad = 10;
+    const inner = size - pad * 2;
+    return markers
+      .map((m) => {
+        const mx = pad + ((m.x + 140) / 280) * inner;
+        const mz = pad + ((m.z + 140) / 280) * inner;
+        return `<div class="minimap-marker" style="left:${mx - 5.5}px;top:${mz - 5.5}px" title="${escapeHtml(m.name)}">${escapeHtml(m.name === 'Bank Booth' ? 'OB' : 'DB')}</div>`;
+      })
+      .join('');
+  }
+
+  /** Updates the minimap player dot position each frame. */
+  public tickMinimap(): void {
+    // Render gold Bank markers once sceneShell is ready (buildShell runs before stageMount)
+    if (!this.minimapMarkersReady && (this.getBankMarkers?.() ?? []).length > 0) {
+      this.refreshMinimapMarkers();
+    }
+    const player = this.getPlayerPosition?.();
+    const el = this.root.querySelector('[data-role="minimap-player"]') as HTMLElement | null;
+    const view = this.root.querySelector('[data-role="minimap-view"]') as HTMLElement | null;
+    if (!el || !view || !player) return;
+    const size = view.clientWidth || 130;
+    const pad = 10;
+    const inner = size - pad * 2;
+    const px = pad + ((player.x + 140) / 280) * inner;
+    const pz = pad + ((player.z + 140) / 280) * inner;
+    el.style.left = `${px - 3}px`;
+    el.style.top = `${pz - 3}px`;
+  }
+
+  /** (Re)renders the static gold Bank markers on the minimap. */
+  public refreshMinimapMarkers(): void {
+    const markersEl = this.root.querySelector('[data-role="minimap-markers"]');
+    if (markersEl) markersEl.innerHTML = this.renderMinimapMarkers();
+    this.minimapMarkersReady = true;
   }
 
   private renderTopCenter(force = false): void {

@@ -202,6 +202,11 @@ function bootstrap(): void {
     engine,
     storage,
     initialZoomDistance: DEFAULT_CAMERA_DISTANCE,
+    getPlayerPosition: () => {
+      const cs = sceneShell?.getCameraState();
+      return cs ? { x: cs.playerX, z: cs.playerZ } : null;
+    },
+    getBankMarkers: () => sceneShell?.getBankMarkers() ?? [],
     stageMount: (stageEl) => {
       sceneShell = new SceneShell(stageEl, handleInteraction, {
         onHoverChange: (label) => hud?.setStageHint(label),
@@ -284,6 +289,7 @@ function bootstrap(): void {
     lastTime = now;
     engine.advanceTime(deltaMs);
     sceneShell?.render(deltaMs);
+    hud?.tickMinimap();
     rafId = requestAnimationFrame(frame);
   };
   rafId = requestAnimationFrame(frame);
