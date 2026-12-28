@@ -65,6 +65,10 @@ const ZOOM_MAX = 14.0;
 const ZOOM_DEFAULT = 9.4;
 const ZOOM_STEP = 1.4;
 
+// Hold-to-lift item drag (OSRS-style inventory/bank reordering).
+const DRAG_PRESS_MS = 350; // hold duration before an item lifts
+const DRAG_THRESHOLD_PX = 8; // movement that cancels a pre-lift press (keeps pan-y scroll)
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -208,6 +212,18 @@ export class HudController {
   private bankSlot: number | null = null;
   private bankQty: 1 | 5 | 10 | 'all' = 1;
   private lastBankRenderSig = '';
+
+  // Hold-to-lift drag state
+  private dragPressTimer: ReturnType<typeof setTimeout> | null = null;
+  private dragIconEl: HTMLElement | null = null;
+  private dragSourceEl: HTMLElement | null = null;
+  private dragSource: { side: 'inventory' | 'bank'; index: number } | null = null;
+  private dragHover: { el: HTMLElement; side: 'inventory' | 'bank'; index: number } | null = null;
+  private dragCandidate: { el: HTMLElement; side: 'inventory' | 'bank'; index: number } | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private isDragging = false;
+
   private isCharacterCreationOpen = false;
   private draftHeroName = '';
   private charCreateNote = '';
@@ -787,6 +803,242 @@ export class HudController {
         }
       }
     });
+
+    // OSRS-style hold-to-lift item dragging for Inventory and Bank grids.
+    // pointerdown on a filled slot starts a ~350ms press; lifting creates a
+    // floating icon that follows the pointer. Releasing over another slot
+    // swaps/moves the item and persists the new order; releasing on the same
+    // slot without dragging still opens "Choose Option" via the click path.
+    this.root.addEventListener('pointerdown', (event) => this.onRootPointerDown(event as PointerEvent));
+    this.root.addEventListener('pointermove', (event) => this.onRootPointerMove(event as PointerEvent));
+    this.root.addEventListener('pointerup', (event) => this.onRootPointerUp(event as PointerEvent));
+    this.root.addEventListener('pointercancel', () => this.onRootPointerCancel());
+  }
+
+  private cancelDragPress(): void {
+    if (this.dragPressTimer) {
+      clearTimeout(this.dragPressTimer);
+      this.dragPressTimer = null;
+    }
+  }
+
+  private slotSide(slotEl: HTMLElement): 'inventory' | 'bank' {
+    return slotEl.closest('[data-role="bank-bank-grid"]') ? 'bank' : 'inventory';
+  }
+
+  private slotIndex(slotEl: HTMLElement): number | null {
+    const idx = Number(slotEl.getAttribute('data-slot'));
+    return Number.isInteger(idx) ? idx : null;
+  }
+
+  // OSRS-style hold-to-lift: ~350ms press on a filled slot lifts the item with
+  // a floating icon. Moving > 8px before lift cancels the press so pan-y
+  // scrolling keeps working.
+  private onRootPointerDown(event: PointerEvent): void {
+    if (this.isDragging) return;
+    const slotEl = ((event.target as HTMLElement | null)?.closest(
+      '.inv-slot:not(.empty):not([disabled]), .bank-slot:not(.empty):not([disabled])'
+    ) as HTMLElement | null);
+    if (!slotEl) return;
+    const index = this.slotIndex(slotEl);
+    if (index === null) return;
+    const side = this.slotSide(slotEl);
+    if (side === 'bank' && !this.isBankModalOpen) return;
+    if (side === 'inventory' && this.activeRightTab !== 'inventory' && !this.isBankModalOpen) return;
+    this.cancelDragPress();
+    this.dragCandidate = { el: slotEl, side, index };
+    this.dragStartX = event.clientX;
+    this.dragStartY = event.clientY;
+    this.dragPressTimer = setTimeout(() => this.startDrag(slotEl, event.clientX, event.clientY), DRAG_PRESS_MS);
+  }
+
+  private startDrag(slotEl: HTMLElement, clientX: number, clientY: number): void {
+    this.dragPressTimer = null;
+    this.isDragging = true;
+    this.dragSource = { side: this.dragCandidate!.side, index: this.dragCandidate!.index };
+    this.dragSourceEl = slotEl;
+    this.dragCandidate = null;
+    this.dragIconEl = this.createDragIcon(slotEl);
+    this.dragIconEl.style.left = `${clientX}px`;
+    this.dragIconEl.style.top = `${clientY}px`;
+    slotEl.classList.add('is-dragging');
+    slotEl.style.touchAction = 'none';
+  }
+
+  private createDragIcon(slotEl: HTMLElement): HTMLElement {
+    const icon = slotEl.querySelector('[data-role="item-icon"]');
+    const qtyText = slotEl.querySelector('.inv-slot-qty')?.textContent;
+    const el = document.createElement('div');
+    el.className = 'inv-drag-icon';
+    el.style.position = 'fixed';
+    el.style.left = '0';
+    el.style.top = '0';
+    el.style.width = '28px';
+    el.style.height = '28px';
+    el.style.pointerEvents = 'none';
+    el.style.zIndex = '2000';
+    el.style.opacity = '0.95';
+    el.style.border = '1px solid var(--brass-bright)';
+    el.style.borderRadius = '3px';
+    el.style.background = 'rgba(255, 255, 255, 0.06)';
+    el.style.padding = '2px';
+    el.style.display = 'inline-flex';
+    el.style.alignItems = 'center';
+    el.style.justifyContent = 'center';
+    el.style.filter = 'drop-shadow(0 4px 12px rgba(0, 0, 0, 0.75))';
+    el.style.touchAction = 'none';
+    if (icon) el.appendChild(icon.cloneNode(true));
+    if (qtyText) {
+      const qty = document.createElement('span');
+      qty.textContent = qtyText;
+      qty.style.fontSize = '8px';
+      qty.style.fontWeight = '800';
+      qty.style.color = '#fde047';
+      qty.style.position = 'absolute';
+      qty.style.bottom = '2px';
+      qty.style.right = '2px';
+      qty.style.textShadow = '0 1px 2px #000';
+      el.appendChild(qty);
+    }
+    document.body.appendChild(el);
+    return el;
+  }
+
+  private onRootPointerMove(event: PointerEvent): void {
+    if (this.isDragging) {
+      if (this.dragIconEl) {
+        this.dragIconEl.style.left = `${event.clientX}px`;
+        this.dragIconEl.style.top = `${event.clientY}px`;
+      }
+      this.updateDragHover(event.target as HTMLElement | null);
+      return;
+    }
+    if (!this.dragCandidate) return;
+    const dx = event.clientX - this.dragStartX;
+    const dy = event.clientY - this.dragStartY;
+    if (Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
+      // Move before lift: cancel the hold so pan-y scrolling still works, but
+      // keep the candidate so a release on the same slot still selects it.
+      this.cancelDragPress();
+    }
+  }
+
+  private updateDragHover(target: HTMLElement | null): void {
+    if (this.dragHover?.el) {
+      this.dragHover.el.classList.remove('is-drag-over');
+      this.dragHover = null;
+    }
+    if (!target || !this.dragSourceEl) return;
+    const under = (target.closest('.inv-slot, .bank-slot') as HTMLElement | null);
+    if (!under) return;
+    const index = this.slotIndex(under);
+    if (index === null) return;
+    this.dragHover = { el: under, side: this.slotSide(under), index };
+    under.classList.add('is-drag-over');
+  }
+
+  private onRootPointerUp(event: PointerEvent): void {
+    this.cancelDragPress();
+    if (this.isDragging) {
+      this.completeDrag(event);
+      return;
+    }
+    // Short tap (release without lifting): still opens "Choose Option"
+    // (select-slot detail, or bank select) on the slot under the pointer,
+    // mirroring the synthesized click that short taps produce on real devices.
+    if (this.dragCandidate) {
+      const upSlot = ((event.target as HTMLElement | null)?.closest('.inv-slot, .bank-slot') as HTMLElement | null);
+      this.dragCandidate = null;
+      if (upSlot) this.handleSlotTap(upSlot);
+    }
+  }
+
+  private handleSlotTap(slotEl: HTMLElement): void {
+    const index = this.slotIndex(slotEl);
+    if (index === null) return;
+    const side = this.slotSide(slotEl);
+    if (side === 'inventory') {
+      const slot = this.engine.state.inventory[index];
+      if (slot) {
+        this.selectedInventorySlot = index;
+        this.renderRightPanel();
+      }
+      return;
+    }
+    const action = slotEl.getAttribute('data-action');
+    if (action === 'bank-select-inventory') {
+      this.bankSource = 'inventory';
+      this.bankSlot = index;
+      this.renderModal();
+    } else if (action === 'bank-select-bank') {
+      this.bankSource = 'bank';
+      this.bankSlot = index;
+      this.renderModal();
+    }
+  }
+
+  private completeDrag(event: PointerEvent): void {
+    const source = this.dragSource;
+    const sourceEl = this.dragSourceEl;
+    const target =
+      this.dragHover?.el ??
+      ((event.target as HTMLElement | null)?.closest('.inv-slot, .bank-slot') as HTMLElement | null) ??
+      null;
+    this.endDrag();
+    if (!source || !sourceEl || !target) return;
+    const targetIndex = this.slotIndex(target);
+    if (targetIndex === null) return;
+    const targetSide = this.slotSide(target);
+
+    if (targetSide === source.side) {
+      // Reorder within the same grid: OSRS drag swaps the two slots.
+      if (source.side === 'inventory') {
+        this.engine.swapInventorySlots(source.index, targetIndex);
+      } else {
+        this.engine.swapBankSlots(source.index, targetIndex);
+      }
+    } else if (source.side === 'inventory' && targetSide === 'bank') {
+      // Drag an inventory slot onto the bank: deposit the whole stack.
+      const slot = this.engine.state.inventory[source.index];
+      if (slot) this.engine.deposit(slot.itemId, slot.quantity);
+    } else if (source.side === 'bank' && targetSide === 'inventory') {
+      // Drag a bank slot onto the inventory: withdraw the whole stack.
+      const slot = this.engine.state.bank[source.index];
+      if (slot) this.engine.withdraw(slot.itemId, slot.quantity);
+    } else {
+      return; // drop target not part of this inventory/bank context
+    }
+
+    this.handleSave(true); // persist reorder to eldoria_rpg_save_v1
+    this.selectedInventorySlot = null;
+    this.bankSource = null;
+    this.bankSlot = null;
+    this.renderRightPanel();
+    if (this.isBankModalOpen) this.refreshBankGrids();
+  }
+
+  private endDrag(): void {
+    if (this.dragIconEl) {
+      this.dragIconEl.remove();
+      this.dragIconEl = null;
+    }
+    if (this.dragSourceEl) {
+      this.dragSourceEl.classList.remove('is-dragging');
+      this.dragSourceEl.style.touchAction = '';
+      this.dragSourceEl = null;
+    }
+    if (this.dragHover?.el) {
+      this.dragHover.el.classList.remove('is-drag-over');
+    }
+    this.dragHover = null;
+    this.dragSource = null;
+    this.isDragging = false;
+  }
+
+  private onRootPointerCancel(): void {
+    this.cancelDragPress();
+    this.dragCandidate = null;
+    this.endDrag();
   }
 
   public isDrawerOpenState(): boolean {
@@ -1443,7 +1695,7 @@ export class HudController {
         const cat = def?.category ?? 'misc';
         const selected = this.bankSource === side && this.bankSlot === idx;
         return `
-          <button type="button" class="inv-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="bank-select-${side}" data-slot="${idx}" title="${escapeHtml(label)}">
+          <button type="button" class="inv-slot bank-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="bank-select-${side}" data-slot="${idx}" title="${escapeHtml(label)}">
             <span class="inv-slot-icon" data-role="item-icon">${getItemIconSvg(slot.itemId, slot.quantity)}</span>
             <span class="inv-cat-dot cat-${cat}" aria-hidden="true"></span>
             ${slot.quantity > 1 ? `<span class="inv-slot-qty">${slot.quantity}</span>` : ''}
