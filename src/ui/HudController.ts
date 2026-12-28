@@ -904,6 +904,17 @@ export class HudController {
     return el;
   }
 
+  private elementUnderPointer(event: PointerEvent): HTMLElement | null {
+    if (typeof document.elementFromPoint === "function") {
+      try {
+        return document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+      } catch (e) {
+        // fall through
+      }
+    }
+    return (event.target as HTMLElement | null);
+  }
+
   private onRootPointerMove(event: PointerEvent): void {
     if (this.isDragging) {
       event.preventDefault();
@@ -911,7 +922,7 @@ export class HudController {
         this.dragIconEl.style.left = `${event.clientX}px`;
         this.dragIconEl.style.top = `${event.clientY}px`;
       }
-      const under = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+      const under = this.elementUnderPointer(event) as HTMLElement | null;
       this.updateDragHover(under);
       return;
     }
@@ -949,7 +960,7 @@ export class HudController {
     // (select-slot detail, or bank select) on the slot under the pointer,
     // mirroring the synthesized click that short taps produce on real devices.
     if (this.dragCandidate) {
-      const upUnder = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+      const upUnder = this.elementUnderPointer(event) as HTMLElement | null;
       const upSlot = (upUnder?.closest('[data-slot-index], [data-slot], .inv-slot, .bank-slot') as HTMLElement | null);
       this.dragCandidate = null;
       if (upSlot) this.handleSlotTap(upSlot);
@@ -983,7 +994,7 @@ export class HudController {
   private completeDrag(event: PointerEvent): void {
     const source = this.dragSource;
     const sourceEl = this.dragSourceEl;
-    const under = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+    const under = this.elementUnderPointer(event) as HTMLElement | null;
     const target =
       this.dragHover?.el ??
       (under?.closest('[data-slot-index], [data-slot], .inv-slot, .bank-slot') as HTMLElement | null) ??
