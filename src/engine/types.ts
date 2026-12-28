@@ -388,7 +388,8 @@ export type GameEventKind =
   | 'quest'
   | 'warning'
   | 'heal'
-  | 'shop';
+  | 'shop'
+  | 'bank';
 
 export interface GameEvent {
   id: number;
@@ -447,6 +448,7 @@ export interface GameState {
   autoRetaliate: boolean;
   inventory: (InventorySlot | null)[];
   equipment: EquipmentState;
+  bank: InventorySlot[];
   groundLoot: GroundLootItem[];
   nextLootId: number;
   activeTask: ActiveTask;

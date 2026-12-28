@@ -180,6 +180,9 @@ function bootstrap(): void {
       case 'shop':
         hud?.openTownShop(interaction.id ?? 'oakhaven_general');
         break;
+      case 'bank':
+        hud?.openBank();
+        break;
       case 'npc':
         if (interaction.id) {
           hud?.openNpcDialogue(interaction.id);

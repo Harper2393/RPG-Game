@@ -27,6 +27,7 @@ import {
   GameState,
   HairStyle,
   HeadgearStyle,
+  InventorySlot,
   SkillId,
   SpellId,
   StarterClass,
@@ -202,6 +203,11 @@ export class HudController {
   private activeSkillGuideModal: SkillId | null = null;
   private isShopModalOpen = false;
   private lastShopRenderSig = '';
+  private isBankModalOpen = false;
+  private bankSource: 'inventory' | 'bank' | null = null;
+  private bankSlot: number | null = null;
+  private bankQty: 1 | 5 | 10 | 'all' = 1;
+  private lastBankRenderSig = '';
   private isCharacterCreationOpen = false;
   private draftHeroName = '';
   private charCreateNote = '';
@@ -659,6 +665,10 @@ export class HudController {
           this.activeStationModal = null;
           this.activeSkillGuideModal = null;
           this.isShopModalOpen = false;
+          this.isBankModalOpen = false;
+          this.bankSource = null;
+          this.bankSlot = null;
+          this.bankQty = 1;
           this.isCharacterCreationOpen = false;
           this.charCreateNote = '';
           this.renderModal();
@@ -712,6 +722,68 @@ export class HudController {
             const res = this.engine.unequip(eqSlot);
             if (res.ok) this.handleSave(true);
           }
+          break;
+        }
+        case 'bank-select-inventory': {
+          const idx = Number(target.getAttribute('data-slot'));
+          if (Number.isInteger(idx)) {
+            this.bankSource = 'inventory';
+            this.bankSlot = idx;
+            this.renderModal();
+          }
+          break;
+        }
+        case 'bank-select-bank': {
+          const idx = Number(target.getAttribute('data-slot'));
+          if (Number.isInteger(idx)) {
+            this.bankSource = 'bank';
+            this.bankSlot = idx;
+            this.renderModal();
+          }
+          break;
+        }
+        case 'bank-qty': {
+          const qty = target.getAttribute('data-qty');
+          if (qty === '1' || qty === '5' || qty === '10' || qty === 'all') {
+            this.bankQty = (qty === 'all' ? 'all' : Number(qty)) as 1 | 5 | 10 | 'all';
+            this.renderModal();
+          }
+          break;
+        }
+        case 'bank-deposit': {
+          if (this.bankSource === 'inventory' && this.bankSlot !== null) {
+            const slot = this.engine.state.inventory[this.bankSlot];
+            if (slot) {
+              const qty =
+                this.bankQty === 'all'
+                  ? countItem(this.engine.state.inventory, slot.itemId)
+                  : this.bankQty;
+              const res = this.engine.deposit(slot.itemId, qty);
+              if (res.ok) this.handleSave(true);
+              this.bankSlot = null;
+              if (this.isBankModalOpen) this.refreshBankGrids();
+            }
+          }
+          break;
+        }
+        case 'bank-withdraw': {
+          if (this.bankSource === 'bank' && this.bankSlot !== null) {
+            const slot = this.engine.state.bank[this.bankSlot];
+            if (slot) {
+              const qty = this.bankQty === 'all' ? slot.quantity : this.bankQty;
+              const res = this.engine.withdraw(slot.itemId, qty);
+              if (res.ok) this.handleSave(true);
+              this.bankSlot = null;
+              if (this.isBankModalOpen) this.refreshBankGrids();
+            }
+          }
+          break;
+        }
+        case 'bank-deposit-all': {
+          const res = this.engine.depositInventory();
+          if (res.ok) this.handleSave(true);
+          this.bankSlot = null;
+          if (this.isBankModalOpen) this.refreshBankGrids();
           break;
         }
       }
@@ -799,6 +871,13 @@ export class HudController {
       if (sig !== this.lastShopRenderSig) {
         this.lastShopRenderSig = sig;
         this.refreshShopLists();
+      }
+    }
+    if (this.isBankModalOpen) {
+      const sig = JSON.stringify({ inv: this.engine.state.inventory, bank: this.engine.state.bank });
+      if (sig !== this.lastBankRenderSig) {
+        this.lastBankRenderSig = sig;
+        this.refreshBankGrids();
       }
     }
   }
@@ -1350,6 +1429,51 @@ export class HudController {
       sellGrid.innerHTML = sellRows || '<span class="inv-detail-desc">No sellable items.</span>';
   }
 
+  // Builds the clickable item grid for one bank side (inventory or bank).
+  private buildBankGrid(
+    slots: readonly (InventorySlot | null)[],
+    side: 'inventory' | 'bank'
+  ): string {
+    return slots
+      .map((slot, idx) => {
+        if (!slot) {
+          return `<button type="button" class="inv-slot empty bank-slot" data-action="bank-select-${side}" data-slot="${idx}" disabled></button>`;
+        }
+        const def = getItemDef(slot.itemId);
+        const label = def?.name ?? slot.itemId;
+        const cat = def?.category ?? 'misc';
+        const selected = this.bankSource === side && this.bankSlot === idx;
+        return `
+          <button type="button" class="inv-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="bank-select-${side}" data-slot="${idx}" title="${escapeHtml(label)}">
+            <span class="inv-slot-icon" data-role="item-icon">${getItemIconSvg(slot.itemId, slot.quantity)}</span>
+            <span class="inv-cat-dot cat-${cat}" aria-hidden="true"></span>
+            ${slot.quantity > 1 ? `<span class="inv-slot-qty">${slot.quantity}</span>` : ''}
+            <span class="inv-slot-name">${escapeHtml(label)}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
+
+  // Refreshes both bank grids in place, preserving the .dialogue-body scrollTop.
+  private refreshBankGrids(): void {
+    if (!this.isBankModalOpen) return;
+    const state = this.engine.state;
+    const body = this.modalHostEl.querySelector(
+      '[data-role="bank-body"]'
+    ) as HTMLElement | null;
+    const prevScroll = body?.scrollTop ?? 0;
+    const invGrid = this.modalHostEl.querySelector(
+      '[data-role="bank-inv-grid"]'
+    ) as HTMLElement | null;
+    const bankGrid = this.modalHostEl.querySelector(
+      '[data-role="bank-bank-grid"]'
+    ) as HTMLElement | null;
+    if (invGrid) invGrid.innerHTML = this.buildBankGrid(state.inventory, 'inventory');
+    if (bankGrid) bankGrid.innerHTML = this.buildBankGrid(state.bank, 'bank');
+    if (body) body.scrollTop = prevScroll;
+  }
+
   private renderModal(): void {
     this.hudRoot.classList.toggle('is-char-create-open', this.isCharacterCreationOpen);
     this.hudRoot.classList.toggle('is-dialogue-open', this.activeDialogue !== null);
@@ -1648,6 +1772,62 @@ export class HudController {
       }
     }
 
+    if (this.isBankModalOpen) {
+      const state = this.engine.state;
+      const qtyButtons = [1, 5, 10]
+        .map(
+          (q) =>
+            `<button type="button" class="drawer-chip ${this.bankQty === q ? 'is-active' : ''}" data-action="bank-qty" data-qty="${q}">${q}</button>`
+        )
+        .join('');
+      const allBtn = `<button type="button" class="drawer-chip ${this.bankQty === 'all' ? 'is-active' : ''}" data-action="bank-qty" data-qty="all">All</button>`;
+      const selected = this.bankSlot !== null;
+      const canDeposit = this.bankSource === 'inventory' && selected;
+      const canWithdraw = this.bankSource === 'bank' && selected;
+      const _prevBankScroll = (this.modalHostEl.querySelector(
+        '[data-role="bank-body"]'
+      ) as HTMLElement | null)?.scrollTop ?? 0;
+      this.modalHostEl.innerHTML = `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Bank">
+          <div class="bank-modal" data-role="bank-modal">
+            <div class="dialogue-header">
+              <span class="dialogue-speaker">Bank</span>
+              <button type="button" class="btn-util" data-action="close-modal">Close</button>
+            </div>
+            <div class="dialogue-body bank-body" data-role="bank-body">
+              <div class="bank-columns">
+                <div class="bank-side">
+                  <div class="section-cap">Inventory</div>
+                  <div class="bank-grid" data-role="bank-inv-grid">${this.buildBankGrid(
+                    state.inventory,
+                    'inventory'
+                  )}</div>
+                </div>
+                <div class="bank-side">
+                  <div class="section-cap">Bank</div>
+                  <div class="bank-grid" data-role="bank-bank-grid">${this.buildBankGrid(
+                    state.bank,
+                    'bank'
+                  )}</div>
+                </div>
+              </div>
+              <div class="bank-qty">
+                ${qtyButtons}${allBtn}
+              </div>
+              <div class="bank-actions">
+                <button type="button" class="btn-primary" data-action="bank-deposit" ${!canDeposit ? 'disabled' : ''}>Deposit</button>
+                <button type="button" data-action="bank-withdraw" ${!canWithdraw ? 'disabled' : ''}>Withdraw</button>
+                <button type="button" class="btn-util" data-action="bank-deposit-all">Deposit Inventory</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      const _newBankBody = this.modalHostEl.querySelector('[data-role="bank-body"]') as HTMLElement | null;
+      if (_newBankBody) _newBankBody.scrollTop = _prevBankScroll;
+      return;
+    }
+
     this.modalHostEl.innerHTML = '';
   }
 
@@ -1722,6 +1902,22 @@ export class HudController {
     this.isShopModalOpen = true;
     this.selectedShopId = shopId;
     this.lastShopRenderSig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.selectedShopId });
+    this.renderModal();
+    if (hadFocus) this.onCameraFocusChange?.('gameplay');
+  }
+
+  public openBank(): void {
+    const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
+    this.activeDialogue = null;
+    this.activeStationModal = null;
+    this.activeSkillGuideModal = null;
+    this.isShopModalOpen = false;
+    this.isCharacterCreationOpen = false;
+    this.charCreateNote = '';
+    this.isBankModalOpen = true;
+    this.bankSource = null;
+    this.bankSlot = null;
+    this.bankQty = 1;
     this.renderModal();
     if (hadFocus) this.onCameraFocusChange?.('gameplay');
   }

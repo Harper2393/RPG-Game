@@ -153,6 +153,27 @@ describe('Versioned localStorage Persistence', () => {
     expect(loaded.state.autoRetaliate).toBe(false);
   });
 
+  it('round-trips bank contents and rejects invalid bank slots', () => {
+    const storage = createMemoryStorage();
+    const state = createInitialGameState('Rowan');
+    state.bank.push({ itemId: 'bronze_sword', quantity: 1 });
+    state.bank.push({ itemId: 'coins', quantity: 500 });
+
+    saveGame(state, storage);
+    const loaded = loadGame(storage);
+    expect(loaded.ok).toBe(true);
+    expect(loaded.state.bank).toEqual([
+      { itemId: 'bronze_sword', quantity: 1 },
+      { itemId: 'coins', quantity: 500 }
+    ]);
+
+    const raw = JSON.parse(storage.getItem(SAVE_KEY)!);
+    expect(
+      validateSaveData({ ...raw, bank: [{ itemId: 'nonexistent_item', quantity: 1 }] }).ok
+    ).toBe(false);
+    expect(validateSaveData({ ...raw, bank: 'not-an-array' }).ok).toBe(false);
+  });
+
   it('round-trips character appearance, starterClass, characterCreated, and migrates legacy v1 saves', () => {
     const storage = createMemoryStorage();
     const state = createInitialGameState('Seren');

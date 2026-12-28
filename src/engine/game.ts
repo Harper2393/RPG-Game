@@ -33,7 +33,7 @@ import {
 } from './combat';
 import { equipItem, unequipItem } from './equipment';
 import { startGathering, stepGatheringTick } from './gathering';
-import { dropItemFromSlot, findItemSlot, getItemDef, logEvent } from './items';
+import { addItem, canFitItems, countItem, dropItemFromSlot, findItemSlot, getItemDef, logEvent, removeItem } from './items';
 import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests';
 import { buyFromShop, sellToShop } from './shop';
 import { createInitialGameState } from './state';
@@ -64,6 +64,15 @@ const VALID_STARTER_CLASSES: ReadonlySet<string> = new Set<StarterClass>([
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export type EngineListener = (state: GameState) => void;
+
+export interface BankResult {
+  ok: boolean;
+  reason?: string;
+  itemId?: string;
+  quantity?: number;
+  deposited?: number;
+  withdrawn?: number;
+}
 
 export class GameEngine {
   public state: GameState;
@@ -224,6 +233,100 @@ export class GameEngine {
     const res = sellToShop(this.state, shopId, slotIndex, quantity);
     this.emit();
     return res;
+  }
+
+  deposit(itemId: string, quantity = 1): BankResult {
+    const state = this.state;
+    const def = getItemDef(itemId);
+    if (!def) {
+      return { ok: false, reason: `Unknown item: ${itemId}` };
+    }
+    const qty = Math.floor(quantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return { ok: false, reason: 'Quantity must be a positive integer.' };
+    }
+    const have = countItem(state.inventory, itemId);
+    if (have < qty) {
+      return { ok: false, reason: `Not enough ${def.name} in inventory.` };
+    }
+
+    removeItem(state.inventory, itemId, qty);
+    if (def.stackable) {
+      const idx = state.bank.findIndex((slot) => slot.itemId === itemId);
+      if (idx !== -1) {
+        state.bank[idx].quantity += qty;
+      } else {
+        state.bank.push({ itemId, quantity: qty });
+      }
+    } else {
+      for (let i = 0; i < qty; i++) {
+        state.bank.push({ itemId, quantity: 1 });
+      }
+    }
+    logEvent(state, 'bank', `Deposited ${qty}x ${def.name}.`);
+    this.emit();
+    return { ok: true, itemId, quantity: qty };
+  }
+
+  withdraw(itemId: string, quantity = 1): BankResult {
+    const state = this.state;
+    const def = getItemDef(itemId);
+    if (!def) {
+      return { ok: false, reason: `Unknown item: ${itemId}` };
+    }
+    const qty = Math.floor(quantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return { ok: false, reason: 'Quantity must be a positive integer.' };
+    }
+    const idx = state.bank.findIndex((slot) => slot.itemId === itemId);
+    if (idx === -1 || state.bank[idx].quantity < qty) {
+      return { ok: false, reason: `Not enough ${def.name} in bank.` };
+    }
+    if (!canFitItems(state.inventory, [{ itemId, quantity: qty }])) {
+      return { ok: false, reason: 'Not enough inventory space.' };
+    }
+
+    if (state.bank[idx].quantity === qty) {
+      state.bank.splice(idx, 1);
+    } else {
+      state.bank[idx].quantity -= qty;
+    }
+    addItem(state.inventory, itemId, qty);
+    logEvent(state, 'bank', `Withdrew ${qty}x ${def.name}.`);
+    this.emit();
+    return { ok: true, itemId, quantity: qty };
+  }
+
+  depositInventory(): BankResult {
+    const state = this.state;
+    let deposited = 0;
+    const itemIds = Array.from(
+      new Set(state.inventory.map((slot) => slot?.itemId).filter((id): id is string => Boolean(id)))
+    );
+    for (const itemId of itemIds) {
+      const qty = countItem(state.inventory, itemId);
+      if (qty <= 0) continue;
+      const def = getItemDef(itemId);
+      removeItem(state.inventory, itemId, qty);
+      if (def?.stackable) {
+        const idx = state.bank.findIndex((slot) => slot.itemId === itemId);
+        if (idx !== -1) {
+          state.bank[idx].quantity += qty;
+        } else {
+          state.bank.push({ itemId, quantity: qty });
+        }
+      } else {
+        for (let i = 0; i < qty; i++) {
+          state.bank.push({ itemId, quantity: 1 });
+        }
+      }
+      deposited += qty;
+    }
+    if (deposited > 0) {
+      logEvent(state, 'bank', `Deposited inventory (${deposited} items).`);
+    }
+    this.emit();
+    return { ok: true, deposited };
   }
 
   stopTask(): void {
