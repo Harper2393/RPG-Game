@@ -5843,7 +5843,7 @@ export class SceneShell {
     });
   }
 
-  public setPlayerPosition(x: number, z: number): void {
+  public setPlayerPosition(x: number, z: number, rotY?: number): void {
     const cx = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, x));
     const cz = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, z));
     const y = this.getSurfaceY(cx, cz);
@@ -5852,7 +5852,20 @@ export class SceneShell {
     this.pendingInteraction = null;
     this.pendingTargetSpawnId = null;
     this.playerGroup.position.set(cx, y, cz);
+    if (typeof rotY === 'number' && Number.isFinite(rotY)) {
+      this.playerGroup.rotation.y = rotY;
+    }
     this.snapCameraImmediate();
+  }
+
+  /** Current visual player pose: world position (x, y, z) and facing rotation around Y. */
+  public getPlayerPose(): { x: number; y: number; z: number; rotY: number } {
+    return {
+      x: this.playerGroup.position.x,
+      y: this.playerGroup.position.y,
+      z: this.playerGroup.position.z,
+      rotY: this.playerGroup.rotation.y
+    };
   }
 
   private triggerInteraction(interaction: SceneInteraction, hitPoint: THREE.Vector3): void {

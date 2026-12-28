@@ -436,6 +436,11 @@ export interface GameState {
   appearance: CharacterAppearance;
   starterClass: StarterClass;
   characterCreated: boolean;
+  // Persisted world position (x, y, z) and facing rotation (radians, y-axis).
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  playerRotY: number;
   location: string;
   tickCount: number;
   skills: SkillsMap;

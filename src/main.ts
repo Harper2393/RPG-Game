@@ -8,10 +8,11 @@ import {
 import { findBestTool } from './engine/equipment';
 import { GameEngine } from './engine/game';
 import { countItem, hasItems } from './engine/items';
-import { createMemoryStorage, loadGame } from './engine/persistence';
+import { createMemoryStorage, loadGame, resolvePlayerSpawn, saveGame } from './engine/persistence';
 import { GameState, StorageLike } from './engine/types';
 import { lockLandscapeOrientation, watchOrientation } from './platform/orientation';
 import {
+  ACTOR_RADIUS,
   CameraFocusMode,
   DEFAULT_CAMERA_DISTANCE,
   SceneInteraction,
@@ -233,6 +234,21 @@ function bootstrap(): void {
     (sceneShell as SceneShell | null)?.setCameraFocusMode('character_creation', undefined, true);
   }
 
+  // Restore the persisted player position and facing rotation. Snap the camera
+  // to the player at the saved spot; fall back to the default starter spawn when
+  // no position was saved, values are invalid, or WorldCollision blocks the spot.
+  const collision = sceneShell!.getWorldCollision();
+  const spawn = resolvePlayerSpawn(engine.state, (x: number, z: number) =>
+    collision.isPointWalkable(x, z, ACTOR_RADIUS)
+  );
+  engine.state.playerX = spawn.x;
+  engine.state.playerY = spawn.y;
+  engine.state.playerZ = spawn.z;
+  engine.state.playerRotY = spawn.rotY;
+  sceneShell!.setPlayerPosition(spawn.x, spawn.z, spawn.rotY);
+  // setPlayerPosition snaps Y to the terrain surface; keep state in sync.
+  engine.state.playerY = sceneShell!.getPlayerPose().y;
+
   window.__ELDORIA_DEBUG__ = {
     getTargets: () => sceneShell?.getInteractiveScreenTargets() ?? [],
     getCameraState: () =>
@@ -277,6 +293,73 @@ function bootstrap(): void {
     sceneShell?.resize();
   });
 
+  // Throttled position persistence while the player moves, plus an immediate
+  // flush when the page is hidden or unloaded.
+  const POSITION_PERSIST_THROTTLE_MS = 2000;
+  let lastPositionPersistMs = performance.now();
+  let lastPersistedPose: { x: number; y: number; z: number; rotY: number } = {
+    x: spawn.x,
+    y: spawn.y,
+    z: spawn.z,
+    rotY: spawn.rotY
+  };
+
+  const syncPlayerPose = (): void => {
+    const pose = sceneShell?.getPlayerPose();
+    if (!pose) return;
+    const s = engine.state;
+    s.playerX = pose.x;
+    s.playerY = pose.y;
+    s.playerZ = pose.z;
+    s.playerRotY = pose.rotY;
+  };
+
+  const persistPositionIfMoved = (now: number): void => {
+    const pose = sceneShell?.getPlayerPose();
+    if (!pose) return;
+    const s = engine.state;
+    const moved =
+      Math.abs(s.playerX - lastPersistedPose.x) > 1e-4 ||
+      Math.abs(s.playerY - lastPersistedPose.y) > 1e-4 ||
+      Math.abs(s.playerZ - lastPersistedPose.z) > 1e-4 ||
+      Math.abs(s.playerRotY - lastPersistedPose.rotY) > 1e-4;
+    if (!moved) return;
+    if (now - lastPositionPersistMs < POSITION_PERSIST_THROTTLE_MS) return;
+    lastPositionPersistMs = now;
+    lastPersistedPose = { ...pose };
+    saveGame(engine.state, storage);
+  };
+
+  let disposed = false;
+  const flushSave = (): void => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      cancelAnimationFrame(rafId);
+      unwatchOrientation();
+    } catch {}
+    // Sync the latest visual pose into state, then persist immediately so a
+    // close/refresh never loses the player's position. Save directly so the
+    // flush does not depend on the HUD still being mounted.
+    try {
+      syncPlayerPose();
+      saveGame(engine.state, storage);
+    } catch {}
+    try {
+      hud?.dispose();
+      sceneShell?.dispose();
+    } catch {}
+  };
+
+  window.addEventListener('beforeunload', flushSave);
+  window.addEventListener('pagehide', flushSave);
+  window.addEventListener('unload', flushSave);
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushSave();
+    }
+  });
+
   let rafId = 0;
   let lastTime = performance.now();
   const frame = (now: number) => {
@@ -284,17 +367,11 @@ function bootstrap(): void {
     lastTime = now;
     engine.advanceTime(deltaMs);
     sceneShell?.render(deltaMs);
+    syncPlayerPose();
+    persistPositionIfMoved(now);
     rafId = requestAnimationFrame(frame);
   };
   rafId = requestAnimationFrame(frame);
-
-  window.addEventListener('beforeunload', () => {
-    cancelAnimationFrame(rafId);
-    unwatchOrientation();
-    hud?.handleSave(true);
-    hud?.dispose();
-    sceneShell?.dispose();
-  });
 }
 
 bootstrap();
