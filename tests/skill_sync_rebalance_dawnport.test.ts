@@ -128,7 +128,7 @@ describe('Single Source of Truth Skill Sync, Starter Rebalance & Dawnport Harbor
         expect(def, id).toBeDefined();
         expect(def!.combatLevel).toBeGreaterThanOrEqual(6);
         expect(def!.combatLevel).toBeLessThanOrEqual(9);
-        expect(def!.aggressive).toBe(true);
+        expect(def!.aggressive).toBe(false);
         const maxHit = getEnemyMaxHit(def!);
         expect(maxHit).toBeGreaterThanOrEqual(2);
         expect(maxHit).toBeLessThanOrEqual(3);
