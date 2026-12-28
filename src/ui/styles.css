@@ -608,8 +608,12 @@ button.btn-danger {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   touch-action: pan-y;
   padding: 6px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .drawer-footer {
@@ -1222,6 +1226,8 @@ button.btn-danger {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   touch-action: pan-y;
   gap: 4px;
   padding: 7px 10px;
@@ -1315,7 +1321,11 @@ button.btn-danger {
 
 .dialogue-body {
   padding: 8px 10px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   touch-action: pan-y;
   display: flex;
   flex-direction: column;
@@ -1353,6 +1363,9 @@ button.btn-danger {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 4px;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .modal-item-card {
