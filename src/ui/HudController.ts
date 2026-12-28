@@ -201,6 +201,7 @@ export class HudController {
   private activeStationModal: ArtisanSubTab | null = null;
   private activeSkillGuideModal: SkillId | null = null;
   private isShopModalOpen = false;
+  private lastShopRenderSig = '';
   private isCharacterCreationOpen = false;
   private draftHeroName = '';
   private charCreateNote = '';
@@ -794,7 +795,11 @@ export class HudController {
     this.onStateSync?.(state);
     this.renderLiveUpdate();
     if (this.isShopModalOpen) {
-      this.renderModal();
+      const sig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.selectedShopId });
+      if (sig !== this.lastShopRenderSig) {
+        this.lastShopRenderSig = sig;
+        this.renderModal();
+      }
     }
   }
 
@@ -1509,6 +1514,7 @@ export class HudController {
         })
         .filter(Boolean)
         .join('');
+      const _prevShopScroll = (this.modalHostEl.querySelector('.dialogue-body') as HTMLElement | null)?.scrollTop ?? 0;
       this.modalHostEl.innerHTML = `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(shop.name)}">
           <div class="station-modal shop-modal" data-role="shop-modal">
@@ -1526,6 +1532,8 @@ export class HudController {
           </div>
         </div>
       `;
+      const _newShopBody = this.modalHostEl.querySelector('.dialogue-body') as HTMLElement | null;
+      if (_newShopBody) _newShopBody.scrollTop = _prevShopScroll;
       return;
     }
 
@@ -1687,6 +1695,7 @@ export class HudController {
     this.charCreateNote = '';
     this.isShopModalOpen = true;
     this.selectedShopId = shopId;
+    this.lastShopRenderSig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.selectedShopId });
     this.renderModal();
     if (hadFocus) this.onCameraFocusChange?.('gameplay');
   }
