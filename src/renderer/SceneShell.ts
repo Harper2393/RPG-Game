@@ -718,9 +718,6 @@ export class SceneShell {
   private pointerNdc = new THREE.Vector2();
   private lastHoveredLabel: string | null = null;
 
-  // World-space bank markers (for minimap / signage). Populated in buildWorld().
-  private bankMarkers: Array<{ id: string; name: string; x: number; z: number }> = [];
-
   // Destination ring (gold) & Target ring (OSRS red)
   private destRing!: THREE.Mesh;
   private destRingTimer = 999;
@@ -2497,7 +2494,6 @@ export class SceneShell {
     this.worldCollision.addBox(ghX, ghZ, 2.35, 1.65, 'building', 0, 'guildhall_bank');
     this.worldCollision.addBox(ghX + 2.9, ghZ + 1.05, 0.95, 0.48, 'bank_counter', 0, 'bank_teller');
     this.registerInteractive(tellerCounter, { type: 'bank', id: 'oakhaven_bank', name: 'Bank Booth' });
-    this.bankMarkers.push({ id: 'oakhaven_bank', name: 'Bank Booth', x: ghX + 2.9, z: ghZ + 1.05 });
 
     // Warm lantern light above the Oakhaven bank booth (diegetic signage, not a shader change)
     const bankLight = new THREE.PointLight('#fde047', 3.4, 13);
@@ -4470,7 +4466,6 @@ export class SceneShell {
     this.scene.add(bankChest);
     this.worldCollision.addBox(102.0, 12.0, 0.9, 0.9, 'station', 0, 'dawnport_bank');
     this.registerInteractive(bankChest, { type: 'bank', id: 'dawnport_bank', name: 'Bank Chest' });
-    this.bankMarkers.push({ id: 'dawnport_bank', name: 'Bank Chest', x: 102.0, z: 12.0 });
 
     // Warm lantern light above the Dawnport bank chest (diegetic signage, not a shader change)
     const chestLight = new THREE.PointLight('#fde047', 3.2, 12);
@@ -6457,10 +6452,6 @@ export class SceneShell {
       playerX: this.playerGroup.position.x,
       playerZ: this.playerGroup.position.z
     };
-  }
-
-  public getBankMarkers(): readonly { id: string; name: string; x: number; z: number }[] {
-    return this.bankMarkers;
   }
 
   public getPlayerEquipmentVisual(): {
