@@ -68,6 +68,12 @@ const ZOOM_STEP = 1.4;
 // Hold-to-lift item drag (OSRS-style inventory/bank reordering).
 const DRAG_PRESS_MS = 350; // hold duration before an item lifts
 const DRAG_THRESHOLD_PX = 8; // movement that cancels a pre-lift press (keeps pan-y scroll)
+const DRAG_EDGE_PX = 44; // finger proximity to a scroll container edge that triggers auto-scroll
+const DRAG_SCROLL_PX = 16; // pixels scrolled per animation frame while the finger is at an edge
+
+// Non-passive touchmove options so e.preventDefault() can cancel native scroll
+// while an item is lifted (typed via a variable to avoid excess-property checks).
+const TOUCH_MOVE_OPTIONS: AddEventListenerOptions = { passive: false };
 
 function escapeHtml(text: string): string {
   return text
@@ -223,6 +229,14 @@ export class HudController {
   private dragStartX = 0;
   private dragStartY = 0;
   private isDragging = false;
+
+  // The scroll container whose native scroll is locked while an item is lifted,
+  // plus the non-passive touchmove listener that cancels scroll on iOS Safari.
+  private dragScrollEl: HTMLElement | null = null;
+  private dragTouchMoveListener: ((e: Event) => void) | null = null;
+  private dragRaf: number | null = null;
+  private dragLastX = 0;
+  private dragLastY = 0;
 
   private isCharacterCreationOpen = false;
   private draftHeroName = '';
@@ -813,6 +827,8 @@ export class HudController {
     this.root.addEventListener('pointermove', (event) => this.onRootPointerMove(event as PointerEvent));
     this.root.addEventListener('pointerup', (event) => this.onRootPointerUp(event as PointerEvent));
     this.root.addEventListener('pointercancel', () => this.onRootPointerCancel());
+    this.root.addEventListener('touchend', (event) => this.onRootTouchEnd(event as TouchEvent));
+    this.root.addEventListener('touchcancel', () => this.onRootTouchCancel());
   }
 
   private cancelDragPress(): void {
@@ -858,11 +874,34 @@ export class HudController {
     this.dragSource = { side: this.dragCandidate!.side, index: this.dragCandidate!.index };
     this.dragSourceEl = slotEl;
     this.dragCandidate = null;
+    this.dragLastX = clientX;
+    this.dragLastY = clientY;
     this.dragIconEl = this.createDragIcon(slotEl);
     this.dragIconEl.style.left = `${clientX}px`;
     this.dragIconEl.style.top = `${clientY}px`;
     slotEl.classList.add('is-dragging');
     slotEl.style.touchAction = 'none';
+
+    // Lock native scrolling on the scroll container the instant the item lifts,
+    // so iOS Safari cannot scroll the panel and never fires pointercancel.
+    // touch-action: pan-y is restored in endDrag() on pointerup/pointercancel.
+    this.dragScrollEl = this.dragScrollContainerFor(slotEl);
+    if (this.dragScrollEl) {
+      this.dragScrollEl.style.touchAction = 'none';
+      this.dragTouchMoveListener = (e: Event) => e.preventDefault();
+      this.dragScrollEl.addEventListener('touchmove', this.dragTouchMoveListener, TOUCH_MOVE_OPTIONS);
+    }
+    this.startDragScrollLoop();
+  }
+
+  // Picks the scroll container that moves under the finger while dragging:
+  // a bank grid inside the bank modal, otherwise the right drawer body.
+  private dragScrollContainerFor(slotEl: HTMLElement): HTMLElement | null {
+    const bankGrid = slotEl.closest(
+      '[data-role="bank-inv-grid"], [data-role="bank-bank-grid"]'
+    ) as HTMLElement | null;
+    if (bankGrid) return bankGrid;
+    return this.rightBodyEl;
   }
 
   private createDragIcon(slotEl: HTMLElement): HTMLElement {
@@ -918,12 +957,15 @@ export class HudController {
   private onRootPointerMove(event: PointerEvent): void {
     if (this.isDragging) {
       event.preventDefault();
+      this.dragLastX = event.clientX;
+      this.dragLastY = event.clientY;
       if (this.dragIconEl) {
         this.dragIconEl.style.left = `${event.clientX}px`;
         this.dragIconEl.style.top = `${event.clientY}px`;
       }
       const under = this.elementUnderPointer(event) as HTMLElement | null;
       this.updateDragHover(under);
+      this.startDragScrollLoop();
       return;
     }
     if (!this.dragCandidate) return;
@@ -937,17 +979,39 @@ export class HudController {
   }
 
   private updateDragHover(target: HTMLElement | null): void {
-    if (this.dragHover?.el) {
-      this.dragHover.el.classList.remove('is-drag-over');
-      this.dragHover = null;
-    }
     if (!target || !this.dragSourceEl) return;
-    const under = (target?.closest('[data-slot-index], [data-slot], .inv-slot, .bank-slot') as HTMLElement | null);
-    if (!under) return;
-    const index = this.slotIndex(under);
+    const under = target.closest('[data-slot-index], [data-slot], .inv-slot, .bank-slot') as HTMLElement | null;
+    this.applyDragHover(under);
+  }
+
+  // Highlights the slot under the pointer. Re-run every frame while
+  // auto-scrolling so the hovered slot stays live as the list scrolls.
+  private applyDragHover(slotEl: HTMLElement | null): void {
+    if (this.dragHover?.el && this.dragHover.el !== slotEl) {
+      this.dragHover.el.classList.remove('is-drag-over');
+    }
+    this.dragHover = null;
+    if (!slotEl || !this.dragSourceEl) return;
+    const index = this.slotIndex(slotEl);
     if (index === null) return;
-    this.dragHover = { el: under, side: this.slotSide(under), index };
-    under.classList.add('is-drag-over');
+    this.dragHover = { el: slotEl, side: this.slotSide(slotEl), index };
+    slotEl.classList.add('is-drag-over');
+  }
+
+  // Hit-tests the slot under the given viewport point, exactly as required
+  // during drag: document.elementFromPoint(x, y)?.closest('[data-slot-index]'),
+  // falling back to the plain data-slot attribute and slot classes.
+  private slotAtPoint(x: number, y: number): HTMLElement | null {
+    let under: HTMLElement | null = null;
+    if (typeof document.elementFromPoint === 'function') {
+      try {
+        under = document.elementFromPoint(x, y) as HTMLElement | null;
+      } catch {
+        // jsdom / non-browser environments: no hit-testing available.
+      }
+    }
+    if (!under) return null;
+    return under.closest('[data-slot-index], [data-slot], .inv-slot, .bank-slot') as HTMLElement | null;
   }
 
   private onRootPointerUp(event: PointerEvent): void {
@@ -1033,6 +1097,19 @@ export class HudController {
   }
 
   private endDrag(): void {
+    if (this.dragRaf !== null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.dragRaf);
+      this.dragRaf = null;
+    }
+    if (this.dragTouchMoveListener && this.dragScrollEl) {
+      this.dragScrollEl.removeEventListener('touchmove', this.dragTouchMoveListener, TOUCH_MOVE_OPTIONS);
+      this.dragTouchMoveListener = null;
+    }
+    if (this.dragScrollEl) {
+      // Restore native pan-y scrolling immediately once the finger releases.
+      this.dragScrollEl.style.touchAction = '';
+      this.dragScrollEl = null;
+    }
     if (this.dragIconEl) {
       this.dragIconEl.remove();
       this.dragIconEl = null;
@@ -1048,6 +1125,53 @@ export class HudController {
     this.dragHover = null;
     this.dragSource = null;
     this.isDragging = false;
+  }
+
+  private startDragScrollLoop(): void {
+    if (this.dragRaf !== null) return;
+    if (typeof requestAnimationFrame !== 'function') return;
+    this.dragRaf = requestAnimationFrame(() => this.dragScrollLoop());
+  }
+
+  private dragScrollLoop(): void {
+    if (!this.isDragging || !this.dragScrollEl) {
+      this.dragRaf = null;
+      return;
+    }
+    const container = this.dragScrollEl;
+    const rect = container.getBoundingClientRect();
+    const y = this.dragLastY;
+    let delta = 0;
+    if (y < rect.top + DRAG_EDGE_PX) delta = -DRAG_SCROLL_PX; // finger near top edge
+    else if (y > rect.bottom - DRAG_EDGE_PX) delta = DRAG_SCROLL_PX; // finger near bottom edge
+    if (delta !== 0) {
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+      container.scrollTop = Math.min(maxScroll, Math.max(0, container.scrollTop + delta));
+    }
+    // Re-run the hit-test on every frame so the slot under the finger updates
+    // live while the list scrolls under the drag icon.
+    this.applyDragHover(this.slotAtPoint(this.dragLastX, this.dragLastY));
+    if (this.isDragging) {
+      this.dragRaf = requestAnimationFrame(() => this.dragScrollLoop());
+    } else {
+      this.dragRaf = null;
+    }
+  }
+
+  private onRootTouchEnd(event: TouchEvent): void {
+    if (!this.isDragging) return;
+    const touch = event.changedTouches[0];
+    this.completeDrag({
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      target: touch.target as HTMLElement | null
+    } as unknown as PointerEvent);
+  }
+
+  private onRootTouchCancel(): void {
+    this.cancelDragPress();
+    this.dragCandidate = null;
+    this.endDrag();
   }
 
   private onRootPointerCancel(): void {
@@ -1477,14 +1601,14 @@ export class HudController {
     const slotsHtml = state.inventory
       .map((slot, idx) => {
         if (!slot) {
-          return `<button type="button" class="inv-slot empty" data-slot="${idx}" aria-label="Empty slot ${idx + 1}" disabled></button>`;
+          return `<button type="button" class="inv-slot empty" data-slot="${idx}" data-slot-index="${idx}" aria-label="Empty slot ${idx + 1}" disabled></button>`;
         }
         const def = getItemDef(slot.itemId);
         const label = def?.name ?? slot.itemId;
         const cat = def?.category ?? 'misc';
         const selected = this.selectedInventorySlot === idx;
         return `
-          <button type="button" class="inv-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="select-slot" data-slot="${idx}" title="${escapeHtml(label)}">
+          <button type="button" class="inv-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="select-slot" data-slot="${idx}" data-slot-index="${idx}" title="${escapeHtml(label)}">
             <span class="inv-slot-icon" data-role="item-icon">${getItemIconSvg(slot.itemId, slot.quantity)}</span>
             <span class="inv-cat-dot cat-${cat}" aria-hidden="true"></span>
             ${slot.quantity > 1 ? `<span class="inv-slot-qty">${slot.quantity}</span>` : ''}
@@ -1703,14 +1827,14 @@ export class HudController {
     return slots
       .map((slot, idx) => {
         if (!slot) {
-          return `<button type="button" class="inv-slot empty bank-slot" data-action="bank-select-${side}" data-slot="${idx}" disabled></button>`;
+          return `<button type="button" class="inv-slot empty bank-slot" data-action="bank-select-${side}" data-slot="${idx}" data-slot-index="${idx}" disabled></button>`;
         }
         const def = getItemDef(slot.itemId);
         const label = def?.name ?? slot.itemId;
         const cat = def?.category ?? 'misc';
         const selected = this.bankSource === side && this.bankSlot === idx;
         return `
-          <button type="button" class="inv-slot bank-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="bank-select-${side}" data-slot="${idx}" title="${escapeHtml(label)}">
+          <button type="button" class="inv-slot bank-slot cat-${cat} ${selected ? 'selected' : ''}" data-action="bank-select-${side}" data-slot="${idx}" data-slot-index="${idx}" title="${escapeHtml(label)}">
             <span class="inv-slot-icon" data-role="item-icon">${getItemIconSvg(slot.itemId, slot.quantity)}</span>
             <span class="inv-cat-dot cat-${cat}" aria-hidden="true"></span>
             ${slot.quantity > 1 ? `<span class="inv-slot-qty">${slot.quantity}</span>` : ''}
