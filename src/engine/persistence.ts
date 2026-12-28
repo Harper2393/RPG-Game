@@ -4,6 +4,10 @@ import { createEmptyEquipment } from './equipment';
 import { INVENTORY_SIZE, createEmptyInventory, isValidItemId } from './items';
 import {
   DEFAULT_CHARACTER_APPEARANCE,
+  DEFAULT_PLAYER_ROT_Y,
+  DEFAULT_PLAYER_X,
+  DEFAULT_PLAYER_Y,
+  DEFAULT_PLAYER_Z,
   createInitialGameState,
   createInitialQuests,
   createInitialWorldEnemies
@@ -68,6 +72,11 @@ export interface SavePayloadV1 {
   appearance?: CharacterAppearance;
   starterClass?: StarterClass;
   characterCreated?: boolean;
+  /** Persisted world position (x, y, z) and facing rotation (radians around Y). */
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  playerRotY: number;
   location: string;
   tickCount: number;
   skills: GameState['skills'];
@@ -120,6 +129,45 @@ function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
+export interface PlayerSpawn {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+}
+
+export const DEFAULT_PLAYER_SPAWN: PlayerSpawn = {
+  x: DEFAULT_PLAYER_X,
+  y: DEFAULT_PLAYER_Y,
+  z: DEFAULT_PLAYER_Z,
+  rotY: DEFAULT_PLAYER_ROT_Y
+};
+
+/**
+ * Resolves the spawn to restore on load. Falls back to the default starter spawn
+ * when the saved position is missing, non-finite, or WorldCollision blocks the spot.
+ */
+export function resolvePlayerSpawn(
+  saved: { playerX?: number; playerY?: number; playerZ?: number; playerRotY?: number },
+  isWalkable: (x: number, z: number) => boolean
+): PlayerSpawn {
+  const x =
+    typeof saved.playerX === 'number' && Number.isFinite(saved.playerX) ? saved.playerX : DEFAULT_PLAYER_SPAWN.x;
+  const y =
+    typeof saved.playerY === 'number' && Number.isFinite(saved.playerY) ? saved.playerY : DEFAULT_PLAYER_SPAWN.y;
+  const z =
+    typeof saved.playerZ === 'number' && Number.isFinite(saved.playerZ) ? saved.playerZ : DEFAULT_PLAYER_SPAWN.z;
+  const rotY =
+    typeof saved.playerRotY === 'number' && Number.isFinite(saved.playerRotY)
+      ? saved.playerRotY
+      : DEFAULT_PLAYER_SPAWN.rotY;
+
+  if (!isWalkable(x, z)) {
+    return { ...DEFAULT_PLAYER_SPAWN };
+  }
+  return { x, y, z, rotY };
+}
+
 export function serializeGameState(state: GameState, now = Date.now()): SavePayloadV1 {
   return {
     version: SAVE_VERSION,
@@ -128,6 +176,10 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     appearance: { ...state.appearance },
     starterClass: state.starterClass,
     characterCreated: state.characterCreated,
+    playerX: state.playerX,
+    playerY: state.playerY,
+    playerZ: state.playerZ,
+    playerRotY: state.playerRotY,
     location: state.location,
     tickCount: state.tickCount,
     skills: structuredClone(state.skills),
@@ -402,6 +454,20 @@ export function validateSaveData(raw: unknown):
       ? raw.characterCreated
       : raw.playerName.trim().toLowerCase() !== 'alden';
 
+  // Position is restored defensively: non-finite or missing values fall back to
+  // the default spawn without invalidating the rest of the save. WorldCollision
+  // walkability is checked at restore time in the render layer.
+  const playerX =
+    typeof raw.playerX === 'number' && Number.isFinite(raw.playerX) ? raw.playerX : DEFAULT_PLAYER_SPAWN.x;
+  const playerY =
+    typeof raw.playerY === 'number' && Number.isFinite(raw.playerY) ? raw.playerY : DEFAULT_PLAYER_SPAWN.y;
+  const playerZ =
+    typeof raw.playerZ === 'number' && Number.isFinite(raw.playerZ) ? raw.playerZ : DEFAULT_PLAYER_SPAWN.z;
+  const playerRotY =
+    typeof raw.playerRotY === 'number' && Number.isFinite(raw.playerRotY)
+      ? raw.playerRotY
+      : DEFAULT_PLAYER_SPAWN.rotY;
+
   const worldEnemies: Record<string, WorldEnemyState> = {};
   if (raw.worldEnemies !== undefined && isPlainObject(raw.worldEnemies)) {
     for (const [key, val] of Object.entries(raw.worldEnemies)) {
@@ -430,6 +496,10 @@ export function validateSaveData(raw: unknown):
       appearance,
       starterClass,
       characterCreated,
+      playerX,
+      playerY,
+      playerZ,
+      playerRotY,
       location: raw.location,
       tickCount: Math.floor(raw.tickCount),
       skills: base.skills,
@@ -513,6 +583,10 @@ export function loadGame(storage: StorageLike): LoadResult {
   fresh.starterClass = p.starterClass ?? 'swordsman';
   fresh.characterCreated = p.characterCreated ?? false;
   fresh.location = p.location;
+  fresh.playerX = p.playerX;
+  fresh.playerY = p.playerY;
+  fresh.playerZ = p.playerZ;
+  fresh.playerRotY = p.playerRotY;
   fresh.tickCount = p.tickCount;
   fresh.skills = p.skills;
   fresh.skillBoosts = p.skillBoosts ?? createEmptySkillBoosts();

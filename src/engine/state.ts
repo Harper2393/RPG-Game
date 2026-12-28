@@ -14,6 +14,12 @@ export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   capeColor: '#7c1d26'
 };
 
+// Default starter spawn: center of the Oakhaven Keep plaza, facing north toward the gate.
+export const DEFAULT_PLAYER_X = 0;
+export const DEFAULT_PLAYER_Y = 0;
+export const DEFAULT_PLAYER_Z = 4.4;
+export const DEFAULT_PLAYER_ROT_Y = Math.PI;
+
 export function createInitialWorldEnemies(): Record<string, WorldEnemyState> {
   const map: Record<string, WorldEnemyState> = {};
   for (const enemy of ENEMIES_DATA) {
@@ -68,6 +74,10 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
     appearance: { ...DEFAULT_CHARACTER_APPEARANCE },
     starterClass: 'swordsman',
     characterCreated: false,
+    playerX: DEFAULT_PLAYER_X,
+    playerY: DEFAULT_PLAYER_Y,
+    playerZ: DEFAULT_PLAYER_Z,
+    playerRotY: DEFAULT_PLAYER_ROT_Y,
     location: 'Oakhaven Keep',
     tickCount: 0,
     skills,

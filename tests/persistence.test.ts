@@ -4,7 +4,9 @@ import {
   SAVE_KEY,
   SAVE_VERSION,
   createMemoryStorage,
+  DEFAULT_PLAYER_SPAWN,
   loadGame,
+  resolvePlayerSpawn,
   resetSave,
   saveGame,
   validateSaveData
@@ -222,5 +224,90 @@ describe('Versioned localStorage Persistence', () => {
     expect(validateSaveData(badColor).ok).toBe(false);
     const badClass = { ...legacyCustom, starterClass: 'paladin' };
     expect(validateSaveData(badClass).ok).toBe(false);
+  });
+
+  it('round-trips player world position and facing rotation', () => {
+    const storage = createMemoryStorage();
+    const state = createInitialGameState('Rowan');
+    state.playerX = 12.5;
+    state.playerY = 0.18;
+    state.playerZ = -3.0;
+    state.playerRotY = 1.0;
+
+    const fixedNow = 1766558400000;
+    const saved = saveGame(state, storage, fixedNow);
+    expect(saved.ok).toBe(true);
+
+    const payload = JSON.parse(storage.getItem(SAVE_KEY)!);
+    expect(payload.playerX).toBe(12.5);
+    expect(payload.playerY).toBe(0.18);
+    expect(payload.playerZ).toBe(-3.0);
+    expect(payload.playerRotY).toBe(1.0);
+
+    const loaded = loadGame(storage);
+    expect(loaded.ok).toBe(true);
+    expect(loaded.state.playerX).toBe(12.5);
+    expect(loaded.state.playerY).toBe(0.18);
+    expect(loaded.state.playerZ).toBe(-3.0);
+    expect(loaded.state.playerRotY).toBe(1.0);
+    expect(loaded.state.playerName).toBe('Rowan');
+    expect(loaded.state.location).toBe('Oakhaven Keep');
+  });
+
+  it('falls back to default spawn when position is missing or non-finite, without losing the save', () => {
+    const storage = createMemoryStorage();
+    const state = createInitialGameState('Rowan');
+    state.skills.attack = { level: 22, xp: xpForLevel(22) };
+    saveGame(state, storage);
+
+    // Legacy payload without position fields migrates to defaults
+    const legacy = JSON.parse(storage.getItem(SAVE_KEY)!);
+    delete legacy.playerX;
+    delete legacy.playerY;
+    delete legacy.playerZ;
+    delete legacy.playerRotY;
+    storage.setItem(SAVE_KEY, JSON.stringify(legacy));
+
+    const migrated = loadGame(storage);
+    expect(migrated.ok).toBe(true);
+    expect(migrated.state.playerX).toBe(DEFAULT_PLAYER_SPAWN.x);
+    expect(migrated.state.playerY).toBe(DEFAULT_PLAYER_SPAWN.y);
+    expect(migrated.state.playerZ).toBe(DEFAULT_PLAYER_SPAWN.z);
+    expect(migrated.state.playerRotY).toBe(DEFAULT_PLAYER_SPAWN.rotY);
+    expect(migrated.state.skills.attack.level).toBe(22);
+
+    // Non-finite values coerce to defaults instead of invalidating the save
+    const bad = { ...legacy, playerX: NaN, playerZ: Infinity, playerRotY: 'north' };
+    storage.setItem(SAVE_KEY, JSON.stringify(bad));
+    const coerced = loadGame(storage);
+    expect(coerced.ok).toBe(true);
+    expect(coerced.state.playerX).toBe(DEFAULT_PLAYER_SPAWN.x);
+    expect(coerced.state.playerZ).toBe(DEFAULT_PLAYER_SPAWN.z);
+    expect(coerced.state.playerRotY).toBe(DEFAULT_PLAYER_SPAWN.rotY);
+  });
+
+  it('resolvePlayerSpawn restores a walkable saved position and falls back otherwise', () => {
+    const open = () => true;
+    const blocked = () => false;
+
+    expect(
+      resolvePlayerSpawn({ playerX: 12.5, playerY: 0.5, playerZ: -3.0, playerRotY: 1.0 }, open)
+    ).toEqual({ x: 12.5, y: 0.5, z: -3.0, rotY: 1.0 });
+
+    // Blocked by WorldCollision -> default spawn
+    expect(
+      resolvePlayerSpawn({ playerX: 12.5, playerY: 0.5, playerZ: -3.0, playerRotY: 1.0 }, blocked)
+    ).toEqual(DEFAULT_PLAYER_SPAWN);
+
+    // Non-finite values -> default spawn
+    expect(
+      resolvePlayerSpawn({ playerX: NaN, playerY: 0, playerZ: 4.4, playerRotY: Math.PI }, open)
+    ).toEqual(DEFAULT_PLAYER_SPAWN);
+    expect(
+      resolvePlayerSpawn({ playerX: 0, playerY: 0, playerZ: 4.4, playerRotY: Infinity }, open)
+    ).toEqual(DEFAULT_PLAYER_SPAWN);
+
+    // Missing fields (legacy saves) -> default spawn
+    expect(resolvePlayerSpawn({}, open)).toEqual(DEFAULT_PLAYER_SPAWN);
   });
 });
