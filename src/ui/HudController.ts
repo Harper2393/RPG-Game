@@ -507,7 +507,7 @@ export class HudController {
           const itemId = target.getAttribute('data-id');
           if (itemId) {
             this.engine.buyFromShop(this.selectedShopId, itemId, 1);
-            if (this.isShopModalOpen) this.renderModal();
+            if (this.isShopModalOpen) this.refreshShopLists();
           }
           break;
         }
@@ -515,7 +515,7 @@ export class HudController {
           const idx = Number(target.getAttribute('data-slot'));
           if (Number.isInteger(idx)) {
             this.engine.sellToShop(this.selectedShopId, idx, 1);
-            if (this.isShopModalOpen) this.renderModal();
+            if (this.isShopModalOpen) this.refreshShopLists();
           }
           break;
         }
@@ -798,7 +798,7 @@ export class HudController {
       const sig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.selectedShopId });
       if (sig !== this.lastShopRenderSig) {
         this.lastShopRenderSig = sig;
-        this.renderModal();
+        this.refreshShopLists();
       }
     }
   }
@@ -1305,6 +1305,51 @@ export class HudController {
     }
   }
 
+  // Builds the Buy and Sell list markup for the currently open shop without
+  // touching the shop modal's scroll container (.dialogue-body). Used to refresh
+  // list contents in place while the shop stays open, preserving scroll position.
+  private buildShopLists(): { buyRows: string; sellRows: string } {
+    const state = this.engine.state;
+    const shop = getShopDef(this.selectedShopId) ?? SHOPS_DATA[0];
+    const buyRows = shop.stock
+      .map((entry) => {
+        const def = getItemDef(entry.itemId);
+        if (!def) return '';
+        const price = getShopBuyPrice(shop.id, entry.itemId);
+        return `<button type="button" class="modal-item-card" data-action="buy-item" data-id="${entry.itemId}"><span class="m-name">${escapeHtml(def.name)}</span><span class="m-meta shop-price">Buy ${price}g</span></button>`;
+      })
+      .join('');
+    const sellRows = state.inventory
+      .map((slot, idx) => {
+        if (!slot) return '';
+        const def = getItemDef(slot.itemId);
+        if (!def) return '';
+        const price = getShopSellPrice(shop.id, slot.itemId);
+        if (price <= 0) return '';
+        return `<button type="button" class="modal-item-card" data-action="sell-slot" data-slot="${idx}"><span class="m-name">${escapeHtml(def.name)}${slot.quantity > 1 ? ` ×${slot.quantity}` : ''}</span><span class="m-meta shop-sell">Sell ${price}g</span></button>`;
+      })
+      .filter(Boolean)
+      .join('');
+    return { buyRows, sellRows };
+  }
+
+  // Refreshes only the Buy/Sell grid innerHTML in place. The .dialogue-body
+  // scroll container is never destroyed or repositioned, so scrollTop is
+  // preserved across game ticks and shop state updates on mobile.
+  private refreshShopLists(): void {
+    if (!this.isShopModalOpen) return;
+    const { buyRows, sellRows } = this.buildShopLists();
+    const buyGrid = this.modalHostEl.querySelector(
+      '[data-role="shop-buy-grid"]'
+    ) as HTMLElement | null;
+    const sellGrid = this.modalHostEl.querySelector(
+      '[data-role="shop-sell-grid"]'
+    ) as HTMLElement | null;
+    if (buyGrid) buyGrid.innerHTML = buyRows;
+    if (sellGrid)
+      sellGrid.innerHTML = sellRows || '<span class="inv-detail-desc">No sellable items.</span>';
+  }
+
   private renderModal(): void {
     this.hudRoot.classList.toggle('is-char-create-open', this.isCharacterCreationOpen);
     this.hudRoot.classList.toggle('is-dialogue-open', this.activeDialogue !== null);
@@ -1489,31 +1534,12 @@ export class HudController {
     }
 
     if (this.isShopModalOpen) {
-      const state = this.engine.state;
       const shop = getShopDef(this.selectedShopId) ?? SHOPS_DATA[0];
       const switcher = SHOPS_DATA.map(
         (s) =>
           `<button type="button" class="drawer-chip ${shop.id === s.id ? 'is-active' : ''}" data-action="select-shop" data-id="${s.id}">${escapeHtml(s.ownerName)}</button>`
       ).join('');
-      const buyRows = shop.stock
-        .map((entry) => {
-          const def = getItemDef(entry.itemId);
-          if (!def) return '';
-          const price = getShopBuyPrice(shop.id, entry.itemId);
-          return `<button type="button" class="modal-item-card" data-action="buy-item" data-id="${entry.itemId}"><span class="m-name">${escapeHtml(def.name)}</span><span class="m-meta shop-price">Buy ${price}g</span></button>`;
-        })
-        .join('');
-      const sellRows = state.inventory
-        .map((slot, idx) => {
-          if (!slot) return '';
-          const def = getItemDef(slot.itemId);
-          if (!def) return '';
-          const price = getShopSellPrice(shop.id, slot.itemId);
-          if (price <= 0) return '';
-          return `<button type="button" class="modal-item-card" data-action="sell-slot" data-slot="${idx}"><span class="m-name">${escapeHtml(def.name)}${slot.quantity > 1 ? ` ×${slot.quantity}` : ''}</span><span class="m-meta shop-sell">Sell ${price}g</span></button>`;
-        })
-        .filter(Boolean)
-        .join('');
+      const { buyRows, sellRows } = this.buildShopLists();
       const _prevShopScroll = (this.modalHostEl.querySelector('.dialogue-body') as HTMLElement | null)?.scrollTop ?? 0;
       this.modalHostEl.innerHTML = `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(shop.name)}">
