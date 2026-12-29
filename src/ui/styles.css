@@ -268,7 +268,7 @@ button.btn-danger {
   font-size: 9.5px;
   color: rgba(244, 232, 210, 0.92);
   white-space: nowrap;
-  max-width: 240px;
+  max-width: min(240px, 44vw);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -284,7 +284,7 @@ button.btn-danger {
 }
 
 .enemy-hud-card {
-  width: 216px;
+  width: min(216px, 26dvw);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -394,7 +394,7 @@ button.btn-danger {
 }
 
 .chat-panel {
-  width: 252px;
+  width: min(252px, 34dvw);
   background: rgba(16, 13, 18, 0.58);
   border: 1px solid rgba(184, 140, 70, 0.42);
   border-radius: 6px;
@@ -556,8 +556,8 @@ button.btn-danger {
 }
 
 .right-drawer {
-  width: 242px;
-  max-height: calc(100vh - 54px);
+  width: min(242px, 30dvw);
+  max-height: calc(100dvh - 54px);
   background: rgba(18, 14, 21, 0.86);
   border: 1px solid var(--border-brass);
   border-radius: 8px;
@@ -1645,13 +1645,71 @@ button.btn-danger {
   }
 }
 
+/* Responsive HUD: narrow landscape phones — compress rails so nothing overlaps */
+@media (max-width: 700px) {
+  .hud-top-left,
+  .hud-top-center,
+  .hud-zoom-bar,
+  .hud-bottom-left,
+  .hud-right-dock {
+    left: max(6px, env(safe-area-inset-left));
+    right: max(6px, env(safe-area-inset-right));
+    top: max(6px, env(safe-area-inset-top));
+    bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .hud-right-dock {
+    top: max(32px, calc(env(safe-area-inset-top) + 26px));
+  }
+  .right-rail {
+    width: 36px;
+    padding: 3px 1px;
+    gap: 3px;
+  }
+  .rail-tab-btn {
+    width: 32px;
+    height: 34px;
+    font-size: 11px;
+  }
+  .right-drawer {
+    width: min(210px, 38dvw);
+  }
+  .chat-panel {
+    width: min(210px, 42dvw);
+  }
+  .enemy-hud-card {
+    width: min(196px, 50dvw);
+  }
+  .hud-zoom-bar .zoom-slider {
+    width: 56px;
+  }
+}
+
+/* Tablet & desktop — let panels breathe on wide screens */
+@media (min-width: 1100px) {
+  .right-drawer {
+    width: min(300px, 20dvw);
+  }
+  .hud-zoom-bar .zoom-slider {
+    width: 110px;
+  }
+  .hud-top-left,
+  .hud-bottom-left,
+  .hud-zoom-bar,
+  .hud-right-dock {
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    top: max(12px, env(safe-area-inset-top));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
 /* =========================================================================
    OSRS Clickable Skill Guide Modal
    ========================================================================= */
 .skill-guide-panel {
   max-width: 620px;
-  width: 94%;
-  max-height: 85vh;
+  width: min(94%, 92dvw);
+  max-height: 85dvh;
   display: flex;
   flex-direction: column;
   background: rgba(22, 17, 24, 0.98);

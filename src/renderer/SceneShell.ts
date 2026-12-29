@@ -768,6 +768,7 @@ export class SceneShell {
   private animTime = 0;
   private lastEventId = 0;
   private resizeObserver: ResizeObserver | null = null;
+  private windowResizeHandler: (() => void) | null = null;
 
   constructor(
     container: HTMLElement,
@@ -926,6 +927,15 @@ export class SceneShell {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.container);
+    }
+
+    // Window resize / orientationchange also drive the canvas + camera aspect so
+    // the 3D canvas stays edge-to-edge on Chrome, Firefox, Safari and mobile
+    // tablets/desktops when the view or device orientation changes.
+    if (typeof window !== 'undefined') {
+      this.windowResizeHandler = () => this.resize();
+      window.addEventListener('resize', this.windowResizeHandler);
+      window.addEventListener('orientationchange', this.windowResizeHandler);
     }
 
     this.initContextMenu();
@@ -7081,7 +7091,13 @@ export class SceneShell {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     if (this.renderer) {
-      this.renderer.setSize(width, height, false);
+      try {
+        // Cap DPR at 2 so Retina/iPad displays don't crush mobile/tablet GPU fill rate.
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer.setSize(width, height, false);
+      } catch {
+        // Ignore renderer resize errors in mock/context-lost environments
+      }
     }
     if (this.composer) {
       try {
@@ -7096,6 +7112,11 @@ export class SceneShell {
   }
 
   public dispose(): void {
+    if (this.windowResizeHandler && typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.windowResizeHandler);
+      window.removeEventListener('orientationchange', this.windowResizeHandler);
+      this.windowResizeHandler = null;
+    }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.hitsplatMgr.dispose();

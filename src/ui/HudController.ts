@@ -368,7 +368,7 @@ export class HudController {
             </svg>
             <h2 class="rotate-title">Rotate Device</h2>
             <p class="rotate-text">
-              Eldoria: Keep of Oakhaven is designed for landscape play (844×390). Please rotate your device horizontally to continue.
+              Eldoria: Keep of Oakhaven is designed for landscape play. Please rotate your device horizontally to continue.
             </p>
           </div>
         </div>
