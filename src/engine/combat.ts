@@ -270,8 +270,8 @@ export function disengagePlayerCombat(state: GameState, options: DisengageOption
       we.currentHp = enemyHp;
     }
 
-    if (spawnId && enemyHp > 0 && state.worldEnemies[enemyId]) {
-      state.worldEnemies[enemyId].currentHp = enemyHp;
+    if (spawnId && enemyHp > 0 && state.worldEnemies[key]) {
+      state.worldEnemies[key].currentHp = enemyHp;
     }
 
     if (options.keepAggro && we.currentHp > 0) {
@@ -322,7 +322,7 @@ export function setEnemyPursuitState(
   }
   let we = state.worldEnemies[key];
   if (!we) {
-    const baseHp = state.worldEnemies[enemyId]?.currentHp;
+    const baseHp = state.worldEnemies[key]?.currentHp;
     const maxHp = enemy?.maxHp ?? 10;
     const initialHp =
       baseHp !== undefined && baseHp > 0 && baseHp < maxHp ? baseHp : maxHp;
@@ -857,9 +857,6 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
       if (state.worldEnemies[key]) {
         state.worldEnemies[key].currentHp = state.combat!.enemyHp;
       }
-      if (state.worldEnemies[state.combat!.enemyId]) {
-        state.worldEnemies[state.combat!.enemyId].currentHp = state.combat!.enemyHp;
-      }
     }
     state.stats.totalDamageDealt += damage;
     logEvent(
@@ -994,10 +991,6 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
         if (state.worldEnemies[key]) {
           state.worldEnemies[key].currentHp = enemy.maxHp;
           state.worldEnemies[key].inCombat = true;
-        }
-        if (state.worldEnemies[enemy.id]) {
-          state.worldEnemies[enemy.id].currentHp = enemy.maxHp;
-          state.worldEnemies[enemy.id].inCombat = true;
         }
       }
       state.combat.playerCooldownTicks = 1;

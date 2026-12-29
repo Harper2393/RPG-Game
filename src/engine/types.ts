@@ -163,6 +163,10 @@ export interface GroundLootItem {
   quantity: number;
   enemyId?: string;
   spawnedAtTick: number;
+  /** World X where the loot dropped (the enemy's death position), when known. */
+  x?: number;
+  /** World Z where the loot dropped (the enemy's death position), when known. */
+  z?: number;
 }
 
 export interface EnemyDef {
