@@ -660,6 +660,11 @@ interface WorldMonsterInstance {
   curZ: number;
   aiState: 'idle' | 'chasing' | 'returning';
   leashRadius: number;
+  /** Last chosen steer side (-1 = left, 0 = none, +1 = right). Kept while valid so avoidance
+   *  steers smoothly around a collider instead of oscillating side to side each frame. */
+  steerSide: number;
+  /** Consecutive render frames with no forward progress; used to trigger unstuck nudges. */
+  stuckTicks: number;
   /** Seconds remaining until this dead monster respawns at home (-1 when not pending). */
   respawnTimer: number;
 }
@@ -5101,6 +5106,8 @@ export class SceneShell {
         curZ: spawn.z,
         aiState: 'idle',
         leashRadius: 10.0,
+        steerSide: 0,
+        stuckTicks: 0,
         respawnTimer: -1
       };
       this.monsters.push(inst);
@@ -7312,13 +7319,22 @@ export class SceneShell {
             const step = Math.min(distToPlayer - 1.4, chaseSpeed * dt);
             const wantX = m.curX + (dx / distToPlayer) * step;
             const wantZ = m.curZ + (dz / distToPlayer) * step;
-            const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
+            const prevX = m.curX;
+            const prevZ = m.curZ;
+            const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, step);
 
             m.curX = res.x;
             m.curZ = res.z;
             m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-            m.rig.root.rotation.y = Math.atan2(dx, dz);
-            m.movePhase += dt * (chaseSpeed * 2.8);
+            // Face the actual movement direction when sliding around an obstacle,
+            // otherwise keep facing the player.
+            const moveDx = res.x - prevX;
+            const moveDz = res.z - prevZ;
+            m.rig.root.rotation.y =
+              Math.hypot(moveDx, moveDz) > 1e-4 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
+            if (Math.hypot(moveDx, moveDz) > 1e-4) {
+              m.movePhase += dt * (chaseSpeed * 2.8);
+            }
           } else {
             // Reached attack range: face player, stationary attack stance
             m.rig.root.rotation.y = Math.atan2(dx, dz);
@@ -7340,13 +7356,20 @@ export class SceneShell {
           const step = Math.min(distToHome, returnSpeed * dt);
           const wantX = m.curX + (dx / distToHome) * step;
           const wantZ = m.curZ + (dz / distToHome) * step;
-          const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
+          const prevX = m.curX;
+          const prevZ = m.curZ;
+          const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, step);
 
           m.curX = res.x;
           m.curZ = res.z;
           m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-          m.rig.root.rotation.y = Math.atan2(dx, dz);
-          m.movePhase += dt * (returnSpeed * 2.5);
+          const moveDx = res.x - prevX;
+          const moveDz = res.z - prevZ;
+          m.rig.root.rotation.y =
+            Math.hypot(moveDx, moveDz) > 1e-4 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
+          if (Math.hypot(moveDx, moveDz) > 1e-4) {
+            m.movePhase += dt * (returnSpeed * 2.5);
+          }
         }
       } else {
         // Proximity aggro ONLY for explicitly aggressive enemies during active gameplay
@@ -7372,12 +7395,16 @@ export class SceneShell {
         const wantZ = m.homeZ + Math.sin(ang * 0.9) * (m.radius * 0.72);
         const lookX = m.homeX + Math.cos(ang + 0.08) * m.radius;
         const lookZ = m.homeZ + Math.sin((ang + 0.08) * 0.9) * (m.radius * 0.72);
-        const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
+        const prevX = m.curX;
+        const prevZ = m.curZ;
+        const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, m.speed * dt);
         m.curX = res.x;
         m.curZ = res.z;
         m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
         m.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
-        m.movePhase += dt * (m.speed * 7.5);
+        if (Math.hypot(res.x - prevX, res.z - prevZ) > 1e-4) {
+          m.movePhase += dt * (m.speed * 7.5);
+        }
       }
 
       const isMoving =
@@ -7623,6 +7650,128 @@ export class SceneShell {
         }
       }
     }
+  }
+
+  /**
+   * Lightweight sliding obstacle avoidance for roaming monsters.
+   *
+   * Checks the path ahead along the enemy's movement vector through
+   * WorldCollision (which already slides along wall surfaces). When a
+   * collider blocks the way, the enemy steers smoothly left or right
+   * around it by probing lateral waypoints and re-resolving movement,
+   * keeping the previously chosen steer side while it remains valid so
+   * the path does not jitter side to side. If the enemy is completely
+   * stuck (boxed in by colliders), it nudges itself free with small probe
+   * moves in a few directions. Only a handful of resolveMovement probes
+   * run, and only when the direct path is blocked, so mobile FPS is not
+   * hurt.
+   */
+  private resolveMonsterMovement(
+    m: WorldMonsterInstance,
+    wantX: number,
+    wantZ: number,
+    actorRadius: number,
+    maxStep: number
+  ): { x: number; z: number } {
+    const curX = m.curX;
+    const curZ = m.curZ;
+    const totalDx = wantX - curX;
+    const totalDz = wantZ - curZ;
+    const dist = Math.hypot(totalDx, totalDz);
+    if (dist < 1e-4) {
+      return { x: curX, z: curZ };
+    }
+
+    const dirX = totalDx / dist;
+    const dirZ = totalDz / dist;
+
+    // 1. Direct movement vector (WorldCollision slides along wall surfaces).
+    const direct = this.worldCollision.resolveMovement(curX, curZ, wantX, wantZ, actorRadius);
+    if (!direct.blocked) {
+      m.steerSide = 0;
+      m.stuckTicks = 0;
+      return { x: direct.x, z: direct.z };
+    }
+
+    // 2. Direct path blocked: steer left or right around the blocker.
+    //    Prefer the previously chosen side so the steer stays smooth.
+    //    Sidestep distances scale with this frame's movement step so slow
+    //    creatures slide at a comparable pace and fast ones don't leap sideways.
+    const perpX = -dirZ;
+    const perpZ = dirX;
+    const steerCap = Math.max(0.05, maxStep);
+    const sides = m.steerSide !== 0 ? [m.steerSide, -m.steerSide] : [-1, 1];
+    let steerX = curX;
+    let steerZ = curZ;
+    let chosenSide = 0;
+    const minLateral = Math.max(0.08, steerCap * 0.3);
+
+    for (const side of sides) {
+      for (const steerDist of [steerCap, steerCap * 2, steerCap * 3]) {
+        const probeX = curX + side * perpX * steerDist;
+        const probeZ = curZ + side * perpZ * steerDist;
+        const res = this.worldCollision.resolveMovement(curX, curZ, probeX, probeZ, actorRadius);
+        const moved = Math.hypot(res.x - curX, res.z - curZ) > 1e-4;
+        const lateral = (res.x - curX) * perpX + (res.z - curZ) * perpZ;
+        const forward = (res.x - curX) * dirX + (res.z - curZ) * dirZ;
+        // Accept a slide that moves the enemy sideways around the collider
+        // without driving it straight back into the blocker.
+        if (moved && lateral > minLateral && forward > -steerCap * 1.5) {
+          steerX = res.x;
+          steerZ = res.z;
+          chosenSide = side;
+          break;
+        }
+      }
+      if (chosenSide !== 0) break;
+    }
+
+    if (chosenSide !== 0) {
+      m.steerSide = chosenSide;
+      m.stuckTicks = 0;
+      return { x: steerX, z: steerZ };
+    }
+
+    // 3. Completely stuck: nudge free with small probe moves in several directions.
+    m.stuckTicks += 1;
+    const nudge = this.nudgeFree(curX, curZ, actorRadius, dirX, dirZ);
+    if (nudge) {
+      m.steerSide = 0;
+      return { x: nudge.x, z: nudge.z };
+    }
+
+    // Hold position: do not tunnel through colliders or jitter in place.
+    return { x: curX, z: curZ };
+  }
+
+  /**
+   * Tries small probe moves in several directions to free a stuck enemy.
+   * Returns the first walkable offset, or null when the enemy is boxed in.
+   */
+  private nudgeFree(
+    x: number,
+    z: number,
+    actorRadius: number,
+    dirX: number,
+    dirZ: number
+  ): { x: number; z: number } | null {
+    const dirs: [number, number][] = [
+      [dirX, dirZ],
+      [-dirX, -dirZ],
+      [-dirZ, dirX],
+      [dirZ, -dirX]
+    ];
+    for (const [dx, dz] of dirs) {
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-4) continue;
+      const probeX = x + (dx / len) * 0.45;
+      const probeZ = z + (dz / len) * 0.45;
+      const res = this.worldCollision.resolveMovement(x, z, probeX, probeZ, actorRadius);
+      if (Math.hypot(res.x - x, res.z - z) > 1e-4) {
+        return { x: res.x, z: res.z };
+      }
+    }
+    return null;
   }
 
   public resize(): void {
