@@ -372,6 +372,172 @@ describe('shared audio graph (AudioEngine)', () => {
   });
 });
 
+describe('medieval instruments & polyphony', () => {
+  beforeEach(() => {
+    installFake({ startRunning: true });
+    // Deterministic scheduler: tests drive tick() manually instead of relying on
+    // rAF firing in jsdom.
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => 0);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    AudioEngine.resetForTests();
+  });
+
+  it('layers flute, harp, and bass into a polyphonic oakhaven chord at loop start', () => {
+    const music = fakeMusic(false);
+    music.setZone('oakhaven');
+    music.setEnabled(true);
+    void flush();
+    const ctx = sharedContext();
+
+    // Flute lead: sine at C4 (261.63 Hz), breath-vibrato LFO at 5 Hz.
+    const flute = ctx.oscillators.find(
+      (o) =>
+        o.type === 'sine' &&
+        !isLfo(o) &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 261.63) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(flute).toBeDefined();
+    expect(
+      ctx.oscillators.some(isLfo),
+      'expected a 5 Hz flute vibrato LFO to be running',
+    ).toBe(true);
+
+    // Harp: layered plucked triangle/sawtooth at C4 (261.63 Hz).
+    const harp = ctx.oscillators.find(
+      (o) =>
+        (o.type === 'triangle' || o.type === 'sawtooth') &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 261.63) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(harp).toBeDefined();
+
+    // Bass drone: sine at C3 (130.81 Hz).
+    const bass = ctx.oscillators.find(
+      (o) =>
+        o.type === 'sine' &&
+        !isLfo(o) &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 130.81) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(bass).toBeDefined();
+
+    // Three distinct voices fired at the same beat -> polyphony.
+    expect([flute, harp, bass].every(Boolean)).toBe(true);
+  });
+
+  it('wilderness uses a heroic horn lead over brisk lute', () => {
+    const music = fakeMusic(false);
+    music.setZone('wilderness');
+    music.setEnabled(true);
+    void flush();
+    const ctx = sharedContext();
+
+    // Horn lead: layered sawtooth + square at D4 (293.66 Hz).
+    const horn = ctx.oscillators.some(
+      (o) =>
+        (o.type === 'sawtooth' || o.type === 'square') &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 293.66) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(horn).toBe(true);
+
+    // Lute: plucked triangle/sawtooth at D4 (293.66 Hz).
+    const lute = ctx.oscillators.some(
+      (o) =>
+        (o.type === 'triangle' || o.type === 'sawtooth') &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 293.66) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(lute).toBe(true);
+  });
+
+  it('combat plays a minor-key sawtooth ostinato with hand-drum pulses', () => {
+    const music = fakeMusic(false);
+    music.setZone('combat');
+    music.setEnabled(true);
+    void flush();
+    const ctx = sharedContext();
+
+    // Combat ostinato: sawtooth stab at D4 (293.66 Hz).
+    const stab = ctx.oscillators.some(
+      (o) =>
+        o.type === 'sawtooth' &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 293.66) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(stab).toBe(true);
+
+    // Hand-drum pulse: low sine at C2 (65.41 Hz).
+    const drum = ctx.oscillators.some(
+      (o) =>
+        o.type === 'sine' &&
+        !isLfo(o) &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 65.41) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(drum).toBe(true);
+  });
+
+  it('dawnport plays jaunty whistle over strumming lute', () => {
+    const music = fakeMusic(false);
+    music.setZone('dawnport');
+    music.setEnabled(true);
+    void flush();
+    const ctx = sharedContext();
+
+    // Whistle/flute: sine at G4 (392.00 Hz).
+    const whistle = ctx.oscillators.some(
+      (o) =>
+        o.type === 'sine' &&
+        !isLfo(o) &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 392.00) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(whistle).toBe(true);
+
+    // Lute: plucked at G4 (392.00 Hz).
+    const lute = ctx.oscillators.some(
+      (o) =>
+        (o.type === 'triangle' || o.type === 'sawtooth') &&
+        Math.abs(o.frequency.valueAt(o.startedAt!) - 392.00) < 0.01 &&
+        (o.startedAt ?? 0) < 0.5,
+    );
+    expect(lute).toBe(true);
+  });
+
+  it('keeps every scheduled note reaching the destination after zone crossfades', async () => {
+    const music = fakeMusic(false);
+    music.setZone('oakhaven');
+    music.setEnabled(true);
+    await flush();
+    const ctx = sharedContext();
+
+    // Run past the 1.4s startup crossfade so theme gain is at full volume.
+    for (let i = 0; i < 16; i++) advanceAndTick(ctx, music, 0.1);
+    expect(ctx.currentTime).toBeGreaterThan(1.4);
+
+    const before = ctx.oscillators.length;
+    for (let i = 0; i < 20; i++) advanceAndTick(ctx, music, 0.1);
+    expect(ctx.oscillators.length).toBeGreaterThan(before);
+
+    // Every non-LFO oscillator created after the crossfade must reach the
+    // destination with a non-zero gain shortly after it starts.
+    const crossfadeStart = ctx.currentTime - 2.0;
+    for (const osc of ctx.oscillators) {
+      if (osc.startedAt === null || isLfo(osc)) continue;
+      if (osc.startedAt < crossfadeStart) continue;
+      expect(maxGainToDestination(osc, ctx.destination, osc.startedAt + 0.02)).toBeGreaterThan(
+        1e-4,
+      );
+    }
+  });
+});
+
 describe('HUD wiring', () => {
   beforeEach(() => {
     installFake({ startRunning: false });
