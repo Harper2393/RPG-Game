@@ -69,19 +69,18 @@ describe('MusicPlayer: zone theme tempo (~45% faster playback)', () => {
     combat: 140
   };
 
-  it('raises every zone theme BPM by ~45% for a lively, natural pace', () => {
+  it('sets every zone theme BPM to a lively 115-130 pace', () => {
     const expected: Record<MusicZone, number> = {
-      oakhaven: 93,     // 64 × 1.45 ≈ 92.8
-      wilderness: 145,  // 100 × 1.45
-      dawnport: 104,    // 72 × 1.45 ≈ 104.4
-      combat: 203       // 140 × 1.45
+      oakhaven: 120,
+      wilderness: 120,
+      dawnport: 120,
+      combat: 120
     };
 
     for (const zone of Object.keys(expected) as MusicZone[]) {
       expect(THEMES[zone].bpm).toBe(expected[zone]);
-      const ratio = THEMES[zone].bpm / PREVIOUS_BPM[zone];
-      expect(ratio).toBeGreaterThan(1.43);
-      expect(ratio).toBeLessThan(1.47);
+      expect(THEMES[zone].bpm).toBeGreaterThanOrEqual(115);
+      expect(THEMES[zone].bpm).toBeLessThanOrEqual(130);
     }
   });
 
