@@ -593,12 +593,12 @@ const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
 
 /**
  * Level-scaled respawn timers (seconds):
- *   low-level  ~10-15s, mid-level ~25-40s, higher-level ~45-60s.
+ *   low-level  ~15s (25 ticks), mid-level ~30s, higher-level ~50s.
  * Defeated monsters respawn at their home coordinates after this delay,
  * never where they died.
  */
 function respawnSecondsForLevel(combatLevel: number): number {
-  if (combatLevel < 10) return 12;
+  if (combatLevel < 10) return 15;
   if (combatLevel < 25) return 32;
   return 52;
 }
@@ -665,6 +665,13 @@ interface WorldMonsterInstance {
   curZ: number;
   aiState: 'idle' | 'chasing' | 'returning';
   leashRadius: number;
+  /** Spawn generation, incremented on every respawn so the instance identity
+   *  changes between lives. Stale combat-target / aggro / retaliation
+   *  references from a previous life can never match the new one. */
+  spawnGeneration: number;
+  /** Unique instance id for this life; equals spawnId for the first life and
+   *  `${spawnId}:gen<N>` after each respawn. */
+  instanceId: string;
   /** Last chosen steer side (-1 = left, 0 = none, +1 = right). Kept while valid so avoidance
    *  steers smoothly around a collider instead of oscillating side to side each frame. */
   steerSide: number;
@@ -5113,7 +5120,10 @@ export class SceneShell {
         leashRadius: 10.0,
         steerSide: 0,
         stuckTicks: 0,
-        respawnTimer: -1
+        respawnTimer: -1,
+        // First life: instance id is the stable spawn id, generation 0.
+        spawnGeneration: 0,
+        instanceId: spawn.spawnId
       };
       this.monsters.push(inst);
       this.monsterMap.set(spawn.spawnId, inst);
@@ -6394,6 +6404,11 @@ export class SceneShell {
   private resurrectMonster(m: WorldMonsterInstance): void {
     m.isDead = false;
     m.respawnTimer = -1;
+    // New life: fresh instance identity so stale references from the previous
+    // life (combat target, pending target, aggro, retaliation timers) can
+    // never match this respawned instance.
+    m.spawnGeneration += 1;
+    m.instanceId = `${m.spawnId}:gen${m.spawnGeneration}`;
     m.curX = m.homeX;
     m.curZ = m.homeZ;
     m.aiState = 'idle';
@@ -6589,6 +6604,10 @@ export class SceneShell {
   public syncState(state: GameState): void {
     this.currentCombatStyle = state.combatStyle;
     this.playerCombatLevel = calculateCombatLevel(state.skills);
+    // Always record the latest state: resurrectMonster uses it to wipe
+    // world-enemy aggro/combat state even when syncState arrives with no
+    // active combat task (immediately after an enemy death).
+    this.gameState = state;
     if (state.appearance) {
       applyPlayerAppearance(this.playerRig, state.appearance);
     }
@@ -6615,8 +6634,6 @@ export class SceneShell {
         target = this.monsters.find((m) => m.enemyId === task.enemyId && !m.isDead) ?? null;
         this.targetedSpawnId = target?.spawnId ?? null;
       }
-
-      this.gameState = state;
 
       const enemyHp = state.combat?.enemyHp ?? 0;
       const isDeadNow = enemyHp <= 0;

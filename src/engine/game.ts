@@ -617,6 +617,39 @@ export class GameEngine {
     this.enemyPositions.delete(spawnId);
   }
 
+  /**
+   * Spawn-generation counter per enemy spawn id, incremented every time an
+   * enemy respawns. A respawned enemy is a new instance: its generation
+   * changes so stale combat-target, aggro, last-attacker, or retaliation
+   * references from its previous life can never match it.
+   */
+  private enemySpawnGenerations = new Map<string, number>();
+
+  /** Current spawn generation for an enemy spawn id (0 = first life). */
+  public getEnemySpawnGeneration(spawnId: string): number {
+    return this.enemySpawnGenerations.get(spawnId) ?? 0;
+  }
+
+  /**
+   * Advances an enemy to its next life at the end of its respawn timer:
+   * increments its spawn generation, restores full HP, and wipes all
+   * combat/aggro state (aggroTarget, lastAttacker, timers) so it respawns
+   * passive unless its static creature definition is aggressive.
+   */
+  public respawnEnemy(spawnId: string): void {
+    const gen = (this.enemySpawnGenerations.get(spawnId) ?? 0) + 1;
+    this.enemySpawnGenerations.set(spawnId, gen);
+    const state = this.state;
+    if (!state.worldEnemies) return;
+    const we = state.worldEnemies[spawnId];
+    if (!we) return;
+    we.currentHp = we.maxHp;
+    we.inCombat = false;
+    we.aggroed = false;
+    we.inAttackRange = false;
+    we.attackCooldownTicks = undefined;
+  }
+
   drop(slotIndex: number, quantity?: number) {
     const res = dropItemFromSlot(this.state.inventory, slotIndex, quantity);
     if (res.ok && res.dropped) {
