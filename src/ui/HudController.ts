@@ -1,6 +1,6 @@
 import { soundEffects } from '../audio/SoundEffects';
 import { MusicPlayer, detectMusicZone } from '../audio/MusicPlayer';import { getEnemyDef } from '../data/enemiesData';
-import { SHOPS_DATA, getShopDef } from '../data/shopsData';
+import { getShopDef } from '../data/shopsData';
 import {
   COOKING_RECIPES_DATA,
   CRAFTING_RECIPES_DATA,
@@ -211,7 +211,11 @@ export class HudController {
   private isRunEnabled = true;
   private currentZoomDistance = ZOOM_DEFAULT;
 
-  private selectedShopId: string = SHOPS_DATA[0].id;
+  // The merchant whose shop is open. It is set only from the world interaction
+  // the player physically used (a specific stall/shopkeeper), and there is no
+  // UI or state path that can switch it to another shop. Shops are therefore
+  // always scoped to the merchant visited.
+  private activeShopId: string | null = null;
   private selectedInventorySlot: number | null = null;
   private activeDialogue: DialogueView | null = null;
   private activeStationModal: ArtisanSubTab | null = null;
@@ -559,26 +563,20 @@ export class HudController {
           }
           break;
         }
-        case 'select-shop': {
-          const shopId = target.getAttribute('data-id');
-          if (shopId) {
-            this.selectedShopId = shopId;
-            this.renderModal();
-          }
-          break;
-        }
         case 'buy-item': {
           const itemId = target.getAttribute('data-id');
-          if (itemId) {
-            this.engine.buyFromShop(this.selectedShopId, itemId, 1);
+          const shopId = this.activeShopId;
+          if (itemId && shopId) {
+            this.engine.buyFromShop(shopId, itemId, 1);
             if (this.isShopModalOpen) this.refreshShopLists();
           }
           break;
         }
         case 'sell-slot': {
           const idx = Number(target.getAttribute('data-slot'));
-          if (Number.isInteger(idx)) {
-            this.engine.sellToShop(this.selectedShopId, idx, 1);
+          const shopId = this.activeShopId;
+          if (Number.isInteger(idx) && shopId) {
+            this.engine.sellToShop(shopId, idx, 1);
             if (this.isShopModalOpen) this.refreshShopLists();
           }
           break;
@@ -1386,7 +1384,7 @@ export class HudController {
     this.musicPlayer.updateZone(state);
     this.renderLiveUpdate();
     if (this.isShopModalOpen) {
-      const sig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.selectedShopId });
+      const sig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.activeShopId });
       if (sig !== this.lastShopRenderSig) {
         this.lastShopRenderSig = sig;
         this.refreshShopLists();
@@ -1902,7 +1900,8 @@ export class HudController {
   // list contents in place while the shop stays open, preserving scroll position.
   private buildShopLists(): { buyRows: string; sellRows: string } {
     const state = this.engine.state;
-    const shop = getShopDef(this.selectedShopId) ?? SHOPS_DATA[0];
+    const shop = this.activeShopId ? getShopDef(this.activeShopId) : undefined;
+    if (!shop) return { buyRows: '', sellRows: '' };
     const buyRows = shop.stock
       .map((entry) => {
         const def = getItemDef(entry.itemId);
@@ -2171,11 +2170,16 @@ export class HudController {
     }
 
     if (this.isShopModalOpen) {
-      const shop = getShopDef(this.selectedShopId) ?? SHOPS_DATA[0];
-      const switcher = SHOPS_DATA.map(
-        (s) =>
-          `<button type="button" class="drawer-chip ${shop.id === s.id ? 'is-active' : ''}" data-action="select-shop" data-id="${s.id}">${escapeHtml(s.ownerName)}</button>`
-      ).join('');
+      const shop = this.activeShopId ? getShopDef(this.activeShopId) : undefined;
+      if (!shop) {
+        // No valid merchant binding: never render another shop's inventory.
+        this.lastShopRenderSig = JSON.stringify({
+          inv: this.engine.state.inventory,
+          shop: this.activeShopId
+        });
+        this.modalHostEl.innerHTML = '';
+        return;
+      }
       const { buyRows, sellRows } = this.buildShopLists();
       const _prevShopScroll = (this.modalHostEl.querySelector('.dialogue-body') as HTMLElement | null)?.scrollTop ?? 0;
       this.modalHostEl.innerHTML = `
@@ -2186,7 +2190,7 @@ export class HudController {
               <button type="button" class="btn-util" data-action="close-modal">Close</button>
             </div>
             <div class="dialogue-body">
-              <div class="modal-subtabs">${switcher}</div>
+              <div class="shop-merchant">Merchant: ${escapeHtml(shop.ownerName)}</div>
               <div class="section-cap">Buy</div>
               <div class="modal-item-grid" data-role="shop-buy-grid">${buyRows}</div>
               <div class="section-cap">Sell</div>
@@ -2488,6 +2492,11 @@ export class HudController {
   }
 
   public openTownShop(shopId: string): void {
+    const shop = getShopDef(shopId);
+    if (!shop) {
+      // Unknown shop id: never fall back to another merchant's shop.
+      return;
+    }
     const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
     this.activeDialogue = null;
     this.activeStationModal = null;
@@ -2495,8 +2504,8 @@ export class HudController {
     this.isCharacterCreationOpen = false;
     this.charCreateNote = '';
     this.isShopModalOpen = true;
-    this.selectedShopId = shopId;
-    this.lastShopRenderSig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.selectedShopId });
+    this.activeShopId = shop.id;
+    this.lastShopRenderSig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.activeShopId });
     this.renderModal();
     if (hadFocus) this.onCameraFocusChange?.('gameplay');
   }
