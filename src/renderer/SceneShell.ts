@@ -6592,10 +6592,12 @@ export class SceneShell {
       const enemy = getEnemyDef(task.enemyId);
       label = enemy ? `Combat: ${enemy.name}` : 'Combat';
 
-      // Bind to matching monster spawn if not already targeted
+      // Bind to matching monster spawn if not already targeted. Never bind to
+      // a dead or respawning monster, so targetedSpawnId never points at a
+      // slain enemy.
       let target = this.getTargetedMonster();
-      if (!target || target.enemyId !== task.enemyId) {
-        target = this.monsters.find((m) => m.enemyId === task.enemyId) ?? null;
+      if (!target || target.enemyId !== task.enemyId || target.isDead) {
+        target = this.monsters.find((m) => m.enemyId === task.enemyId && !m.isDead) ?? null;
         this.targetedSpawnId = target?.spawnId ?? null;
       }
 
@@ -6637,6 +6639,11 @@ export class SceneShell {
           target.aiState = 'idle';
           if (target.rig.root.visible) target.rig.root.visible = false;
           this.targetRing.visible = false;
+          // Never leave a slain enemy as the active combat target.
+          if (this.targetedSpawnId === target.spawnId) {
+            this.targetedSpawnId = null;
+            this.pendingTargetSpawnId = null;
+          }
         } else {
           target.aiState = isAggroed ? 'chasing' : 'idle';
           target.rig.root.visible = true;
@@ -6790,6 +6797,14 @@ export class SceneShell {
     }
   }
 
+  /** True when the target is within actual 3D melee range of the player. */
+  private targetWithinMeleeRange(target: WorldMonsterInstance): boolean {
+    const p = this.playerGroup.position;
+    const t = target.rig.root.position;
+    const dist = Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z);
+    return dist <= getWeaponRangeForStyle(this.currentCombatStyle);
+  }
+
   private handleGameEvent(evt: GameEvent, state: GameState): void {
     const weaponKind = getWeaponAnimKind(state.equipment);
     const isRanged =
@@ -6806,6 +6821,12 @@ export class SceneShell {
       const hitMatch = evt.message.match(/You hit (.+?) for (\d+)/);
       if (hitMatch) {
         const dmg = Number(hitMatch[2]);
+        // Never present a melee hit against a target outside actual melee
+        // range (e.g. a fresh chicken 15 tiles away). Ranged/magic projectiles
+        // use their own longer ranges and are not gated here.
+        if (!isRanged && !isMagic && (!target || !this.targetWithinMeleeRange(target))) {
+          return;
+        }
         this.playerAttackPulse = 1.0;
         this.hitsplatMgr.spawnHitsplat(targetPos, dmg, true);
         if (isRanged) {
@@ -6846,8 +6867,14 @@ export class SceneShell {
           this.monsters.find((m) => m.aiState === 'chasing' && m.name === attackerName) ??
           null;
         if (attacker) {
-          attacker.attackPulse = 1.0;
           const def = getEnemyDef(attacker.enemyId);
+          const isEnemyMelee =
+            def?.attackCategory !== 'ranged' && def?.attackCategory !== 'magic';
+          // Never present an enemy melee hit from outside actual melee range.
+          if (isEnemyMelee && !this.targetWithinMeleeRange(attacker)) {
+            return;
+          }
+          attacker.attackPulse = 1.0;
           if (def?.attackCategory === 'ranged') {
             this.spawnProjectile('arrow', attacker.rig.root.position, this.playerGroup.position);
           } else if (def?.attackCategory === 'magic') {
@@ -7255,6 +7282,12 @@ export class SceneShell {
       if (m.isDead) {
         m.aiState = 'idle';
         if (m.rig.root.visible) m.rig.root.visible = false;
+        // Never leave a dead/respawning monster as the active combat target.
+        if (this.targetedSpawnId === m.spawnId) {
+          this.targetedSpawnId = null;
+          this.pendingTargetSpawnId = null;
+          this.targetRing.visible = false;
+        }
         // Count down the level-scaled respawn timer, then resurrect at the
         // monster's original home coordinates (never where it died).
         if (m.respawnTimer > 0) {
