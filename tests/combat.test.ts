@@ -14,6 +14,7 @@ import {
   setCombatStyle,
   setSelectedSpell,
   startCombat,
+  stopActiveTask,
   stepCombatTick,
   triggerEnemyAggro
 } from '../src/engine/combat';
@@ -264,6 +265,10 @@ describe('Tick-Based Combat', () => {
     state.currentHp = 1;
     addItem(state.inventory, 'coins', 5);
     startCombat(state, 'ironcrag_guard');
+    // Enemies only retaliate once provoked by the player's first attack roll.
+    // Simulate that provocation so the guard's counter-attack can fire here.
+    state.worldEnemies['ironcrag_guard']!.aggroed = true;
+    state.worldEnemies['ironcrag_guard']!.inCombat = true;
     state.combat!.playerCooldownTicks = 99;
     state.combat!.enemyCooldownTicks = 1;
 
@@ -274,5 +279,110 @@ describe('Tick-Based Combat', () => {
     expect(state.location).toBe('Oakhaven Keep');
     expect(state.activeTask.kind).toBe('idle');
     expect(state.combat).toBeNull();
+  });
+
+  describe('Delayed aggression on first attack roll', () => {
+    function combatState() {
+      const state = createInitialGameState();
+      state.skills.attack = { level: 30, xp: xpForLevel(30) };
+      state.skills.strength = { level: 30, xp: xpForLevel(30) };
+      setCombatStyle(state, 'accurate');
+      return state;
+    }
+
+    it('does not aggro a passive enemy on select; aggroes on the first attack roll (hit)', () => {
+      const state = combatState();
+      startCombat(state, 'field_rat');
+
+      const key = 'field_rat';
+      expect(state.activeTask.kind).toBe('combat');
+      // Selection / entering combat must not provoke a passive enemy.
+      expect(state.worldEnemies[key]?.aggroed).toBe(false);
+      expect(state.worldEnemies[key]?.inCombat).toBe(false);
+
+      // First attack roll (a hit) provokes aggression.
+      stepCombatTick(state, seqRng([0.0, 0.99]));
+      expect(state.worldEnemies[key]!.aggroed).toBe(true);
+      expect(state.worldEnemies[key]!.inCombat).toBe(true);
+    });
+
+    it('provokes aggression on a missed first attack roll too', () => {
+      const state = combatState();
+      // Strip attack bonuses and use a defensive stance so the roll reliably misses.
+      state.skills.attack = { level: 1, xp: 0 };
+      state.equipment.weapon = null;
+      state.equipment.shield = null;
+      state.equipment.cape = null;
+      setCombatStyle(state, 'defensive');
+
+      startCombat(state, 'field_rat');
+      expect(state.worldEnemies['field_rat']?.aggroed).toBe(false);
+
+      // rng = 0.99 is above the hit chance -> a miss, but it still provokes.
+      stepCombatTick(state, seqRng([0.99, 0.99]));
+      expect(
+        state.events.some((e) => e.message.includes('You miss'))
+      ).toBe(true);
+      expect(state.worldEnemies['field_rat']!.aggroed).toBe(true);
+      expect(state.worldEnemies['field_rat']!.inCombat).toBe(true);
+    });
+
+    it('does not retaliate before the first attack roll, then retaliates after', () => {
+      const state = combatState();
+      state.skills.defence = { level: 1, xp: 0 };
+      // Strip defence gear so a weak field_rat can hit back reliably.
+      state.equipment.weapon = null;
+      state.equipment.shield = null;
+      state.equipment.cape = null;
+      state.currentHp = state.skills.hitpoints.level;
+
+      startCombat(state, 'field_rat');
+      const key = 'field_rat';
+      const hpBefore = state.currentHp;
+      expect(state.worldEnemies[key]?.aggroed).toBe(false);
+
+      // Tick 1: the first attack roll executes, but the enemy must not
+      // retaliate before it has been provoked.
+      stepCombatTick(state, seqRng([0.0]));
+      expect(state.currentHp).toBe(hpBefore); // no pre-roll retaliation
+      expect(state.worldEnemies[key]!.aggroed).toBe(true);
+
+      // Tick 2: now aggroed and cooldown expired -> enemy retaliation lands.
+      state.combat!.enemyCooldownTicks = 0;
+      stepCombatTick(state, seqRng([0.0, 0.0]));
+      expect(state.currentHp).toBeLessThan(hpBefore);
+    });
+
+    it('leaves a passive enemy completely unaggroed when cancelled before the first swing', () => {
+      const state = combatState();
+      startCombat(state, 'field_rat');
+
+      const key = 'field_rat';
+      expect(state.activeTask.kind).toBe('combat');
+      expect(state.worldEnemies[key]?.aggroed).toBe(false);
+
+      // Player walks away / cancels before the first swing lands (no ticks run).
+      stopActiveTask(state);
+
+      expect(state.activeTask.kind).toBe('idle');
+      expect(state.combat).toBeNull();
+      // No attack roll ever executed -> enemy remains completely unaggroed.
+      expect(state.worldEnemies[key]?.aggroed).toBe(false);
+      expect(state.worldEnemies[key]?.inCombat).toBe(false);
+    });
+
+    it('still runs normal combat: the player damages the enemy on the first swing', () => {
+      const state = combatState();
+      state.skills.attack = { level: 50, xp: xpForLevel(50) };
+      state.skills.strength = { level: 70, xp: xpForLevel(70) };
+
+      startCombat(state, 'field_rat');
+      const hpBefore = state.combat!.enemyHp;
+      // rng = 0.0 hits and deals minimum damage (1) without killing, so
+      // handleEnemyDeath does not clear the aggro that the first roll set.
+      stepCombatTick(state, seqRng([0.0, 0.0]));
+      expect(state.combat!.enemyHp).toBeLessThan(hpBefore);
+      expect(state.worldEnemies['field_rat']?.aggroed).toBe(true);
+    });
   });
 });

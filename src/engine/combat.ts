@@ -275,14 +275,19 @@ export function disengagePlayerCombat(state: GameState, options: DisengageOption
     }
 
     if (options.keepAggro && we.currentHp > 0) {
-      we.aggroed = true;
-      we.inCombat = true;
-      we.inAttackRange = we.inAttackRange ?? true;
-      const existingCd = state.combat.enemyCooldownTicks;
-      we.attackCooldownTicks = Math.max(
-        1,
-        Math.min(maxSpeed, Number.isFinite(existingCd) && existingCd > 0 ? existingCd : 1)
-      );
+      // Preserve existing aggro only. A cancel before the first attack roll
+      // must leave a passive enemy completely unaggroed, so never (re-)provoke
+      // an enemy that has not yet been struck.
+      if (we.aggroed) {
+        we.aggroed = true;
+        we.inCombat = true;
+        we.inAttackRange = we.inAttackRange ?? true;
+        const existingCd = state.combat.enemyCooldownTicks;
+        we.attackCooldownTicks = Math.max(
+          1,
+          Math.min(maxSpeed, Number.isFinite(existingCd) && existingCd > 0 ? existingCd : 1)
+        );
+      }
     } else if (options.dropAllAggro) {
       we.aggroed = false;
       we.inCombat = false;
@@ -383,8 +388,12 @@ export function startCombat(
       enemyId: enemy.id,
       currentHp: startHp,
       maxHp: enemy.maxHp,
-      inCombat: true,
-      aggroed: true,
+      // A selected target is not yet aggroed. Aggression (chase + retaliation)
+      // is triggered only on the player's first attack roll, see
+      // performPlayerAttack. Tapping to attack or walking into range must not
+      // provoke a passive enemy.
+      inCombat: false,
+      aggroed: false,
       inAttackRange: true,
       attackCooldownTicks: Math.min(2, Math.max(1, enemy.attackSpeedTicks))
     };
@@ -393,9 +402,14 @@ export function startCombat(
     if (worldEnemy.currentHp <= 0) {
       worldEnemy.currentHp = enemy.maxHp;
     }
-    worldEnemy.inCombat = true;
-    worldEnemy.aggroed = true;
     worldEnemy.inAttackRange = true;
+    // Re-entering combat must not (re-)provoke a passive enemy. Preserve
+    // existing aggro only when the enemy was already provoked; otherwise make
+    // the unaggroed state explicit.
+    if (worldEnemy.aggroed !== true) {
+      worldEnemy.aggroed = false;
+      worldEnemy.inCombat = false;
+    }
     worldEnemy.attackCooldownTicks = Math.max(
       1,
       Math.min(enemy.attackSpeedTicks, worldEnemy.attackCooldownTicks ?? 2)
@@ -818,6 +832,14 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
     );
   }
 
+  // Provocation: the enemy becomes aggroed (and will retaliate) only on the
+  // player's first actual attack roll, whether it hits or misses. Selecting
+  // the target or walking into range does not by itself aggro a passive enemy.
+  const combatKey = state.combat!.spawnId ?? state.combat!.enemyId;
+  if (state.worldEnemies?.[combatKey]?.aggroed !== true) {
+    setEnemyPursuitState(state, combatKey, enemy.id, true, true);
+  }
+
   const hitChance = calculateHitChance(attackRoll, enemyDefRoll);
   const hit = rng() < hitChance;
   const damage = hit
@@ -987,13 +1009,24 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
   state.activeTask.ticksRequired = playerSpeed;
   state.activeTask.ticksElapsed = Math.max(0, playerSpeed - state.combat.playerCooldownTicks);
 
+  // The enemy only retaliates once it has been provoked by the player's first
+  // attack roll. Before that, its cooldown ticks down but it does not strike.
+  const combatKey = state.combat.spawnId ?? state.combat.enemyId;
+  const worldEnemy = state.worldEnemies?.[combatKey];
+  const enemyAggroed = worldEnemy?.aggroed === true;
+
   if (state.combat.playerCooldownTicks <= 0) {
     state.combat.playerCooldownTicks = playerSpeed;
     const killed = performPlayerAttack(state, enemy, rng);
     if (killed || !state.combat) return;
   }
 
-  if (state.combat && state.combat.enemyCooldownTicks <= 0 && state.combat.enemyHp > 0) {
+  if (
+    state.combat &&
+    state.combat.enemyCooldownTicks <= 0 &&
+    state.combat.enemyHp > 0 &&
+    enemyAggroed
+  ) {
     state.combat.enemyCooldownTicks = enemy.attackSpeedTicks;
     if (state.worldEnemies) {
       const key = state.combat.spawnId ?? state.combat.enemyId;
