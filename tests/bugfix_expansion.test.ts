@@ -28,6 +28,12 @@ describe('Bugfix & Map Expansion Regression Tests', () => {
       // Engage rat_1 and damage it
       engine.startCombat('field_rat', 'rat_1');
       engine.state.combat!.enemyHp = ratDef.maxHp - 4;
+      // Under delayed-aggro semantics the enemy is provoked only once the
+      // player's first attack roll lands. Simulate that provocation so that
+      // fleeing mid-engagement keeps its aggro (keepAggro preserves existing
+      // aggro but never creates it from an unprovoked state).
+      engine.state.worldEnemies['rat_1'].aggroed = true;
+      engine.state.worldEnemies['rat_1'].inCombat = true;
 
       // 1) Flee / stopActiveTask
       engine.stopTask();

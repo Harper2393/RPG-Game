@@ -5938,7 +5938,9 @@ export class SceneShell {
       if (!inst || inst.isDead) return;
       this.targetedSpawnId = inst.spawnId;
       this.pendingTargetSpawnId = inst.spawnId;
-      inst.aiState = 'chasing';
+      // Selecting a target only sets the pending attack target and target
+      // ring. Aggression (chase + retaliation) is triggered by the engine on
+      // the player's first attack roll, not on tap/selection.
       this.targetRing.position.set(inst.curX, getTerrainHeight(inst.curX, inst.curZ) + 0.05, inst.curZ);
       this.targetRing.visible = true;
 
