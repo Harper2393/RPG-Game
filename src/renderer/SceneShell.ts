@@ -85,6 +85,7 @@ export interface SceneInteraction {
     | 'npc'
     | 'shop'
     | 'bank'
+    | 'inspect'
     | 'loot'
     | 'move';
   id?: string;
@@ -2501,6 +2502,19 @@ export class SceneShell {
     this.scene.add(bankLight);
     this.addGlowHalo(new THREE.Vector3(ghX + 2.9, bankY + 2.55, ghZ + 1.05), '#fde047', 1.7, 4.2);
 
+    // Weathered stone plaque — Sealed Reliquary rumor (Oakhaven Keep, east courtyard edge)
+    const plaqueY = getTerrainHeight(20.0, 0.0);
+    const plaqueGroup = new THREE.Group();
+    plaqueGroup.position.set(20.0, plaqueY, 0.0);
+    const plaquePost = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.6, 0.14), stoneMat));
+    plaquePost.position.y = 0.3;
+    const plaqueFace = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 0.08), stoneMat));
+    plaqueFace.position.set(0.62, 0.75, 0);
+    plaqueGroup.add(plaquePost, plaqueFace);
+    this.scene.add(plaqueGroup);
+    this.worldCollision.addBox(20.0, 0.0, 0.9, 0.9, 'prop', 0, 'oakhaven_plaque');
+    this.registerInteractive(plaqueGroup, { type: 'inspect', id: 'oakhaven_plaque', name: 'Weathered Stone Plaque' });
+
     // Artisan Crafting Workbench (`craft_arrow_shafts`) — NW Market Square
     const wbX = -8.8;
     const wbZ = -5.8;
@@ -4253,6 +4267,25 @@ export class SceneShell {
       this.worldCollision.addCircle(rx, rz, 0.8, 'prop', `wayfarer_ruin_${rx}`);
     }
 
+    // Sealed Reliquary — hidden ward chest along the Silverbrook Trade Road between towns
+    const reliquaryY = getTerrainHeight(66.0, -2.0);
+    const reliquaryChest = new THREE.Group();
+    reliquaryChest.position.set(66.0, reliquaryY, -2.0);
+    const relicBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 1.0), darkStoneMat));
+    relicBase.position.y = 0.45;
+    const relicLid = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 1.1), darkMetalMat));
+    relicLid.position.y = 0.95;
+    const relicTrim = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.08, 1.15), stoneMat));
+    relicTrim.position.y = 1.08;
+    const relicSeal = castShadowMesh(
+      new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 16), new THREE.MeshStandardMaterial({ color: '#7c2d12', metalness: 0.8, roughness: 0.2 }))
+    );
+    relicSeal.position.set(0, 1.18, 0);
+    reliquaryChest.add(relicBase, relicLid, relicTrim, relicSeal);
+    this.scene.add(reliquaryChest);
+    this.worldCollision.addBox(66.0, -2.0, 0.9, 0.9, 'station', 0, 'sealed_reliquary');
+    this.registerInteractive(reliquaryChest, { type: 'inspect', id: 'sealed_reliquary', name: 'Sealed Reliquary' });
+
     // 6. Dawnport Harbor Town (center = (102, 6), spanning x in [82, 136], z in [-18, +32])
     const townY = getTerrainHeight(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z);
 
@@ -4472,6 +4505,18 @@ export class SceneShell {
     chestLight.position.set(102.0, townY + 2.55, 12.0);
     this.scene.add(chestLight);
     this.addGlowHalo(new THREE.Vector3(102.0, townY + 2.55, 12.0), '#fde047', 1.6, 5.0);
+
+    // Dusty ledger — Sealed Reliquary clue (Dawnport Harbor, beside the fountain)
+    const ledgerGroup = new THREE.Group();
+    ledgerGroup.position.set(105.0, townY, 9.0);
+    const ledgerStand = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.5, 0.1), railWoodMat));
+    ledgerStand.position.y = 0.35;
+    const ledgerBook = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.5), darkStoneMat));
+    ledgerBook.position.set(0.12, 0.7, 0);
+    ledgerGroup.add(ledgerStand, ledgerBook);
+    this.scene.add(ledgerGroup);
+    this.worldCollision.addBox(105.0, 9.0, 0.7, 0.5, 'prop', 0, 'dawnport_ledger');
+    this.registerInteractive(ledgerGroup, { type: 'inspect', id: 'dawnport_ledger', name: 'Dusty Ledger' });
 
     // 7. Eastern Harbor Sea & Wooden Harbor Docks (x in [119, 135])
     this.eastHarborWaterMesh = createWaterMesh({
@@ -5167,6 +5212,15 @@ export class SceneShell {
       case 'bank': {
         return {
           label: `Use Bank`,
+          priority: 3,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      case 'inspect': {
+        return {
+          label: `Inspect ${interaction.name ?? 'Object'}`,
           priority: 3,
           interaction,
           point,

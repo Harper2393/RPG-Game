@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addItem, countItem } from '../src/engine/items';
+import { getQuestDef } from '../src/data/questsData';
 import {
   chooseDialogueOption,
   completeQuest,
@@ -244,5 +245,100 @@ describe('Multi-Step Quest System & NPC Dialogue', () => {
     const bJournal = getQuestJournal(broker).find((q) => q.id === 'kings_road_contraband')!;
     expect(bJournal.branch).toBe('broker');
     expect(bJournal.rewardsSummary).toContain('850 Gold');
+  });
+});
+
+describe('The Sealed Reliquary of Oakhaven', () => {
+  it('defines a three-part riddle in quest text: steel offering, passphrase order, hidden reliquary', () => {
+    const def = getQuestDef('the_sealed_reliquary')!;
+    expect(def.title).toBe('The Sealed Reliquary of Oakhaven');
+    expect(def.giverNpcId).toBe('mirabel');
+
+    const text = [def.summary, ...def.steps.map((s) => s.description)].join(' ');
+    expect(text).toContain('steel');
+    expect(text).toContain('iron before oak');
+    expect(text).toContain('seal before storm');
+    expect(text).toContain('Silverbrook');
+    expect(text).toContain('Sealed Reliquary');
+
+    // Step 2 requires the specific crafted offering: a steel bar
+    const offering = def.steps[2].objectives[0];
+    expect(offering.kind).toBe('items');
+    if (offering.kind === 'items') {
+      expect(offering.items).toEqual([{ itemId: 'steel_bar', quantity: 1 }]);
+    }
+
+    const relic = def.rewards.items.find((i) => i.itemId === 'sealed_reliquary_relic');
+    expect(relic?.quantity).toBe(1);
+  });
+
+  it('starts from Mirabel’s rumor in Oakhaven Keep and advances through Bram’s ledger in Dawnport', () => {
+    const state = createInitialGameState();
+
+    // Rumor hidden before the quest begins
+    expect(getDialogueView(state, 'mirabel')!.choices.some((c) => c.id === 'start_reliquary')).toBe(true);
+    expect(getDialogueView(state, 'bram')!.choices.some((c) => c.id === 'reliquary_ledger')).toBe(false);
+
+    const root = getDialogueView(state, 'mirabel')!;
+    const offer = chooseDialogueOption(state, 'mirabel', root.node.id, 'start_reliquary');
+    expect(offer.ok).toBe(true);
+    expect(state.quests.the_sealed_reliquary.status).toBe('in_progress');
+    expect(state.quests.the_sealed_reliquary.stepIndex).toBe(1);
+
+    // Mirabel’s offer speech names the forged offering and the reliquary’s resting place
+    const offerView = getDialogueView(state, 'mirabel', offer.nextView!.node.id)!;
+    expect(offerView.node.text).toContain('steel bar');
+    expect(offerView.node.text).toContain('Silverbrook');
+
+    // Mirabel’s reminder is available while on the rumor step
+    expect(getDialogueView(state, 'mirabel')!.choices.some((c) => c.id === 'reliquary_remind')).toBe(true);
+
+    // Bram’s ledger choice unlocks only after hearing the rumor and carries the passphrase order
+    const bramRoot = getDialogueView(state, 'bram')!;
+    expect(bramRoot.choices.some((c) => c.id === 'reliquary_ledger')).toBe(true);
+    const ledger = chooseDialogueOption(state, 'bram', bramRoot.node.id, 'reliquary_ledger');
+    expect(ledger.ok).toBe(true);
+    expect(state.quests.the_sealed_reliquary.stepIndex).toBe(2);
+
+    const ledgerView = getDialogueView(state, 'bram', ledger.nextView!.node.id)!;
+    expect(ledgerView.node.text).toContain('iron before oak');
+    expect(ledgerView.node.text).toContain('seal before storm');
+
+    // Bram’s reminder is available on the reliquary step
+    expect(getDialogueView(state, 'bram')!.choices.some((c) => c.id === 'reliquary_remind')).toBe(true);
+  });
+
+  it('rewards the Sealed Reliquary Relic and coins once, idempotently', () => {
+    const state = createInitialGameState();
+
+    chooseDialogueOption(state, 'mirabel', 'mirabel_root', 'start_reliquary');
+    chooseDialogueOption(state, 'bram', 'bram_root', 'reliquary_ledger');
+
+    const journal = getQuestJournal(state);
+    const reliquary = journal.find((q) => q.id === 'the_sealed_reliquary')!;
+    expect(reliquary.status).toBe('in_progress');
+    expect(reliquary.steps[2].state).toBe('active');
+
+    // Carry the forged offering (consumed by the reliquary chest in-world)
+    addItem(state.inventory, 'steel_bar', 1);
+    const startCoins = countItem(state.inventory, 'coins');
+
+    const finish = completeQuest(state, 'the_sealed_reliquary');
+    expect(finish.ok).toBe(true);
+    expect(state.quests.the_sealed_reliquary.status).toBe('completed');
+    expect(countItem(state.inventory, 'coins')).toBe(startCoins + 500);
+    expect(countItem(state.inventory, 'sealed_reliquary_relic')).toBe(1);
+    expect(state.skills.crafting.xp).toBe(200);
+    expect(state.skills.mining.xp).toBe(150);
+
+    const finishedJournal = getQuestJournal(state).find((q) => q.id === 'the_sealed_reliquary')!;
+    expect(finishedJournal.steps[2].state).toBe('completed');
+    expect(finishedJournal.rewardsSummary).toContain('500 Gold');
+
+    // Idempotent: no duplicate payout
+    const repeat = completeQuest(state, 'the_sealed_reliquary');
+    expect(repeat.ok).toBe(false);
+    expect(countItem(state.inventory, 'coins')).toBe(startCoins + 500);
+    expect(countItem(state.inventory, 'sealed_reliquary_relic')).toBe(1);
   });
 });
