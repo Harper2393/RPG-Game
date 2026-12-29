@@ -32,6 +32,7 @@ import { ProceduralTextureLibrary, createProceduralTextures } from './Procedural
 import { TWILIGHT_SUN_DIR, applyTwilightShader } from './TwilightShader';
 import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
+import { TerrainEdgeBlender } from './terrainEdges';
 import { buildDawnportExpansion } from '../world/dawnportExpansion';
 import { ContactShadowManager } from './ContactShadows';
 
@@ -61,6 +62,9 @@ export const WORLD_MIN_X = -170;
 export const WORLD_MAX_X = 170;
 export const WORLD_MIN_Z = -170;
 export const WORLD_MAX_Z = 170;
+
+const HARBOR_SHALLOW_COLOR = new THREE.Color('#2587a6');
+const HARBOR_DEEP_COLOR = new THREE.Color('#134e6f');
 
 export const KEEP_HALF_X = 21.5;
 export const NORTH_WALL_Z = -16.0;
@@ -746,6 +750,7 @@ export class SceneShell {
 
   // Interactive world meshes
   private groundMesh!: THREE.Mesh;
+  private terrainEdges!: TerrainEdgeBlender;
   private interactiveObjects: { object: THREE.Object3D; interaction: SceneInteraction }[] = [];
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -1753,6 +1758,60 @@ export class SceneShell {
     }
   }
 
+  /**
+   * Bilinear sample of the sculpted terrain vertex colors. The ground is a
+   * 320x320 PlaneGeometry with 180x180 segments rotated to XZ, so the grid is
+   * regular and cheap to index. Used by TerrainEdgeBlender to feather overlay
+   * edges toward the actual underlying terrain color (grass, sand, water bed,
+   * already-paved plaza, etc.).
+   */
+  private sampleGroundColor(x: number, z: number, out = new THREE.Color()): THREE.Color {
+    // The Dawnport harbor sea begins beyond the 320-unit terrain plane; use the
+    // water shader's deep/shallow tones so pier feather bands blend into water.
+    if (x > 160.5 && z >= -64 && z <= 76) {
+      const t = Math.min(1, Math.max(0, (x - 160.5) / 8));
+      return out.copy(HARBOR_SHALLOW_COLOR).lerp(HARBOR_DEEP_COLOR, t);
+    }
+
+    const geometry = this.groundMesh?.geometry;
+    const position = geometry?.attributes.position;
+    const color = geometry?.attributes.color as THREE.BufferAttribute | undefined;
+    if (!position || !color) return out.setHex(0x648249);
+
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox!;
+    const segments = Math.round(Math.sqrt(position.count)) - 1;
+    if (segments <= 0) return out.setRGB(color.getX(0), color.getY(0), color.getZ(0));
+
+    const cellX = (box.max.x - box.min.x) / segments;
+    const cellZ = (box.max.z - box.min.z) / segments;
+    const fx = (x - box.min.x) / cellX;
+    // PlaneGeometry rows run along +Y before rotation; after rotateX(-PI/2)
+    // world z = -originalY, so row j maps to z = maxZ - j * cellZ.
+    const jz = (box.max.z - z) / cellZ;
+    const ix = Math.min(segments - 1, Math.max(0, Math.floor(fx)));
+    const iz = Math.min(segments - 1, Math.max(0, Math.floor(jz)));
+    const tx = Math.min(1, Math.max(0, fx - ix));
+    const tz = Math.min(1, Math.max(0, jz - iz));
+
+    const get = (i: number, j: number): [number, number, number] => {
+      const idx = (j * (segments + 1) + i) * 3;
+      return [color.getX(idx), color.getY(idx), color.getZ(idx)];
+    };
+    const x0 = Math.min(segments, ix + 1);
+    const z1 = Math.min(segments, iz + 1);
+    const c00 = get(ix, iz);
+    const c10 = get(x0, iz);
+    const c01 = get(ix, z1);
+    const c11 = get(x0, z1);
+
+    return out.setRGB(
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[0], c10[0], tx), THREE.MathUtils.lerp(c01[0], c11[0], tx), tz),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[1], c10[1], tx), THREE.MathUtils.lerp(c01[1], c11[1], tx), tz),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[2], c10[2], tx), THREE.MathUtils.lerp(c01[2], c11[2], tx), tz)
+    );
+  }
+
   private buildSculptedTerrain(): THREE.Mesh {
     const geo = new THREE.PlaneGeometry(320, 320, 180, 180);
     geo.rotateX(-Math.PI / 2);
@@ -1878,6 +1937,161 @@ export class SceneShell {
     mesh.receiveShadow = true;
     mesh.name = 'terrain';
     return mesh;
+  }
+
+  private registerKeepTerrainPatches(
+    cobbleMat: THREE.MeshStandardMaterial,
+    roadMat: THREE.MeshStandardMaterial,
+    woodMat: THREE.MeshStandardMaterial,
+    dirtMat: THREE.MeshStandardMaterial
+  ): void {
+    const edges = this.terrainEdges;
+
+    // Keep courtyard: central disc plaza + N-S/E-W avenues + district pads.
+    edges.addPatch({
+      id: 'keep_plaza',
+      isDisc: true,
+      centerX: 0,
+      centerZ: 0,
+      radius: 4.8,
+      minX: -4.8,
+      maxX: 4.8,
+      minZ: -4.8,
+      maxZ: 4.8,
+      y: 0.05,
+      kind: 'cobble',
+      overlayColor: cobbleMat.color,
+      feather: 2.2
+    });
+    edges.addPatch({
+      id: 'keep_north_road',
+      minX: -2.2,
+      maxX: 2.2,
+      minZ: -17.25,
+      maxZ: 16.25,
+      y: 0.042,
+      kind: 'cobble',
+      overlayColor: roadMat.color,
+      feather: 2.0
+    });
+    edges.addPatch({
+      id: 'keep_cross_road',
+      minX: -20.75,
+      maxX: 20.75,
+      minZ: -2.2,
+      maxZ: 2.2,
+      y: 0.041,
+      kind: 'cobble',
+      overlayColor: roadMat.color,
+      feather: 2.0
+    });
+    edges.addPatch({
+      id: 'keep_market_pad',
+      minX: -20,
+      maxX: -7,
+      minZ: -13.55,
+      maxZ: -2.05,
+      y: 0.034,
+      kind: 'cobble',
+      overlayColor: cobbleMat.color,
+      feather: 1.8
+    });
+    edges.addPatch({
+      id: 'keep_training_pad',
+      minX: 7.5,
+      maxX: 19.7,
+      minZ: -13.55,
+      maxZ: -2.05,
+      y: 0.033,
+      kind: 'cobble',
+      overlayColor: roadMat.color,
+      feather: 1.8
+    });
+    edges.addPatch({
+      id: 'keep_smithy_pad',
+      minX: 7.5,
+      maxX: 20.1,
+      minZ: 2.3,
+      maxZ: 12.9,
+      y: 0.034,
+      kind: 'cobble',
+      overlayColor: cobbleMat.color,
+      feather: 1.8
+    });
+    edges.addPatch({
+      id: 'keep_south_road',
+      minX: -2.2,
+      maxX: 2.2,
+      minZ: 12.75,
+      maxZ: 33.25,
+      y: 0.01,
+      kind: 'cobble',
+      overlayColor: roadMat.color,
+      feather: 2.0
+    });
+
+    // Dirt footpath through the Silverbrook Valley (central flattened section).
+    edges.addPatch({
+      id: 'wilderness_dirt_path',
+      minX: 50,
+      maxX: 60,
+      minZ: 14.8,
+      maxZ: 16.8,
+      y: 0.2,
+      kind: 'dirt',
+      overlayColor: dirtMat.color,
+      feather: 1.8
+    });
+
+    // Wooden boardwalks: mill pond pier and the Saltmere Cove piers/wings.
+    edges.addPatch({
+      id: 'keep_pond_pier',
+      minX: -12.55,
+      maxX: -8.55,
+      minZ: 6.75,
+      maxZ: 8.45,
+      y: 0.27,
+      kind: 'wood',
+      overlayColor: woodMat.color,
+      feather: 1.6,
+      skirtAtOverlayTop: true
+    });
+    edges.addPatch({
+      id: 'cove_main_pier',
+      minX: -2.2,
+      maxX: 2.2,
+      minZ: 30.8,
+      maxZ: 52.8,
+      y: 0.34,
+      kind: 'wood',
+      overlayColor: woodMat.color,
+      feather: 2.0,
+      skirtAtOverlayTop: true
+    });
+    edges.addPatch({
+      id: 'cove_west_wing',
+      minX: -14.5,
+      maxX: -1.9,
+      minZ: 41.75,
+      maxZ: 45.55,
+      y: 0.34,
+      kind: 'wood',
+      overlayColor: woodMat.color,
+      feather: 1.8,
+      skirtAtOverlayTop: true
+    });
+    edges.addPatch({
+      id: 'cove_east_wing',
+      minX: 1.9,
+      maxX: 14.5,
+      minZ: 43.75,
+      maxZ: 47.55,
+      y: 0.34,
+      kind: 'wood',
+      overlayColor: woodMat.color,
+      feather: 1.8,
+      skirtAtOverlayTop: true
+    });
   }
 
   private buildInstancedGrass(): void {
@@ -2085,6 +2299,15 @@ export class SceneShell {
       ...(cobbleRoad.bumpMap ? { bumpMap: cobbleRoad.bumpMap, bumpScale: 0.07 } : {}),
       ...(cobbleRoad.roughnessMap ? { roughnessMap: cobbleRoad.roughnessMap } : {})
     });
+    const dirtTex = this.textures.getRepeat('dirt', 10, 3);
+    const dirtMat = new THREE.MeshStandardMaterial({
+      color: '#d3c0a0',
+      roughness: 1,
+      metalness: 0,
+      ...(dirtTex.map ? { map: dirtTex.map } : {}),
+      ...(dirtTex.bumpMap ? { bumpMap: dirtTex.bumpMap, bumpScale: 0.06 } : {}),
+      ...(dirtTex.roughnessMap ? { roughnessMap: dirtTex.roughnessMap } : {})
+    });
     const plasterMat = new THREE.MeshStandardMaterial({ color: '#ece0c9', roughness: 0.86 });
     const woodMat = new THREE.MeshStandardMaterial({
       color: '#a37247',
@@ -2204,6 +2427,17 @@ export class SceneShell {
     this.groundMesh = this.buildSculptedTerrain();
     this.scene.add(this.groundMesh);
 
+    this.terrainEdges = new TerrainEdgeBlender({
+      featherWidth: 1.9,
+      noiseAmount: 1.15,
+      noiseScale: 0.3,
+      splatStrength: 0.62,
+      splatFalloff: 1.85,
+      surfaceFilter: (_x, _z, y) => y > -0.08,
+      scatterTufts: 780,
+      scatterPebbles: 440
+    });
+
     const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.95, 0.08, 32), cobbleMat);
     plazaDisc.position.set(0, 0.01, 0);
     plazaDisc.receiveShadow = true;
@@ -2229,6 +2463,14 @@ export class SceneShell {
     smithyPad.position.set(13.8, 0.009, 7.6);
     smithyPad.receiveShadow = true;
     this.scene.add(marketPad, trainingPad, smithyPad);
+
+    // Central dirt footpath through the Silverbrook Valley (softened by the
+    // shared terrain-edge blender). The flattened middle section sits at a
+    // consistent height so the overlay stays flush with the terrain.
+    const dirtPath = new THREE.Mesh(new THREE.BoxGeometry(10, 0.08, 2.0), dirtMat);
+    dirtPath.position.set(55, 0.16, 15.8);
+    dirtPath.receiveShadow = true;
+    this.scene.add(dirtPath);
 
     // Central Octagonal Tiered Stone Fountain & Glowing Arcane Lodestone (`(0, 0)`)
     const fountainGroup = new THREE.Group();
@@ -4116,6 +4358,16 @@ export class SceneShell {
     // 15b. Distant Second Town (Dawnport Harbor) & Scenic Silverbrook Valley Wilderness
     this.buildEastWildernessAndDawnport(stoneMat, darkStoneMat, woodMat, plasterMat, roofSlateMat);
 
+    // Soften every Keep/wilderness overlay edge (roads, pads, dirt path, boardwalks)
+    // and all Dawnport patches registered by buildDawnportExpansion. One merged
+    // transparent feather mesh + two instanced scatter meshes = +3 draw calls.
+    this.registerKeepTerrainPatches(cobbleMat, roadMat, woodMat, dirtMat);
+    this.terrainEdges.finalize(this.scene, {
+      geometry: this.groundMesh.geometry,
+      sampleColor: (x, z, out) => this.sampleGroundColor(x, z, out),
+    getHeight: getTerrainHeight
+    });
+
     // 16. Persistent Direct-World Roaming Monsters
     this.buildRoamingMonsters();
   }
@@ -4675,6 +4927,7 @@ export class SceneShell {
         this.addGlowHalo(pos, colorHex, baseScale, phase),
       addContactShadow: contactShadows,
       getTerrainHeight,
+      terrainEdges: this.terrainEdges,
       materials: {
         stone: stoneMat,
         darkStone: darkStoneMat,

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { ProceduralTextureLibrary } from '../renderer/ProceduralTextures';
 import type { WorldCollisionSystem } from '../renderer/WorldCollision';
 import type { SceneInteraction } from '../renderer/SceneShell';
+import type { TerrainEdgeBlender } from '../renderer/terrainEdges';
 import {
   DAWNPORT_REGION_MIN_X,
   DAWNPORT_REGION_MAX_X,
@@ -45,6 +46,8 @@ export interface DawnportExpansionContext {
   materials: DawnportMaterials;
   /** Level town-terrace height (y) at Dawnport center. */
   townY: number;
+  /** Shared edge-blending registry; SceneShell finalizes it after all districts. */
+  terrainEdges: TerrainEdgeBlender;
   /** Spawn an ambient NPC rig (SceneShell creates the ArticulatedNpcRig and tracks it). */
   spawnAmbientNpc: (spec: AmbientNpcSpec) => void;
 }
@@ -55,7 +58,7 @@ export interface DawnportMaterials {
   timber: THREE.Material;
   plaster: THREE.Material;
   roof: THREE.Material;
-  deckWood: THREE.Material;
+  deckWood: THREE.MeshStandardMaterial;
   railWood: THREE.Material;
   darkMetal: THREE.Material;
   lanternGlow: THREE.Material;
@@ -473,10 +476,12 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     addGlowHalo,
     addContactShadow,
     townY,
+    terrainEdges,
     materials: { stone, darkStone, timber, plaster, roof, deckWood, railWood, darkMetal }
   } = ctx;
 
   const dawnStreet = streetMat(ctx.textures);
+  let avenueIndex = 0;
 
   // ------------------------------------------------------------------
   // Cobblestone avenues & district paving across the full 2x footprint.
@@ -484,12 +489,25 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   // every intersection (with a tiny per-avenue Y stagger so coplanar tiles never
   // z-fight). The terrain under Dawnport is flattened to y=0 in SceneShell, so the
   // roads sit flush and no thin purple/pink seam shows between terrain and road tiles.
+  // Every avenue is registered with the shared terrain-edge blender so its border
+  // gets a feathered alpha skirt, a vertex-color splat, and instanced edge scatter.
   // ------------------------------------------------------------------
   const avenue = (w: number, d: number, x: number, z: number, yOff: number): THREE.Mesh => {
     const m = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, d), dawnStreet));
     m.position.set(x, townY - 0.025 + yOff, z);
     m.receiveShadow = true;
     scene.add(m);
+    terrainEdges.addPatch({
+      id: `dawnport_avenue_${avenueIndex++}`,
+      minX: x - w * 0.5,
+      maxX: x + w * 0.5,
+      minZ: z - d * 0.5,
+      maxZ: z + d * 0.5,
+      y: m.position.y + 0.025,
+      kind: 'cobble',
+      overlayColor: dawnStreet.color,
+      feather: 2.0
+    });
     return m;
   };
   // Grand N–S avenue (x=102) and Grand E–W avenue (z=6) span the full footprint.
@@ -574,6 +592,18 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const pierPlanks = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(19.0, 0.22, 12.0), deckWood));
   pierPlanks.position.set(159.5, PIER_DECK_Y - 0.11, 6.0); // x[150,169]
   scene.add(pierPlanks);
+  terrainEdges.addPatch({
+    id: 'dawnport_pier_planks',
+    minX: 150,
+    maxX: 169,
+    minZ: 0,
+    maxZ: 12,
+    y: PIER_DECK_Y,
+    kind: 'wood',
+    overlayColor: deckWood.color,
+    feather: 2.0,
+    skirtAtOverlayTop: true
+  });
 
   // Support pilings: under the seaward span (x >= 160.5) and a couple under the apron.
   for (const px of [156.0, 162.0, 167.0]) {
@@ -921,6 +951,17 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   residentialRoad.position.set(102.0, townY - 0.02, -12.0);
   residentialRoad.receiveShadow = true;
   scene.add(residentialRoad);
+  terrainEdges.addPatch({
+    id: 'dawnport_residential_road',
+    minX: 66,
+    maxX: 138,
+    minZ: -16.5,
+    maxZ: -7.5,
+    y: townY + 0.005,
+    kind: 'cobble',
+    overlayColor: dawnStreet.color,
+    feather: 2.0
+  });
 
   // Cottages ring the residential ward and fill the expanded footprint
   // (x 44..160, z -64..76), spaced along the avenues and clear of walls/props.

@@ -12,6 +12,7 @@ export type ProceduralTextureName =
   | 'masonry'
   | 'timber'
   | 'grass'
+  | 'dirt'
   | 'bark'
   | 'slate'
   | 'runes'
@@ -650,6 +651,84 @@ function buildGrassSet(): TextureSet {
   }
 
   return finalizeSet(cMap, cBump, cRough, 3.0);
+}
+
+function buildDirtSet(): TextureSet {
+  const cMap = makeCanvas();
+  const cBump = makeCanvas();
+  const cRough = makeCanvas();
+  if (!cMap || !cBump || !cRough) return emptySet();
+
+  const s = TEX_SIZE;
+  const k = s / 512;
+  const rng = mulberry32(7719);
+
+  cMap.ctx.fillStyle = '#a08a68';
+  cMap.ctx.fillRect(0, 0, s, s);
+  cBump.ctx.fillStyle = '#7c7c7c';
+  cBump.ctx.fillRect(0, 0, s, s);
+  cRough.ctx.fillStyle = '#d6d6d6';
+  cRough.ctx.fillRect(0, 0, s, s);
+
+  // Soft clods, dry patches, and subtle moisture variation
+  for (let i = 0; i < 140; i++) {
+    const px = rng() * s;
+    const py = rng() * s;
+    const pr = (18 + rng() * 44) * k;
+    const tone =
+      i % 4 === 0
+        ? 'rgba(122, 96, 68, 0.24)'
+        : i % 4 === 1
+          ? 'rgba(178, 152, 116, 0.22)'
+          : i % 4 === 2
+            ? 'rgba(96, 76, 56, 0.2)'
+            : 'rgba(150, 126, 94, 0.18)';
+    drawWrapped(px, py, pr + 2, pr + 2, s, (ox, oy) => {
+      cMap.ctx.fillStyle = tone;
+      cMap.ctx.beginPath();
+      cMap.ctx.ellipse(px + ox, py + oy, pr, pr * (0.65 + rng() * 0.35), rng() * Math.PI, 0, Math.PI * 2);
+      cMap.ctx.fill();
+    });
+  }
+
+  // Fine gravel/speckle and tiny stones for a hand-worked dirt feel
+  const specklePalette = ['#6f5a42', '#b6a084', '#8a7458', '#c0ad90'];
+  for (let i = 0; i < 2600; i++) {
+    const px = rng() * s;
+    const py = rng() * s;
+    const r = (0.5 + rng() * 1.8) * k;
+    const col = specklePalette[Math.floor(rng() * specklePalette.length)];
+    drawWrapped(px, py, 2, 2, s, (ox, oy) => {
+      cMap.ctx.fillStyle = col;
+      cMap.ctx.beginPath();
+      cMap.ctx.arc(px + ox, py + oy, r, 0, Math.PI * 2);
+      cMap.ctx.fill();
+
+      cBump.ctx.fillStyle = `rgb(${clampByte(120 + rng() * 90)},${clampByte(120 + rng() * 90)},${clampByte(120 + rng() * 90)})`;
+      cBump.ctx.beginPath();
+      cBump.ctx.arc(px + ox, py + oy, r * 0.9, 0, Math.PI * 2);
+      cBump.ctx.fill();
+    });
+  }
+
+  // A few larger pebbles
+  for (let i = 0; i < 26; i++) {
+    const px = rng() * s;
+    const py = rng() * s;
+    const pr = (3 + rng() * 7) * k;
+    drawWrapped(px, py, pr + 2, pr + 2, s, (ox, oy) => {
+      cMap.ctx.fillStyle = rng() > 0.5 ? '#8b7a63' : '#a8977d';
+      cMap.ctx.beginPath();
+      cMap.ctx.ellipse(px + ox, py + oy, pr, pr * 0.72, rng() * Math.PI, 0, Math.PI * 2);
+      cMap.ctx.fill();
+      cBump.ctx.fillStyle = 'rgb(150,150,150)';
+      cBump.ctx.beginPath();
+      cBump.ctx.ellipse(px + ox, py + oy, pr, pr * 0.72, 0, 0, Math.PI * 2);
+      cBump.ctx.fill();
+    });
+  }
+
+  return finalizeSet(cMap, cBump, cRough, 2.4);
 }
 
 function buildBarkSet(): TextureSet {
@@ -1308,6 +1387,7 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     masonry: buildMasonrySet,
     timber: buildTimberSet,
     grass: buildGrassSet,
+    dirt: buildDirtSet,
     bark: buildBarkSet,
     slate: buildSlateSet,
     runes: buildRunesSet,
