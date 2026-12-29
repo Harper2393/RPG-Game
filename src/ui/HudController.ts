@@ -1,6 +1,5 @@
 import { soundEffects } from '../audio/SoundEffects';
-import { MusicPlayer } from '../audio/MusicPlayer';
-import { getEnemyDef } from '../data/enemiesData';
+import { MusicPlayer, detectMusicZone } from '../audio/MusicPlayer';import { getEnemyDef } from '../data/enemiesData';
 import { SHOPS_DATA, getShopDef } from '../data/shopsData';
 import {
   COOKING_RECIPES_DATA,
@@ -202,7 +201,9 @@ export class HudController {
 
   public static readonly AUDIO_SETTINGS_KEY = 'eldoria_audio_settings_v1';
   private readonly musicPlayer = new MusicPlayer();
-
+  private areaBannerEl: HTMLElement | null = null;
+  private currentAreaName: string | null = null;
+  private areaBannerTimer: number | null = null;
   private activeRightTab: RightPanelTab = 'inventory';
   private isDrawerOpen = false;
   private isChatExpanded = true;
@@ -286,8 +287,8 @@ export class HudController {
     this.lastAutoSaveTick = this.engine.state.tickCount;
 
     this.buildShell();
-    options.stageMount?.(this.stageEl);
-    this.bindEvents();
+    this.areaBannerEl = this.root.querySelector('[data-role="area-banner"]');
+    options.stageMount?.(this.stageEl);    this.bindEvents();
 
     this.unsubscribe = this.engine.subscribe((state) => {
       this.handleEngineUpdate(state);
@@ -322,6 +323,7 @@ export class HudController {
         <div class="hud-top-left" data-role="hud-top-left"></div>
         <div class="hud-top-center" data-role="hud-top-center"></div>
 
+<div class="area-banner" data-role="area-banner" aria-live="polite"></div>
         <div class="hud-zoom-bar" data-role="hud-zoom-bar" aria-label="Camera Zoom">
           <button type="button" class="zoom-btn" data-action="zoom-out" aria-label="Zoom out">−</button>
           <input type="range" class="zoom-slider" data-role="zoom-slider" min="0" max="100" value="${this.distanceToSliderValue(this.currentZoomDistance)}" aria-label="Camera zoom slider" />
@@ -1267,6 +1269,36 @@ export class HudController {
     this.musicPlayer.updateZone(this.engine.state);
   }
 
+  public syncAreaTitle(): void {
+    const zone = detectMusicZone(this.engine.state);
+    const nameMap: Record<string, string> = {
+      oakhaven: 'Oakhaven Keep',
+      dawnport: 'Dawnport',
+      wilderness: "King's Road",
+      combat: null as any
+    };
+    const name = nameMap[zone];
+    if (!name || name === this.currentAreaName) return;
+    this.currentAreaName = name;
+    const el = this.areaBannerEl;
+    if (!el) return;
+    if (this.areaBannerTimer !== null) window.clearTimeout(this.areaBannerTimer);
+    el.textContent = '';
+    const title = document.createElement('div');
+    title.className = 'area-banner__title';
+    title.textContent = name;
+    const divider = document.createElement('div');
+    divider.className = 'area-banner__divider';
+    el.appendChild(title);
+    el.appendChild(divider);
+    el.classList.remove('area-banner--out');
+    el.classList.add('area-banner--in');
+    this.areaBannerTimer = window.setTimeout(() => {
+      el.classList.remove('area-banner--in');
+      el.classList.add('area-banner--out');
+      this.areaBannerTimer = null;
+    }, 2200);
+  }
   public handleSave(silent = false): boolean {
     const res = saveGame(this.engine.state, this.storage);
     this.lastAutoSaveTick = this.engine.state.tickCount;
