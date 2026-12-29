@@ -1,16 +1,22 @@
 /**
- * Procedural medieval/fantasy background music sequencer.
- * 100% synthesized with Web Audio oscillators — lute (plucked triangle),
- * harp (sine plucks with octave doubling), flute (sine with gentle vibrato),
- * and a tense combat motif (staccato sawtooth).
- * No external audio assets. Safe in headless environments and test runners.
+ * Rich medieval fantasy background music sequencer.
+ * 100% synthesized with Web Audio oscillators — no external audio assets.
+ *
+ * Instruments (multi-oscillator + filter, inspired by OSRS / Zelda / LotR):
+ *  - lute / Celtic harp: layered triangle + sawtooth through a snappy
+ *    low-pass filter with pluck decay, used for rolling arpeggios.
+ *  - tin whistle / wooden flute: sine + 5 Hz vibrato LFO + soft swell.
+ *  - French-horn / cello bass drone: warm low sine drone with slow swell.
+ *  - medieval hand-drum: low sine pulse with fast decay.
+ *
+ * Four zone themes at ~120 BPM, each with 2-3 polyphonic voices:
+ *  - Oakhaven Keep:  flute lead + rolling harp + bass drone (Shire/Hyrule)
+ *  - Wilderness Road: horn lead + brisk lute + bass drone (Fellowship/Hyrule Field)
+ *  - Dawnport:       whistle lead + lute + bass drone (OSRS sea-shanty)
+ *  - Combat:         minor-key battle ostinato + bass drone + hand drums
  *
  * The sequencer smoothly crossfades between zone themes based on the player's
- * world zone and combat state:
- *  - Oakhaven Keep: peaceful regal theme
- *  - Wilderness road: adventurous folk melody
- *  - Dawnport: coastal/harbor theme
- *  - Active combat: tense combat motif (overrides all zones)
+ * world zone and combat state.
  *
  * Audio output: this player does NOT own an AudioContext. It routes through the
  * shared AudioEngine (one AudioContext + one master output, also used by the
@@ -24,107 +30,280 @@ import { isInDawnportRegion } from '../data/dawnportRegion';
 
 export type MusicZone = 'oakhaven' | 'dawnport' | 'wilderness' | 'combat';
 
-type Instrument = 'lute' | 'harp' | 'flute' | 'combat';
+export type Instrument = 'lute' | 'harp' | 'flute' | 'horn' | 'bass' | 'drums' | 'combat';
 
 interface MelodyNote {
   midi: number;      // MIDI note number
-  beats: number;     // offset in beats within the loop
+  beats: number;     // delta beats from the previous note in this voice part
   durBeats: number;  // note length in beats
+}
+
+/** One polyphonic voice within a zone theme, with its own instrument & melody. */
+interface VoicePart {
+  instrument: Instrument;
+  notes: MelodyNote[];
+  volume: number; // relative gain within the theme (0..1)
+}
+
+interface ThemeEvent {
+  absBeat: number; // absolute beat within the loop where this chord sounds
+  notes: Array<{
+    midi: number;
+    durBeats: number;
+    instrument: Instrument;
+    partVolume: number;
+  }>;
 }
 
 interface ThemeDef {
   bpm: number;
-  instrument: Instrument;
   volume: number; // gain into the music bus (0..1)
-  notes: MelodyNote[];
   loopBeats: number;
+  parts: VoicePart[];
+  /** Derived, sorted, merged chord timeline. Built once at module load. */
+  events?: ThemeEvent[];
 }
 
 function mtof(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
+/** Flatten each voice part's delta-beat melody into a merged, sorted chord timeline. */
+function buildThemeEvents(theme: ThemeDef): ThemeEvent[] {
+  const raw: Array<{
+    absBeat: number;
+    midi: number;
+    durBeats: number;
+    instrument: Instrument;
+    partVolume: number;
+  }> = [];
+
+  for (const part of theme.parts) {
+    let abs = 0;
+    for (const note of part.notes) {
+      raw.push({
+        absBeat: abs,
+        midi: note.midi,
+        durBeats: note.durBeats,
+        instrument: part.instrument,
+        partVolume: part.volume,
+      });
+      abs += note.beats;
+    }
+  }
+
+  raw.sort((a, b) => a.absBeat - b.absBeat);
+
+  const events: ThemeEvent[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    const beat = raw[i].absBeat;
+    const chord: ThemeEvent['notes'] = [];
+    while (i < raw.length && raw[i].absBeat === beat) {
+      const r = raw[i];
+      chord.push({
+        midi: r.midi,
+        durBeats: r.durBeats,
+        instrument: r.instrument,
+        partVolume: r.partVolume,
+      });
+      i++;
+    }
+    events.push({ absBeat: beat, notes: chord });
+  }
+  return events;
+}
+
 /**
- * Zone themes. All in comfortable major/minor folk registers, looping
- * seamlessly so the sequencer can repeat them indefinitely.
+ * Zone themes. All in comfortable folk registers, looping seamlessly so the
+ * sequencer can repeat them indefinitely. Every theme is 2-3 part polyphony.
  */
 export const THEMES: Record<MusicZone, ThemeDef> = {
   oakhaven: {
-    // Peaceful regal theme: lively C major flute phrases over the keep courtyard.
+    // Peaceful regal theme: lyrical flute over rolling Celtic harp, warm bass.
+    // C major, Shire / Hyrule Castle feel.
     bpm: 120,
-    instrument: 'flute',
     volume: 0.10,
     loopBeats: 8,
-    notes: [
-      { midi: 60, beats: 0, durBeats: 2 },
-      { midi: 64, beats: 0, durBeats: 2 },
-      { midi: 67, beats: 2, durBeats: 2 },
-      { midi: 71, beats: 2, durBeats: 2 },
-      { midi: 64, beats: 4, durBeats: 2 },
-      { midi: 67, beats: 4, durBeats: 2 },
-      { midi: 62, beats: 6, durBeats: 2 },
-      { midi: 67, beats: 6, durBeats: 2 }
-    ]
+    parts: [
+      {
+        instrument: 'flute',
+        volume: 1.0,
+        notes: [
+          { midi: 60, beats: 0, durBeats: 2 }, // C4
+          { midi: 64, beats: 2, durBeats: 2 }, // E4
+          { midi: 67, beats: 2, durBeats: 2 }, // G4
+          { midi: 69, beats: 2, durBeats: 2 }, // A4
+        ],
+      },
+      {
+        instrument: 'harp',
+        volume: 0.75,
+        notes: [
+          { midi: 60, beats: 0, durBeats: 0.5 },  // C4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 67, beats: 0.5, durBeats: 0.5 }, // G4
+          { midi: 72, beats: 0.5, durBeats: 0.5 }, // C5
+          { midi: 67, beats: 0.5, durBeats: 0.5 }, // G4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 60, beats: 0.5, durBeats: 1 },   // C4
+          { midi: 64, beats: 1, durBeats: 0.5 },   // E4
+          { midi: 67, beats: 0.5, durBeats: 0.5 }, // G4
+          { midi: 72, beats: 0.5, durBeats: 1 },   // C5
+          { midi: 67, beats: 1, durBeats: 0.5 },   // G4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 60, beats: 0.5, durBeats: 1.5 }, // C4
+        ],
+      },
+      {
+        instrument: 'bass',
+        volume: 0.45,
+        notes: [{ midi: 48, beats: 0, durBeats: 8 }], // C3 drone
+      },
+    ],
   },
   wilderness: {
-    // Adventurous folk melody: brisk D mixolydian lute strumming along the King's Road.
+    // Adventurous folk melody: heroic horn over brisk lute, low drone.
+    // D mixolydian, Fellowship / Hyrule Field feel.
     bpm: 120,
-    instrument: 'lute',
     volume: 0.09,
     loopBeats: 8,
-    notes: [
-      { midi: 62, beats: 0, durBeats: 1 },
-      { midi: 64, beats: 0.5, durBeats: 1 },
-      { midi: 62, beats: 1, durBeats: 1 },
-      { midi: 59, beats: 1.5, durBeats: 1 },
-      { midi: 57, beats: 2, durBeats: 1 },
-      { midi: 59, beats: 2.5, durBeats: 1 },
-      { midi: 62, beats: 3, durBeats: 2 },
-      { midi: 64, beats: 5, durBeats: 1 },
-      { midi: 66, beats: 5.5, durBeats: 1 },
-      { midi: 64, beats: 6, durBeats: 1 },
-      { midi: 62, beats: 6.5, durBeats: 1 },
-      { midi: 60, beats: 7, durBeats: 1 },
-      { midi: 62, beats: 7.5, durBeats: 1 },
-      { midi: 64, beats: 8, durBeats: 2 }
-    ]
+    parts: [
+      {
+        instrument: 'horn',
+        volume: 1.0,
+        notes: [
+          { midi: 62, beats: 0, durBeats: 2 }, // D4
+          { midi: 67, beats: 2, durBeats: 2 }, // G4
+          { midi: 69, beats: 2, durBeats: 2 }, // A4
+          { midi: 72, beats: 2, durBeats: 2 }, // D5
+        ],
+      },
+      {
+        instrument: 'lute',
+        volume: 0.8,
+        notes: [
+          { midi: 62, beats: 0, durBeats: 0.5 },  // D4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 62, beats: 0.5, durBeats: 0.5 }, // D4
+          { midi: 59, beats: 0.5, durBeats: 0.5 }, // B3
+          { midi: 57, beats: 0.5, durBeats: 0.5 }, // A3
+          { midi: 59, beats: 0.5, durBeats: 0.5 }, // B3
+          { midi: 62, beats: 0.5, durBeats: 1 },   // D4
+          { midi: 64, beats: 1, durBeats: 0.5 },   // E4
+          { midi: 66, beats: 0.5, durBeats: 0.5 }, // F#4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 62, beats: 0.5, durBeats: 0.5 }, // D4
+          { midi: 60, beats: 0.5, durBeats: 0.5 }, // C4
+          { midi: 62, beats: 0.5, durBeats: 1 },   // D4
+        ],
+      },
+      {
+        instrument: 'bass',
+        volume: 0.45,
+        notes: [{ midi: 50, beats: 0, durBeats: 8 }], // D2 drone
+      },
+    ],
   },
   dawnport: {
-    // Coastal/harbor theme: sprightly G major harp figures by the eastern sea.
+    // Coastal sea-shanty: jaunty whistle over strumming lute, low drone.
+    // G major, Old School RuneScape Dawnport / Lumbridge feel.
     bpm: 120,
-    instrument: 'harp',
     volume: 0.10,
     loopBeats: 9,
-    notes: [
-      { midi: 67, beats: 0, durBeats: 1.5 },
-      { midi: 69, beats: 1.5, durBeats: 1.5 },
-      { midi: 67, beats: 3, durBeats: 1.5 },
-      { midi: 64, beats: 4.5, durBeats: 1.5 },
-      { midi: 62, beats: 6, durBeats: 1 },
-      { midi: 64, beats: 7, durBeats: 1 },
-      { midi: 62, beats: 8, durBeats: 3 }
-    ]
+    parts: [
+      {
+        instrument: 'flute',
+        volume: 1.0,
+        notes: [
+          { midi: 67, beats: 0, durBeats: 1.5 }, // G4
+          { midi: 69, beats: 1.5, durBeats: 1.5 }, // A4
+          { midi: 67, beats: 1.5, durBeats: 1.5 }, // G4
+          { midi: 64, beats: 1.5, durBeats: 1.5 }, // E4
+          { midi: 62, beats: 1, durBeats: 1 },     // D4
+          { midi: 64, beats: 1, durBeats: 1 },     // E4
+          { midi: 62, beats: 1, durBeats: 1.5 },   // D4
+        ],
+      },
+      {
+        instrument: 'lute',
+        volume: 0.7,
+        notes: [
+          { midi: 67, beats: 0, durBeats: 0.5 },  // G4
+          { midi: 69, beats: 0.5, durBeats: 0.5 }, // A4
+          { midi: 67, beats: 0.5, durBeats: 0.5 }, // G4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 62, beats: 0.5, durBeats: 1 },   // D4
+          { midi: 64, beats: 1, durBeats: 0.5 },   // E4
+          { midi: 67, beats: 0.5, durBeats: 0.5 }, // G4
+          { midi: 69, beats: 0.5, durBeats: 0.5 }, // A4
+          { midi: 67, beats: 0.5, durBeats: 1 },   // G4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 62, beats: 0.5, durBeats: 1 },   // D4
+          { midi: 64, beats: 1, durBeats: 0.5 },   // E4
+          { midi: 62, beats: 0.5, durBeats: 1.5 }, // D4
+        ],
+      },
+      {
+        instrument: 'bass',
+        volume: 0.45,
+        notes: [{ midi: 55, beats: 0, durBeats: 9 }], // G2 drone
+      },
+    ],
   },
   combat: {
-    // Tense combat motif: staccato D minor sawtooth motif during active combat.
+    // Driving minor-key battle ostinato with hand-drum pulses.
+    // D minor, tense Fellowship-in-battle feel.
     bpm: 120,
-    instrument: 'combat',
     volume: 0.14,
     loopBeats: 4,
-    notes: [
-      { midi: 62, beats: 0, durBeats: 0.35 },
-      { midi: 62, beats: 0.4, durBeats: 0.35 },
-      { midi: 59, beats: 0.8, durBeats: 0.35 },
-      { midi: 59, beats: 1.2, durBeats: 0.35 },
-      { midi: 57, beats: 1.6, durBeats: 0.35 },
-      { midi: 57, beats: 2, durBeats: 0.35 },
-      { midi: 60, beats: 2.4, durBeats: 0.35 },
-      { midi: 62, beats: 2.8, durBeats: 0.35 },
-      { midi: 64, beats: 3.2, durBeats: 0.35 },
-      { midi: 62, beats: 3.6, durBeats: 0.4 }
-    ]
-  }
+    parts: [
+      {
+        instrument: 'combat',
+        volume: 1.0,
+        notes: [
+          { midi: 62, beats: 0, durBeats: 0.35 },  // D4
+          { midi: 62, beats: 0.4, durBeats: 0.35 }, // D4
+          { midi: 59, beats: 0.8, durBeats: 0.35 }, // B3
+          { midi: 59, beats: 1.2, durBeats: 0.35 }, // B3
+          { midi: 57, beats: 1.6, durBeats: 0.35 }, // A3
+          { midi: 57, beats: 2, durBeats: 0.35 },   // A3
+          { midi: 60, beats: 2.4, durBeats: 0.35 }, // C4
+          { midi: 62, beats: 2.8, durBeats: 0.35 }, // D4
+          { midi: 64, beats: 3.2, durBeats: 0.35 }, // E4
+          { midi: 62, beats: 3.6, durBeats: 0.4 },  // D4
+        ],
+      },
+      {
+        instrument: 'bass',
+        volume: 0.6,
+        notes: [
+          { midi: 50, beats: 0, durBeats: 2 }, // D2
+          { midi: 50, beats: 2, durBeats: 2 }, // D2
+        ],
+      },
+      {
+        instrument: 'drums',
+        volume: 0.7,
+        notes: [
+          { midi: 36, beats: 0, durBeats: 0.2 },   // C2 kick
+          { midi: 36, beats: 0.5, durBeats: 0.2 }, // C2 kick
+          { midi: 38, beats: 1, durBeats: 0.2 },   // D2 snare
+          { midi: 36, beats: 1.5, durBeats: 0.2 }, // C2 kick
+          { midi: 38, beats: 2, durBeats: 0.2 },   // D2 snare
+          { midi: 36, beats: 2.5, durBeats: 0.2 }, // C2 kick
+          { midi: 38, beats: 3, durBeats: 0.2 },   // D2 snare
+          { midi: 36, beats: 3.5, durBeats: 0.2 }, // C2 kick
+        ],
+      },
+    ],
+  },
 };
+
+// Build the merged event timelines once.
+for (const theme of Object.values(THEMES)) {
+  theme.events = buildThemeEvents(theme);
+}
 
 const CROSSFADE_SECONDS = 1.4;
 const LOOKAHEAD_SECONDS = 0.1;
@@ -171,8 +350,11 @@ export class MusicPlayer {
   /** Set when music is switched on so the confirmation chord plays once audio runs. */
   private pendingTestChord = false;
   private raf: number | null = null;
-  private stepIndex = 0;
-  private nextNoteTime = 0;
+
+  // Sequencer state (per-zone event timeline).
+  private events: ThemeEvent[] = [];
+  private eventIndex = 0;
+  private nextEventTime = 0;
 
   private engineUnsub: (() => void) | null = null;
   private autoUnlockHandlers: Array<() => void> = [];
@@ -215,6 +397,10 @@ export class MusicPlayer {
       this.masterGain = bus;
     }
     return { ctx, bus: this.masterGain };
+  }
+
+  private currentTheme(): ThemeDef {
+    return THEMES[this.currentZone ?? 'oakhaven'];
   }
 
   private setupAutoUnlock(): void {
@@ -321,14 +507,15 @@ export class MusicPlayer {
 
     const previous = this.currentZone;
     this.currentZone = zone;
-    this.stepIndex = 0;
+    this.events = this.currentTheme().events!;
+    this.eventIndex = 0;
 
     const graph = this.syncGraph();
     if (!graph) {
       // No audio graph yet (e.g. constructed before the first gesture). Keep
       // the zone; the first start fades the new theme in.
       this.startupThemePending = true;
-      this.nextNoteTime = 0;
+      this.nextEventTime = 0;
       return;
     }
 
@@ -348,9 +535,9 @@ export class MusicPlayer {
 
     toGain.gain.cancelScheduledValues(now);
     toGain.gain.setValueAtTime(0, now);
-    toGain.gain.linearRampToValueAtTime(THEMES[zone].volume, now + CROSSFADE_SECONDS);
+    toGain.gain.linearRampToValueAtTime(this.currentTheme().volume, now + CROSSFADE_SECONDS);
 
-    this.nextNoteTime = now;
+    this.nextEventTime = now;
     this.maybeStartSequencer();
   }
 
@@ -399,15 +586,18 @@ export class MusicPlayer {
     if (!this.enabled || !this.currentZone) return;
 
     this.playing = true;
-    this.stepIndex = 0;
-    this.nextNoteTime = graph.ctx.currentTime;
+    this.eventIndex = 0;
+    this.nextEventTime = graph.ctx.currentTime;
 
     if (this.startupThemePending && this.currentZone) {
       const now = graph.ctx.currentTime;
       const gain = this.getThemeGain(this.currentZone);
       gain.gain.cancelScheduledValues(now);
       gain.gain.setValueAtTime(0, now);
-      gain.gain.linearRampToValueAtTime(THEMES[this.currentZone].volume, now + CROSSFADE_SECONDS);
+      gain.gain.linearRampToValueAtTime(
+        this.currentTheme().volume,
+        now + CROSSFADE_SECONDS,
+      );
       this.startupThemePending = false;
     }
 
@@ -423,6 +613,8 @@ export class MusicPlayer {
 
   private stopSequencer(): void {
     this.playing = false;
+    this.eventIndex = 0;
+    this.nextEventTime = 0;
     if (this.raf !== null) {
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.raf);
       this.raf = null;
@@ -456,26 +648,41 @@ export class MusicPlayer {
       const ctx = graph.ctx;
       const now = ctx.currentTime;
 
-      // If the tab was backgrounded or the context was suspended, nextNoteTime
+      // If the tab was backgrounded or the context was suspended, nextEventTime
       // can fall far behind. Resync instead of bursting stale notes into the
       // past (which would play truncated and be torn down as silent).
-      if (this.nextNoteTime < now - 0.25) {
-        this.stepIndex = 0;
-        this.nextNoteTime = now;
+      if (this.nextEventTime < now - 0.25) {
+        this.eventIndex = 0;
+        this.nextEventTime = now;
       }
 
-      const theme = THEMES[this.currentZone ?? 'oakhaven'];
+      const theme = this.currentTheme();
       const spb = 60 / theme.bpm;
+      if (this.events.length === 0) return;
 
       let scheduled = 0;
-      while (this.nextNoteTime < now + LOOKAHEAD_SECONDS) {
-        const note = theme.notes[this.stepIndex];
-        if (note) this.triggerNote(note, this.nextNoteTime, theme);
-        this.stepIndex = (this.stepIndex + 1) % theme.notes.length;
-        this.nextNoteTime += spb * note.beats;
+      while (this.nextEventTime < now + LOOKAHEAD_SECONDS) {
+        const ev = this.events[this.eventIndex];
+        if (ev) {
+          for (const note of ev.notes) {
+            this.triggerNote(note, this.nextEventTime, theme);
+          }
+        }
+        // Advance to the next event (wrapping at the end of the loop).
+        const nextIndex = (this.eventIndex + 1) % this.events.length;
+        const nextEv = this.events[nextIndex];
+        let deltaBeats: number;
+        if (nextIndex === 0) {
+          // Wrapping to the start of the loop.
+          deltaBeats = theme.loopBeats - ev.absBeat;
+        } else {
+          deltaBeats = nextEv.absBeat - ev.absBeat;
+        }
+        this.eventIndex = nextIndex;
+        this.nextEventTime += spb * deltaBeats;
         // Hard guard against a runaway catch-up loop.
         if (++scheduled > 512) {
-          this.nextNoteTime = now + LOOKAHEAD_SECONDS;
+          this.nextEventTime = now + LOOKAHEAD_SECONDS;
           break;
         }
       }
@@ -486,10 +693,10 @@ export class MusicPlayer {
     this.scheduleTick();
   }
 
-  private triggerNote(note: MelodyNote, startTime: number, theme: ThemeDef): void {
+  private triggerNote(note: ThemeEvent['notes'][number], startTime: number, theme: ThemeDef): void {
     const graph = this.syncGraph();
     if (!graph || !this.masterGain) return;
-    if (!Number.isFinite(note?.midi) || !Number.isFinite(startTime) || note.durBeats <= 0) return;
+    if (!Number.isFinite(note.midi) || !Number.isFinite(startTime) || note.durBeats <= 0) return;
     // Never schedule audio into the past: a stale note would be truncated and,
     // before the resync guard, torn down immediately as silent.
     if (startTime < graph.ctx.currentTime - 0.05) return;
@@ -498,21 +705,33 @@ export class MusicPlayer {
     const dur = (60 / theme.bpm) * note.durBeats;
 
     try {
-      switch (theme.instrument) {
+      switch (note.instrument) {
         case 'flute': {
-          this.playFlute(graph.ctx, gainNode, note.midi, startTime, dur);
+          this.playFlute(graph.ctx, gainNode, note.midi, startTime, dur, note.partVolume);
+          break;
+        }
+        case 'horn': {
+          this.playHorn(graph.ctx, gainNode, note.midi, startTime, dur, note.partVolume);
           break;
         }
         case 'lute': {
-          this.playLute(graph.ctx, gainNode, note.midi, startTime, dur);
+          this.playLute(graph.ctx, gainNode, note.midi, startTime, dur, note.partVolume);
           break;
         }
         case 'harp': {
-          this.playHarp(graph.ctx, gainNode, note.midi, startTime, dur);
+          this.playHarp(graph.ctx, gainNode, note.midi, startTime, dur, note.partVolume);
+          break;
+        }
+        case 'bass': {
+          this.playBass(graph.ctx, gainNode, note.midi, startTime, dur, note.partVolume);
+          break;
+        }
+        case 'drums': {
+          this.playDrums(graph.ctx, gainNode, note.midi, startTime, dur, note.partVolume);
           break;
         }
         case 'combat': {
-          this.playCombatStab(graph.ctx, gainNode, note.midi, startTime, dur * 0.55);
+          this.playCombat(graph.ctx, gainNode, note.midi, startTime, dur, note.partVolume);
           break;
         }
       }
@@ -551,29 +770,39 @@ export class MusicPlayer {
     });
   }
 
+  /* ---------------------------------------------------------------- *
+   * Instruments                                                      *
+   * ---------------------------------------------------------------- */
+
+  /**
+   * Lyrical tin whistle / wooden flute: sine + 5 Hz vibrato LFO + soft swell.
+   */
   private playFlute(
     ctx: AudioContext,
     out: GainNode,
     midi: number,
     startTime: number,
-    dur: number
+    dur: number,
+    partVolume: number,
   ): void {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(mtof(midi), startTime);
 
-    // Gentle breath vibrato (5 Hz)
+    // Breath vibrato (5 Hz) — a flute's signature modulation.
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
     lfo.type = 'sine';
     lfo.frequency.setValueAtTime(5.0, startTime);
-    lfoGain.gain.setValueAtTime(2.2, startTime);
+    lfoGain.gain.setValueAtTime(2.0, startTime);
     lfo.connect(lfoGain);
     lfoGain.connect(osc.frequency);
 
+    // Soft swell attack, gentle release.
+    const peak = 0.30 * partVolume;
     gain.gain.setValueAtTime(0, startTime);
-    gain.gain.linearRampToValueAtTime(0.35, startTime + 0.06);
+    gain.gain.linearRampToValueAtTime(peak, startTime + 0.09);
     gain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
 
     osc.connect(gain);
@@ -587,45 +816,116 @@ export class MusicPlayer {
     this.trackVoice(lfo, lfoGain, startTime + dur + 0.1);
   }
 
+  /**
+   * Heroic French-horn lead: layered sawtooth + square with a warm swell and a
+   * gentle low-pass, used for the wilderness battle-march theme.
+   */
+  private playHorn(
+    ctx: AudioContext,
+    out: GainNode,
+    midi: number,
+    startTime: number,
+    dur: number,
+    partVolume: number,
+  ): void {
+    const freq = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1500, startTime);
+    filter.Q.value = 0.8;
+    filter.connect(out);
+
+    const voices: [OscillatorNode, GainNode][] = [
+      [ctx.createOscillator(), ctx.createGain()],
+      [ctx.createOscillator(), ctx.createGain()],
+    ];
+    voices.forEach(([osc, g], i) => {
+      osc.type = i === 0 ? 'sawtooth' : 'square';
+      osc.frequency.setValueAtTime(freq * (i === 0 ? 1 : 1.005), startTime);
+      const peak = (i === 0 ? 0.34 : 0.22) * partVolume;
+      g.gain.setValueAtTime(0, startTime);
+      g.gain.linearRampToValueAtTime(peak, startTime + 0.15);
+      g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.1);
+      this.trackVoice(osc, g, startTime + dur + 0.1);
+    });
+  }
+
+  /**
+   * Plucked lute / Celtic harp: layered triangle + sawtooth through a snappy
+   * low-pass filter with fast pluck decay.
+   */
+  private playPlucked(
+    ctx: AudioContext,
+    out: GainNode,
+    midi: number,
+    startTime: number,
+    dur: number,
+    partVolume: number,
+    { lpStart, lpEnd, lpQ, attack, peak, decay }: {
+      lpStart: number;
+      lpEnd: number;
+      lpQ: number;
+      attack: number;
+      peak: number;
+      decay: number;
+    },
+  ): void {
+    const freq = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(lpStart, startTime);
+    filter.frequency.exponentialRampToValueAtTime(lpEnd, startTime + decay);
+    filter.Q.value = lpQ;
+    filter.connect(out);
+
+    const envGain = ctx.createGain();
+    envGain.gain.setValueAtTime(0, startTime);
+    envGain.gain.linearRampToValueAtTime(peak, startTime + attack);
+    envGain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.min(decay, dur));
+    envGain.connect(filter);
+
+    const len = Math.min(decay, dur) + 0.05;
+    const oscs: [OscillatorNode, GainNode][] = [
+      [ctx.createOscillator(), ctx.createGain()],
+      [ctx.createOscillator(), ctx.createGain()],
+    ];
+    const types: OscillatorType[] = ['triangle', 'sawtooth'];
+    const mul = [1, 1.5]; // octave + fifth-ish harmonic
+    const gains = [0.6, 0.3];
+    types.forEach((t, i) => {
+      const [osc, g] = oscs[i];
+      osc.type = t;
+      osc.frequency.setValueAtTime(freq * mul[i], startTime);
+      g.gain.value = gains[i] * partVolume;
+      osc.connect(g);
+      g.connect(envGain);
+      osc.start(startTime);
+      osc.stop(startTime + len);
+      this.trackVoice(osc, g, startTime + len + 0.1);
+    });
+    this.trackVoice(oscs[0][0], envGain, startTime + len + 0.1);
+  }
+
   private playLute(
     ctx: AudioContext,
     out: GainNode,
     midi: number,
     startTime: number,
-    dur: number
+    dur: number,
+    partVolume: number,
   ): void {
-    // Layered triangle + sawtooth harmonics with fast low-pass pluck envelope.
-    const freq = mtof(midi);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2200, startTime);
-    filter.frequency.exponentialRampToValueAtTime(400, startTime + 0.25);
-    filter.Q.value = 1.2;
-    filter.connect(out);
-
-    const envGain = ctx.createGain();
-    envGain.gain.setValueAtTime(0, startTime);
-    envGain.gain.linearRampToValueAtTime(0.35, startTime + 0.008);
-    envGain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.min(0.4, dur));
-    envGain.connect(filter);
-
-    const oscs: OscillatorNode[] = [];
-    const types: OscillatorType[] = ['triangle', 'sawtooth'];
-    const gains = [0.6, 0.25];
-    types.forEach((t, i) => {
-      const osc = ctx.createOscillator();
-      osc.type = t;
-      osc.frequency.setValueAtTime(freq * (i === 0 ? 1 : 2), startTime);
-      const g = ctx.createGain();
-      g.gain.value = gains[i];
-      osc.connect(g);
-      g.connect(envGain);
-      osc.start(startTime);
-      osc.stop(startTime + Math.min(0.4, dur) + 0.05);
-      oscs.push(osc);
-      this.trackVoice(osc, g, startTime + Math.min(0.4, dur) + 0.1);
+    this.playPlucked(ctx, out, midi, startTime, dur, partVolume, {
+      lpStart: 2600,
+      lpEnd: 360,
+      lpQ: 1.2,
+      attack: 0.006,
+      peak: 0.34 * partVolume,
+      decay: 0.3,
     });
-    this.trackVoice(oscs[0], envGain, startTime + Math.min(0.4, dur) + 0.1);
   }
 
   private playHarp(
@@ -633,55 +933,115 @@ export class MusicPlayer {
     out: GainNode,
     midi: number,
     startTime: number,
-    dur: number
+    dur: number,
+    partVolume: number,
   ): void {
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(3000, startTime);
-    filter.frequency.exponentialRampToValueAtTime(600, startTime + 0.3);
-    filter.Q.value = 0.8;
-    filter.connect(out);
-
-    [midi, midi + 12].forEach((harmonic, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = i === 0 ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(mtof(harmonic), startTime);
-      const peak = i === 0 ? 0.35 : 0.15;
-      gain.gain.setValueAtTime(0, startTime);
-      gain.gain.linearRampToValueAtTime(peak, startTime + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.min(0.35, dur));
-      osc.connect(gain);
-      gain.connect(filter);
-      osc.start(startTime);
-      osc.stop(startTime + Math.min(0.35, dur) + 0.05);
-      this.trackVoice(osc, gain, startTime + Math.min(0.35, dur) + 0.1);
+    this.playPlucked(ctx, out, midi, startTime, dur, partVolume, {
+      lpStart: 3200,
+      lpEnd: 550,
+      lpQ: 0.9,
+      attack: 0.01,
+      peak: 0.30 * partVolume,
+      decay: 0.35,
     });
   }
 
-  private playCombatStab(
+  /**
+   * Warm low French-horn / cello bass drone: sine with slow swell and a gentle
+   * low-pass shelf.
+   */
+  private playBass(
     ctx: AudioContext,
     out: GainNode,
     midi: number,
     startTime: number,
-    dur: number
+    dur: number,
+    partVolume: number,
   ): void {
-    [midi, midi - 12].forEach((harmonic, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(700, startTime);
+    filter.Q.value = 0.7;
+    filter.connect(out);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(mtof(midi), startTime);
+
+    const peak = 0.17 * partVolume;
+    gain.gain.setValueAtTime(0, startTime);
+    gain.gain.linearRampToValueAtTime(peak, startTime + 0.35);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+    osc.connect(gain);
+    gain.connect(filter);
+    osc.start(startTime);
+    osc.stop(startTime + dur + 0.1);
+
+    this.trackVoice(osc, gain, startTime + dur + 0.1);
+  }
+
+  /**
+   * Soft medieval hand-drum pulse: low sine thud with fast decay.
+   */
+  private playDrums(
+    ctx: AudioContext,
+    out: GainNode,
+    midi: number,
+    startTime: number,
+    dur: number,
+    partVolume: number,
+  ): void {
+    const freq = mtof(midi);
+    const len = Math.min(0.18, dur);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, startTime);
+    gain.gain.setValueAtTime(0.45 * partVolume, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + len);
+
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(startTime);
+    osc.stop(startTime + len + 0.05);
+
+    this.trackVoice(osc, gain, startTime + len + 0.1);
+  }
+
+  /**
+   * Driving minor-key battle ostinato: detuned sawtooth stab, short and tense.
+   */
+  private playCombat(
+    ctx: AudioContext,
+    out: GainNode,
+    midi: number,
+    startTime: number,
+    dur: number,
+    partVolume: number,
+  ): void {
+    const freq = mtof(midi);
+    const len = Math.min(0.3, dur);
+
+    // Two detuned sawtooths for a buzzy, martial bite.
+    const oscs: [OscillatorNode, GainNode][] = [
+      [ctx.createOscillator(), ctx.createGain()],
+      [ctx.createOscillator(), ctx.createGain()],
+    ];
+    oscs.forEach(([osc, g], i) => {
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(mtof(harmonic), startTime);
-
-      const peak = i === 0 ? 0.5 : 0.3;
-      gain.gain.setValueAtTime(0, startTime);
-      gain.gain.linearRampToValueAtTime(peak, startTime + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
-
-      osc.connect(gain);
-      gain.connect(out);
+      osc.frequency.setValueAtTime(freq * (i === 0 ? 1 : 1.006), startTime);
+      const peak = (i === 0 ? 0.45 : 0.3) * partVolume;
+      g.gain.setValueAtTime(0, startTime);
+      g.gain.linearRampToValueAtTime(peak, startTime + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, startTime + len);
+      osc.connect(g);
+      g.connect(out);
       osc.start(startTime);
-      osc.stop(startTime + dur + 0.05);
-      this.trackVoice(osc, gain, startTime + dur + 0.1);
+      osc.stop(startTime + len + 0.05);
+      this.trackVoice(osc, g, startTime + len + 0.1);
     });
   }
 
@@ -750,6 +1110,9 @@ export class MusicPlayer {
     }
     this.ctx = null;
     this.unlocked = false;
+    this.events = [];
+    this.eventIndex = 0;
+    this.nextEventTime = 0;
   }
 
   /** Exposed for diagnostics/tests: shared context and this player's bus. */
