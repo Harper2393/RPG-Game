@@ -5394,22 +5394,25 @@ export class SceneShell {
       }
     }
 
-    // Spawn new loot drops
+    // Spawn new loot drops. Enemy loot spawns where the enemy died
+    // (deathX/deathZ captured at death, before the monster respawns at home),
+    // never at a home/respawn location or another instance's position.
     let spawnIdx = 0;
     for (const item of groundLoot) {
       if (this.lootVisuals.has(item.id)) continue;
       let bx = this.playerGroup.position.x;
       let bz = this.playerGroup.position.z;
       if (item.enemyId) {
-        if (this.lastDeadMonsterPos) {
+        if (item.x !== undefined && item.z !== undefined) {
+          bx = item.x;
+          bz = item.z;
+        } else if (this.lastDeadMonsterPos) {
           bx = this.lastDeadMonsterPos.x;
           bz = this.lastDeadMonsterPos.z;
-        } else {
-          const fallbackSpawn = this.monsters.find((m) => m.enemyId === item.enemyId);
-          if (fallbackSpawn) {
-            bx = fallbackSpawn.curX;
-            bz = fallbackSpawn.curZ;
-          }
+          // Record the death coordinates on the loot record so they persist
+          // instead of relying on a fragile global that can be overwritten.
+          item.x = bx;
+          item.z = bz;
         }
       }
       const angle = (item.id * 1.7 + spawnIdx * 1.25) % (Math.PI * 2);
@@ -6400,8 +6403,7 @@ export class SceneShell {
     }
     // Wipe aggro/combat state on the persistent world enemy so the monster
     // respawns fully passive; only natural proximity re-aggro can trigger it.
-    const we =
-      this.gameState?.worldEnemies?.[m.spawnId] ?? this.gameState?.worldEnemies?.[m.enemyId];
+    const we = this.gameState?.worldEnemies?.[m.spawnId];
     if (we) {
       we.currentHp = we.maxHp;
       we.inCombat = false;
@@ -6689,8 +6691,7 @@ export class SceneShell {
       // revives at its home coordinates. The overhead HP bar is hidden because
       // showEnemyHp is false once state.combat is cleared and world HP is 0.
       for (const m of this.monsters) {
-        const we =
-          state.worldEnemies ? (state.worldEnemies[m.spawnId] ?? state.worldEnemies[m.enemyId]) : null;
+        const we = state.worldEnemies ? state.worldEnemies[m.spawnId] : null;
         const isDeadNow = m.isDead || !!(we && we.currentHp <= 0);
         if (isDeadNow && !m.isDead) {
           m.isDead = true;
@@ -6800,11 +6801,11 @@ export class SceneShell {
     } else {
       // Out of combat: check if targeted or candidate monster has damaged persistent HP
       const candidate = target ?? this.monsters.find((m) => {
-        const we = state.worldEnemies ? (state.worldEnemies[m.spawnId] ?? state.worldEnemies[m.enemyId]) : null;
+        const we = state.worldEnemies ? state.worldEnemies[m.spawnId] : null;
         return we && we.currentHp > 0 && we.currentHp < we.maxHp;
       });
       if (candidate) {
-        const we = state.worldEnemies ? (state.worldEnemies[candidate.spawnId] ?? state.worldEnemies[candidate.enemyId]) : null;
+        const we = state.worldEnemies ? state.worldEnemies[candidate.spawnId] : null;
         if (we && we.currentHp > 0 && we.currentHp < we.maxHp) {
           showEnemyHp = true;
           enemyName = candidate.name;
