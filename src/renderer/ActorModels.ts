@@ -2558,6 +2558,7 @@ export function createArticulatedMonster(
   let isFloating = false;
 
   const timber = woodMaps(textures, 'timber');
+  const bark = woodMaps(textures, 'bark');
   const fab = fabricMaps(textures);
   const woodMat = actorMat({ color: '#6e4729', roughness: 0.82, ...timber }, 0.44, 0.4);
   const ironMat = actorMat({ color: '#3b3f48', metalness: 0.76, roughness: 0.38 }, 0.5, 0.4);
@@ -2631,10 +2632,10 @@ export function createArticulatedMonster(
     hitHeight = 1.45;
     barOffsetY = 2.35;
     tagOffsetY = 2.95;
-    const hideMat = actorMat({ color: '#f2ece2', roughness: 0.85 }, 0.45, 0.4);
-    const spotMat = actorMat({ color: '#2b241e', roughness: 0.88 }, 0.4, 0.42);
-    const snoutMat = actorMat({ color: '#dfb2aa', roughness: 0.78 }, 0.45, 0.36);
-    const hornMat = actorMat({ color: '#d7c8a5', roughness: 0.52 }, 0.48, 0.34);
+    const hideMat = actorMat({ color: '#f2ece2', roughness: 0.85, ...bark }, 0.45, 0.4);
+    const spotMat = actorMat({ color: '#2b241e', roughness: 0.88, ...bark }, 0.4, 0.42);
+    const snoutMat = actorMat({ color: '#dfb2aa', roughness: 0.78, ...fab }, 0.45, 0.36);
+    const hornMat = actorMat({ color: '#d7c8a5', roughness: 0.52, ...bark }, 0.48, 0.34);
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#140e0c' });
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.62, 1.24), hideMat);

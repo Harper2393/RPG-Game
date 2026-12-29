@@ -2355,6 +2355,7 @@ export class SceneShell {
     const barkTex = this.textures.getRepeat('bark', 1, 2);
     const slateRoof = this.textures.getRepeat('slate', 2.4, 1.6);
     const runesTex = this.textures.getRepeat('runes', 1, 1.6);
+    const fabricTex = this.textures.getRepeat('fabric', 2, 2);
 
     const nScale = (sx: number, sy = sx) => new THREE.Vector2(sx, sy);
 
@@ -2407,7 +2408,14 @@ export class SceneShell {
       ...(dirtTex.bumpMap ? { bumpMap: dirtTex.bumpMap, bumpScale: 0.06 } : {}),
       ...(dirtTex.roughnessMap ? { roughnessMap: dirtTex.roughnessMap } : {})
     });
-    const plasterMat = new THREE.MeshStandardMaterial({ color: '#ece0c9', roughness: 0.86 });
+    const plasterMat = new THREE.MeshStandardMaterial({
+      color: '#ece0c9',
+      roughness: 0.86,
+      ...(fabricTex.map ? { map: fabricTex.map } : {}),
+      ...(fabricTex.normalMap ? { normalMap: fabricTex.normalMap, normalScale: nScale(0.6) } : {}),
+      ...(fabricTex.bumpMap ? { bumpMap: fabricTex.bumpMap, bumpScale: 0.04 } : {}),
+      ...(fabricTex.roughnessMap ? { roughnessMap: fabricTex.roughnessMap } : {})
+    });
     const woodMat = new THREE.MeshStandardMaterial({
       color: '#a37247',
       roughness: 0.8,
