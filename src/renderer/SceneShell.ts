@@ -586,6 +586,49 @@ const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
   { spawnId: 'silverbrook_bandit_1', enemyId: 'highway_bandit', x: 72.5, z: 14.5, radius: 1.1, speed: 0.72, phase: 4.2 }
 ];
 
+/**
+ * Level-scaled respawn timers (seconds):
+ *   low-level  ~10-15s, mid-level ~25-40s, higher-level ~45-60s.
+ * Defeated monsters respawn at their home coordinates after this delay,
+ * never where they died.
+ */
+function respawnSecondsForLevel(combatLevel: number): number {
+  if (combatLevel < 10) return 12;
+  if (combatLevel < 25) return 32;
+  return 52;
+}
+
+/**
+ * Logical walk/chase speeds per creature type so speeds are not uniform.
+ * Agile beasts move faster; standard humanoids move at a normal pace;
+ * heavy/armored foes move noticeably slower.
+ */
+const MONSTER_SPEED_BY_ID: Record<string, number> = {
+  // Agile beasts — faster
+  field_rat: 1.05,
+  young_wolf: 1.05,
+  dire_wolf: 1.0,
+  // Standard humanoids — normal pace
+  chicken: 0.8,
+  goblin: 0.72,
+  goblin_raider: 0.72,
+  road_highwayman: 0.72,
+  coast_smuggler: 0.74,
+  highway_bandit: 0.72,
+  cove_pirate: 0.72,
+  coastal_crab: 0.85,
+  meadow_cow: 0.4,
+  dark_cultist: 0.55,
+  ironcrag_guard: 0.62,
+  // Heavy / armored — noticeably slower
+  skeleton_archer: 0.5,
+  adamant_golem: 0.45,
+};
+
+function monsterSpeedFor(enemyId: string, fallback: number): number {
+  return MONSTER_SPEED_BY_ID[enemyId] ?? fallback;
+}
+
 interface WorldMonsterInstance {
   spawnId: string;
   enemyId: string;
@@ -604,6 +647,8 @@ interface WorldMonsterInstance {
   curZ: number;
   aiState: 'idle' | 'chasing' | 'returning';
   leashRadius: number;
+  /** Seconds remaining until this dead monster respawns at home (-1 when not pending). */
+  respawnTimer: number;
 }
 
 interface AmbientNpcInstance {
@@ -707,6 +752,8 @@ export class SceneShell {
   private grassMesh: THREE.InstancedMesh | null = null;
   private lootVisuals = new Map<number, GroundLootVisual>();
   private lastDeadMonsterPos: { x: number; z: number } | null = null;
+  /** The latest GameState synced from the engine, used to reset world-enemy aggro on respawn. */
+  private gameState?: GameState;
 
   // Lightweight grounded contact shadows (shared radial-gradient disc, no shadow maps)
   private contactShadows!: ContactShadowManager;
@@ -723,7 +770,6 @@ export class SceneShell {
   private playerCombatLevel = 3;
   private runEnabled = true;
   private playerAttackPulse = 0;
-  private lastWasCombatEnemyHp = 0;
 
   // Overhead Monster Tag Sprite
   private tagSprite: THREE.Sprite | null = null;
@@ -5033,7 +5079,7 @@ export class SceneShell {
         homeX: spawn.x,
         homeZ: spawn.z,
         radius: spawn.radius,
-        speed: spawn.speed,
+        speed: monsterSpeedFor(spawn.enemyId, spawn.speed),
         phase: spawn.phase,
         movePhase: 0,
         attackPulse: 0,
@@ -5041,7 +5087,8 @@ export class SceneShell {
         curX: spawn.x,
         curZ: spawn.z,
         aiState: 'idle',
-        leashRadius: 10.0
+        leashRadius: 10.0,
+        respawnTimer: -1
       };
       this.monsters.push(inst);
       this.monsterMap.set(spawn.spawnId, inst);
@@ -6310,6 +6357,40 @@ export class SceneShell {
     return this.getPlayerPose();
   }
 
+  /**
+   * Resurrect a defeated monster at its original home spawn coordinates and
+   * wipe all aggro/combat state so it never respawns targeting or aggroed.
+   * Only naturally aggressive enemies can re-aggro, and only when the player
+   * enters their tile aggro radius (handled in the idle patrol branch).
+   */
+  private resurrectMonster(m: WorldMonsterInstance): void {
+    m.isDead = false;
+    m.respawnTimer = -1;
+    m.curX = m.homeX;
+    m.curZ = m.homeZ;
+    m.aiState = 'idle';
+    m.movePhase = 0;
+    m.attackPulse = 0;
+    m.rig.root.position.set(m.homeX, this.getSurfaceY(m.homeX, m.homeZ), m.homeZ);
+    m.rig.root.visible = true;
+    // Wipe the combat target if it points at this spawn.
+    if (this.targetedSpawnId === m.spawnId) {
+      this.targetedSpawnId = null;
+      this.targetRing.visible = false;
+    }
+    // Wipe aggro/combat state on the persistent world enemy so the monster
+    // respawns fully passive; only natural proximity re-aggro can trigger it.
+    const we =
+      this.gameState?.worldEnemies?.[m.spawnId] ?? this.gameState?.worldEnemies?.[m.enemyId];
+    if (we) {
+      we.currentHp = we.maxHp;
+      we.inCombat = false;
+      we.aggroed = false;
+      we.inAttackRange = false;
+      we.attackCooldownTicks = undefined;
+    }
+  }
+
   private triggerInteraction(interaction: SceneInteraction, hitPoint: THREE.Vector3): void {
     if (interaction.type === 'combat' && interaction.spawnId) {
       const inst = this.monsterMap.get(interaction.spawnId);
@@ -6505,6 +6586,8 @@ export class SceneShell {
         this.targetedSpawnId = target?.spawnId ?? null;
       }
 
+      this.gameState = state;
+
       const enemyHp = state.combat?.enemyHp ?? 0;
       const isDeadNow = enemyHp <= 0;
       if (target) {
@@ -6516,12 +6599,32 @@ export class SceneShell {
         const combatKey = state.combat?.spawnId ?? state.combat?.enemyId;
         const isAggroed =
           combatKey != null && state.worldEnemies?.[combatKey]?.aggroed === true;
-        target.aiState = isAggroed ? 'chasing' : 'idle';
-        if (isDeadNow && this.lastWasCombatEnemyHp > 0) {
+
+        // Transition into death: start the level-scaled respawn timer, hide the
+        // rig, and wipe the combat target so a slain enemy never respawns
+        // targeted or aggroed. Respawn happens later, at the monster's home.
+        if (isDeadNow && !target.isDead) {
+          target.isDead = true;
+          target.respawnTimer = respawnSecondsForLevel(target.combatLevel);
+          target.aiState = 'idle';
+          target.rig.root.visible = false;
+          target.attackPulse = 0;
+          target.movePhase = 0;
           this.lastDeadMonsterPos = { x: target.curX, z: target.curZ };
+          if (this.targetedSpawnId === target.spawnId) {
+            this.targetedSpawnId = null;
+            this.targetRing.visible = false;
+          }
         }
-        target.isDead = isDeadNow;
-        if (!isDeadNow) {
+
+        if (target.isDead) {
+          // Stay visually dead (rig hidden, idle) until the respawn timer
+          // expires, regardless of the engine's combat-task revive bookkeeping.
+          target.aiState = 'idle';
+          if (target.rig.root.visible) target.rig.root.visible = false;
+          this.targetRing.visible = false;
+        } else {
+          target.aiState = isAggroed ? 'chasing' : 'idle';
           target.rig.root.visible = true;
           this.targetRing.visible = true;
           this.targetRing.position.set(
@@ -6540,21 +6643,11 @@ export class SceneShell {
             this.playerGroup.position.x - target.curX,
             this.playerGroup.position.z - target.curZ
           );
-        } else {
-          this.targetRing.visible = false;
-          target.aiState = 'idle';
         }
       }
-      this.lastWasCombatEnemyHp = enemyHp;
     } else {
-      this.lastWasCombatEnemyHp = 0;
-      for (const m of this.monsters) {
-        if (m.isDead) {
-          m.isDead = false;
-          m.rig.root.visible = true;
-          m.aiState = 'idle';
-        }
-      }
+      // Dead monsters are NOT resurrected here: they remain dead until their
+      // level-scaled respawn timer expires, then respawn at their home coords.
       if (!this.pendingTargetSpawnId) {
         this.targetedSpawnId = null;
         this.targetRing.visible = false;
@@ -7148,6 +7241,14 @@ export class SceneShell {
       if (m.isDead) {
         m.aiState = 'idle';
         if (m.rig.root.visible) m.rig.root.visible = false;
+        // Count down the level-scaled respawn timer, then resurrect at the
+        // monster's original home coordinates (never where it died).
+        if (m.respawnTimer > 0) {
+          m.respawnTimer -= dt;
+          if (m.respawnTimer <= 0) {
+            this.resurrectMonster(m);
+          }
+        }
         animateMonster(m.rig, {
           time: this.animTime,
           isMoving: false,
