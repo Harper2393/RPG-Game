@@ -272,6 +272,10 @@ function bootstrap(): void {
     },
     onCameraFocusChange: (mode, npcId, immediate) => {
       sceneShell?.setCameraFocusMode(mode, npcId, immediate);
+    },
+    onRespawn: () => {
+      const pose = sceneShell?.respawnToDefaultSpawn() ?? null;
+      return pose;
     }
   });
 

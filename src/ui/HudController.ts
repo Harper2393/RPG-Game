@@ -62,6 +62,8 @@ export interface HudOptions {
   onRunToggle?: (enabled: boolean) => void;
   onCameraFocusChange?: (mode: HudCameraFocusMode, npcId?: string, immediate?: boolean) => void;
   onZoomChange?: (distance: number) => void;
+  /** Teleports the player to the default spawn and snaps the camera. Returns the new pose. */
+  onRespawn?: () => { x: number; y: number; z: number; rotY: number } | null;
   initialZoomDistance?: number;
 }
 
@@ -203,6 +205,7 @@ export class HudController {
     immediate?: boolean
   ) => void;
   private readonly onZoomChange?: (distance: number) => void;
+  private readonly onRespawn?: () => { x: number; y: number; z: number; rotY: number } | null;
 
   public static readonly AUDIO_SETTINGS_KEY = 'eldoria_audio_settings_v1';
   private readonly musicPlayer = new MusicPlayer();
@@ -298,6 +301,7 @@ export class HudController {
     this.onRunToggle = options.onRunToggle;
     this.onCameraFocusChange = options.onCameraFocusChange;
     this.onZoomChange = options.onZoomChange;
+    this.onRespawn = options.onRespawn;
     this.currentZoomDistance = Math.max(
       ZOOM_MIN,
       Math.min(ZOOM_MAX, options.initialZoomDistance ?? ZOOM_DEFAULT)
@@ -551,6 +555,25 @@ export class HudController {
         case 'reset':
           this.handleReset();
           break;
+        case 'respawn': {
+          const pose = this.onRespawn?.();
+          if (pose) {
+            this.engine.state.playerX = pose.x;
+            this.engine.state.playerY = pose.y;
+            this.engine.state.playerZ = pose.z;
+            this.engine.state.playerRotY = pose.rotY;
+            // Clear all enemy aggro/combat pursuit so nothing chases the player
+            // after the teleport.
+            const enemies = this.engine.state.worldEnemies;
+            if (enemies) {
+              for (const key of Object.keys(enemies)) {
+                this.engine.dropEnemyAggro(key);
+              }
+            }
+          }
+          this.handleSave(true);
+          break;
+        }
         case 'stop-task':
           this.engine.stopTask();
           break;
@@ -1791,6 +1814,7 @@ export class HudController {
           <button type="button" class="btn-util btn-primary" data-action="save">Save</button>
           <button type="button" class="btn-util" data-action="load">Load</button>
           <button type="button" class="btn-util btn-danger" data-action="reset">Reset</button>
+          <button type="button" class="btn-util" data-action="respawn">Respawn / Unstuck</button>
         </div>
       </div>
     `;
