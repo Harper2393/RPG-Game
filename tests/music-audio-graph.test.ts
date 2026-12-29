@@ -44,8 +44,8 @@ function advanceAndTick(ctx: FakeAudioContext, music: MusicPlayer, seconds: numb
 
 function isLfo(osc: FakeOscillatorNode): boolean {
   if (osc.startedAt === null) return false;
-  // The flute's breath vibrato LFO runs at 5.6 Hz; no musical note does.
-  return Math.abs(osc.frequency.valueAt(osc.startedAt) - 5.6) < 0.01;
+  // The flute's breath vibrato LFO runs at 5.0 Hz; no musical note does.
+  return Math.abs(osc.frequency.valueAt(osc.startedAt) - 5.0) < 0.01;
 }
 
 function isChordOsc(osc: FakeOscillatorNode): boolean {
