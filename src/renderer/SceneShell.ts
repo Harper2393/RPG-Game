@@ -7286,17 +7286,30 @@ export class SceneShell {
       m.attackPulse = Math.max(0, m.attackPulse - dt * 2.8);
       const isMyTarget = this.targetedSpawnId === m.spawnId;
 
-      if (m.isDead) {
+      const we = this.gameState?.worldEnemies
+        ? (this.gameState.worldEnemies[m.spawnId] ?? this.gameState.worldEnemies[m.enemyId])
+        : null;
+      const engineHp = we?.hp ?? (m.isDead ? 0 : 1);
+      const engineDead = engineHp <= 0;
+      if (engineDead && !m.isDead) {
+        m.isDead = true;
+        if (m.respawnTimer <= 0) m.respawnTimer = respawnSecondsForLevel(m.combatLevel);
         m.aiState = 'idle';
-        if (m.rig.root.visible) m.rig.root.visible = false;
-        // Never leave a dead/respawning monster as the active combat target.
+        m.rig.root.visible = false;
+        m.attackPulse = 0;
+      }
+      if (m.respawnTimer > 0) {
+        m.isDead = true;
+      }
+
+      if (m.isDead || engineDead || m.respawnTimer > 0) {
+        m.aiState = 'idle';
+        m.rig.root.visible = false;
         if (this.targetedSpawnId === m.spawnId) {
           this.targetedSpawnId = null;
           this.pendingTargetSpawnId = null;
           this.targetRing.visible = false;
         }
-        // Count down the level-scaled respawn timer, then resurrect at the
-        // monster's original home coordinates (never where it died).
         if (m.respawnTimer > 0) {
           m.respawnTimer -= dt;
           if (m.respawnTimer <= 0) {
