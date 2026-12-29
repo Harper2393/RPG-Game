@@ -11,9 +11,15 @@
  *  - Wilderness road: adventurous folk melody
  *  - Dawnport: coastal/harbor theme
  *  - Active combat: tense combat motif (overrides all zones)
+ *
+ * Audio output: this player does NOT own an AudioContext. It routes through the
+ * shared AudioEngine (one AudioContext + one master output, also used by the
+ * SFX engine) so music and effects cannot get stuck on separate suspended
+ * contexts. See src/audio/AudioEngine.ts.
  */
 
-import { GameState } from '../engine/types';
+import { getAudioEngine } from './AudioEngine';
+import type { GameState } from '../engine/types';
 
 export type MusicZone = 'oakhaven' | 'dawnport' | 'wilderness' | 'combat';
 
@@ -28,7 +34,7 @@ interface MelodyNote {
 interface ThemeDef {
   bpm: number;
   instrument: Instrument;
-  volume: number; // gain into the master bus (0..1)
+  volume: number; // gain into the music bus (0..1)
   notes: MelodyNote[];
   loopBeats: number;
 }
@@ -123,6 +129,9 @@ const CROSSFADE_SECONDS = 1.4;
 const LOOKAHEAD_SECONDS = 0.1;
 const DEFAULT_MUSIC_VOLUME = 0.5;
 
+// Bright C-major triad used as an audible confirmation when music is switched on.
+export const MUSIC_TEST_CHORD_FREQS = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+
 /**
  * Deterministic player world zone detection from simulated world position.
  * Combat overrides every zone.
@@ -143,6 +152,7 @@ export function detectMusicZone(state: GameState): MusicZone {
 
 export class MusicPlayer {
   private ctx: AudioContext | null = null;
+  /** This player's bus -> shared master output (shared AudioContext). */
   private masterGain: GainNode | null = null;
   private readonly themeGains = new Map<MusicZone, GainNode>();
   private readonly activeVoices: Array<{ osc: OscillatorNode; gain: GainNode }> = [];
@@ -153,67 +163,78 @@ export class MusicPlayer {
   private playing = false;
 
   private currentZone: MusicZone | null = null;
+  /** True when the zone changed before the audio graph existed. */
+  private startupThemePending = true;
+  /** Set when music is switched on so the confirmation chord plays once audio runs. */
+  private pendingTestChord = false;
   private raf: number | null = null;
   private stepIndex = 0;
   private nextNoteTime = 0;
 
+  private engineUnsub: (() => void) | null = null;
+  private autoUnlockHandlers: Array<() => void> = [];
+
   constructor() {
     this.setupAutoUnlock();
+
+    const engine = getAudioEngine();
+    if (engine) {
+      // Start as soon as the shared context is running (e.g. unlocked by SFX).
+      this.engineUnsub = engine.onUnlocked(() => {
+        this.unlocked = true;
+        this.maybeStartSequencer();
+      });
+      if (engine.isUnlocked && engine.context?.state === 'running') {
+        this.unlocked = true;
+        this.maybeStartSequencer();
+      }
+    }
   }
 
-  private getContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
-    if (this.ctx) return this.ctx;
-
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(this.applyMutedVolume(), this.ctx.currentTime);
-      this.masterGain.connect(this.ctx.destination);
-    } catch {
-      this.ctx = null;
-      this.masterGain = null;
+  /**
+   * Resolve the shared AudioContext and this player's bus on the shared output
+   * chain. Creates no context by itself: the context is created/resumed by
+   * AudioEngine.unlock() from a user gesture, which also keeps iOS happy.
+   * Returns null in headless environments or when Web Audio is unavailable.
+   */
+  private syncGraph(): { ctx: AudioContext; bus: GainNode } | null {
+    const engine = getAudioEngine();
+    if (!engine) return null;
+    const ctx = engine.context;
+    if (!ctx) return null;
+    this.ctx = ctx;
+    if (!this.masterGain) {
+      const master = engine.master;
+      if (!master) return null;
+      const bus = ctx.createGain();
+      bus.gain.value = this.enabled ? this.volume : 0;
+      bus.connect(master);
+      this.masterGain = bus;
     }
-    return this.ctx;
+    return { ctx, bus: this.masterGain };
   }
 
   private setupAutoUnlock(): void {
     if (typeof window === 'undefined') return;
 
-    const unlock = () => {
-      this.unlock();
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('touchstart', unlock);
-      window.removeEventListener('keydown', unlock);
-      window.removeEventListener('click', unlock);
-    };
-
-    window.addEventListener('pointerdown', unlock, { passive: true, once: true });
-    window.addEventListener('touchstart', unlock, { passive: true, once: true });
-    window.addEventListener('keydown', unlock, { passive: true, once: true });
-    window.addEventListener('click', unlock, { passive: true, once: true });
+    // Permanent listeners (not once: iOS can suspend/interrupt the shared
+    // context later and the next interaction must resume it again).
+    const unlock = () => this.unlock();
+    this.autoUnlockHandlers.push(unlock);
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    window.addEventListener('click', unlock, { passive: true });
   }
 
   public unlock(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
-    if (this.unlocked && ctx.state === 'running') return;
-    if (ctx.state === 'suspended') {
-      ctx.resume().then(() => {
-        this.unlocked = true;
-        this.maybeStartSequencer();
-      }).catch(() => {
-        // Safe no-op on headless or permissions block
-      });
-    } else {
+    const engine = getAudioEngine();
+    if (!engine) return;
+    void engine.unlock().then(() => {
+      if (!this.enabled) return;
       this.unlocked = true;
       this.maybeStartSequencer();
-    }
+    });
   }
 
   public isUnlocked(): boolean {
@@ -229,17 +250,37 @@ export class MusicPlayer {
   }
 
   /**
-   * Enable/disable background music. Silences the master bus immediately so
-   * toggling is audible instantly, even mid-crossfade.
+   * Enable/disable background music. Turning on resumes the shared context
+   * (when needed), starts the sequencer and immediately plays a short test
+   * chord so the user gets audible confirmation of the change.
    */
   public setEnabled(on: boolean): void {
+    const wasEnabled = this.enabled;
     this.enabled = on;
     this.applyMasterVolume();
+
     if (!on) {
       this.stopSequencer();
-    } else {
-      this.maybeStartSequencer();
+      return;
     }
+
+    if (!wasEnabled) this.pendingTestChord = true;
+
+    const graph = this.syncGraph();
+    if (graph && graph.ctx.state === 'running') {
+      this.unlocked = true;
+      this.maybeStartSequencer();
+      this.flushPendingTestChord();
+      return;
+    }
+
+    if (!wasEnabled) {
+      // Transitioning on: this is a user gesture (the Music toggle), so create
+      // and resume the shared context, then start and play the chord.
+      void this.startAfterResume();
+    }
+    // Already enabled but the shared context is still suspended (e.g. the tab
+    // was backgrounded): the permanent gesture listeners resume and restart it.
   }
 
   public toggle(): boolean {
@@ -261,42 +302,57 @@ export class MusicPlayer {
 
   /**
    * Re-evaluate the zone from engine state and crossfade themes when it changes.
-   * Call on every state sync / tick.
+   * Call on every state sync / tick (HudController does this every frame).
+   * Invalid (NaN/Infinity) coordinates are ignored so a bad position cannot
+   * kill the soundtrack.
    */
   public updateZone(state: GameState): void {
+    if (!Number.isFinite(state.playerX) || !Number.isFinite(state.playerZ)) return;
     const zone = detectMusicZone(state);
     if (zone === this.currentZone) return;
     this.enterZone(zone);
   }
 
   private enterZone(zone: MusicZone): void {
-    const ctx = this.getContext();
-    if (!ctx || !this.masterGain) return;
+    if (this.currentZone === zone && !this.startupThemePending) return;
 
-    try {
-      const now = ctx.currentTime;
-      const fromGain = this.currentZone ? this.getThemeGain(this.currentZone) : null;
-      const toGain = this.getThemeGain(zone);
+    const previous = this.currentZone;
+    this.currentZone = zone;
+    this.stepIndex = 0;
 
-      if (fromGain) {
-        fromGain.gain.linearRampToValueAtTime(fromGain.gain.value, now);
-        fromGain.gain.linearRampToValueAtTime(0, now + CROSSFADE_SECONDS);
-      }
-      toGain.gain.setValueAtTime(0, now);
-      toGain.gain.linearRampToValueAtTime(THEMES[zone].volume, now + CROSSFADE_SECONDS);
-
-      this.currentZone = zone;
-      this.stepIndex = 0;
-      this.nextNoteTime = now;
-
-      this.maybeStartSequencer();
-    } catch {
-      // Safe no-op
+    const graph = this.syncGraph();
+    if (!graph) {
+      // No audio graph yet (e.g. constructed before the first gesture). Keep
+      // the zone; the first start fades the new theme in.
+      this.startupThemePending = true;
+      this.nextNoteTime = 0;
+      return;
     }
+
+    const { ctx } = graph;
+    const now = ctx.currentTime;
+    const fromGain = previous && previous !== zone ? this.getThemeGain(previous) : null;
+    const toGain = this.getThemeGain(zone);
+
+    if (this.startupThemePending) {
+      // First audible start: bring the theme in (nothing has been playing).
+      this.startupThemePending = false;
+    } else if (fromGain) {
+      fromGain.gain.cancelScheduledValues(now);
+      fromGain.gain.setValueAtTime(fromGain.gain.value, now);
+      fromGain.gain.linearRampToValueAtTime(0, now + CROSSFADE_SECONDS);
+    }
+
+    toGain.gain.cancelScheduledValues(now);
+    toGain.gain.setValueAtTime(0, now);
+    toGain.gain.linearRampToValueAtTime(THEMES[zone].volume, now + CROSSFADE_SECONDS);
+
+    this.nextNoteTime = now;
+    this.maybeStartSequencer();
   }
 
   private getThemeGain(zone: MusicZone): GainNode {
-    const ctx = this.getContext();
+    const ctx = this.ctx;
     if (!ctx) throw new Error('AudioContext unavailable');
     let gain = this.themeGains.get(zone);
     if (!gain) {
@@ -321,14 +377,45 @@ export class MusicPlayer {
     }
   }
 
+  private async startAfterResume(): Promise<void> {
+    const engine = getAudioEngine();
+    if (!engine) return;
+    await engine.unlock();
+    if (!this.enabled) return;
+    this.unlocked = true;
+    const graph = this.syncGraph();
+    if (!graph || graph.ctx.state !== 'running') return;
+    this.maybeStartSequencer();
+    this.flushPendingTestChord();
+  }
+
   private maybeStartSequencer(): void {
     if (this.playing) return;
-    const shouldPlay = this.enabled && this.unlocked && !!this.ctx && !!this.currentZone;
-    if (!shouldPlay) return;
+    const graph = this.syncGraph();
+    if (!graph || graph.ctx.state !== 'running') return;
+    if (!this.enabled || !this.currentZone) return;
+
     this.playing = true;
     this.stepIndex = 0;
-    this.nextNoteTime = this.ctx!.currentTime;
+    this.nextNoteTime = graph.ctx.currentTime;
+
+    if (this.startupThemePending && this.currentZone) {
+      const now = graph.ctx.currentTime;
+      const gain = this.getThemeGain(this.currentZone);
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(THEMES[this.currentZone].volume, now + CROSSFADE_SECONDS);
+      this.startupThemePending = false;
+    }
+
     this.tick();
+    this.flushPendingTestChord();
+  }
+
+  private flushPendingTestChord(): void {
+    if (!this.pendingTestChord || !this.playing || !this.enabled) return;
+    this.pendingTestChord = false;
+    this.playTestChord();
   }
 
   private stopSequencer(): void {
@@ -339,35 +426,70 @@ export class MusicPlayer {
     }
   }
 
+  private scheduleTick(): void {
+    if (typeof requestAnimationFrame === 'function') {
+      this.raf = requestAnimationFrame(() => this.tick());
+    } else {
+      this.raf = null;
+    }
+  }
+
   private tick(): void {
-    if (!this.playing || !this.ctx || !this.masterGain || !this.currentZone) {
+    if (!this.playing) {
       this.raf = null;
       return;
     }
 
+    const graph = this.syncGraph();
+    if (!graph || graph.ctx.state !== 'running') {
+      // Suspended/interrupted (iOS backgrounding, audio interruption): keep the
+      // loop alive and resume via unlock()/gesture listeners. Never schedule
+      // notes into a non-running context.
+      this.scheduleTick();
+      return;
+    }
+
     try {
-      const now = this.ctx.currentTime;
-      const theme = THEMES[this.currentZone];
+      const ctx = graph.ctx;
+      const now = ctx.currentTime;
+
+      // If the tab was backgrounded or the context was suspended, nextNoteTime
+      // can fall far behind. Resync instead of bursting stale notes into the
+      // past (which would play truncated and be torn down as silent).
+      if (this.nextNoteTime < now - 0.25) {
+        this.stepIndex = 0;
+        this.nextNoteTime = now;
+      }
+
+      const theme = THEMES[this.currentZone ?? 'oakhaven'];
       const spb = 60 / theme.bpm;
 
+      let scheduled = 0;
       while (this.nextNoteTime < now + LOOKAHEAD_SECONDS) {
         const note = theme.notes[this.stepIndex];
-        if (note) {
-          this.triggerNote(note, this.nextNoteTime, theme);
-        }
+        if (note) this.triggerNote(note, this.nextNoteTime, theme);
         this.stepIndex = (this.stepIndex + 1) % theme.notes.length;
         this.nextNoteTime += spb * note.beats;
+        // Hard guard against a runaway catch-up loop.
+        if (++scheduled > 512) {
+          this.nextNoteTime = now + LOOKAHEAD_SECONDS;
+          break;
+        }
       }
     } catch {
       // Safe no-op: a bad note should never kill the sequencer.
     }
 
-    this.raf = requestAnimationFrame(() => this.tick());
+    this.scheduleTick();
   }
 
   private triggerNote(note: MelodyNote, startTime: number, theme: ThemeDef): void {
-    const ctx = this.getContext();
-    if (!ctx || !this.masterGain) return;
+    const graph = this.syncGraph();
+    if (!graph || !this.masterGain) return;
+    if (!Number.isFinite(note?.midi) || !Number.isFinite(startTime) || note.durBeats <= 0) return;
+    // Never schedule audio into the past: a stale note would be truncated and,
+    // before the resync guard, torn down immediately as silent.
+    if (startTime < graph.ctx.currentTime - 0.05) return;
 
     const gainNode = this.getThemeGain(this.currentZone ?? 'oakhaven');
     const dur = (60 / theme.bpm) * note.durBeats;
@@ -375,25 +497,55 @@ export class MusicPlayer {
     try {
       switch (theme.instrument) {
         case 'flute': {
-          this.playFlute(ctx, gainNode, note.midi, startTime, dur);
+          this.playFlute(graph.ctx, gainNode, note.midi, startTime, dur);
           break;
         }
         case 'lute': {
-          this.playLute(ctx, gainNode, note.midi, startTime, dur);
+          this.playLute(graph.ctx, gainNode, note.midi, startTime, dur);
           break;
         }
         case 'harp': {
-          this.playHarp(ctx, gainNode, note.midi, startTime, dur);
+          this.playHarp(graph.ctx, gainNode, note.midi, startTime, dur);
           break;
         }
         case 'combat': {
-          this.playCombatStab(ctx, gainNode, note.midi, startTime, dur * 0.55);
+          this.playCombatStab(graph.ctx, gainNode, note.midi, startTime, dur * 0.55);
           break;
         }
       }
     } catch {
       // Safe no-op
     }
+  }
+
+  /**
+   * Play a short, bright major triad through the music bus. Called the moment
+   * music is switched on so the user gets instant confirmation that audio is
+   * actually flowing (and that the shared context resumed on iOS).
+   */
+  public playTestChord(): void {
+    if (!this.enabled) return;
+    const graph = this.syncGraph();
+    if (!graph || graph.ctx.state !== 'running' || !this.masterGain) return;
+
+    const { ctx } = graph;
+    const now = ctx.currentTime + 0.04;
+    const bus = this.masterGain;
+
+    MUSIC_TEST_CHORD_FREQS.forEach((freq, index) => {
+      const start = now + index * 0.035;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.24, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
+      osc.connect(gain);
+      gain.connect(bus);
+      osc.start(start);
+      osc.stop(start + 0.5);
+    });
   }
 
   private playFlute(
@@ -515,8 +667,11 @@ export class MusicPlayer {
   private trackVoice(osc: OscillatorNode, gain: GainNode, releaseAt: number): void {
     const entry = { osc, gain };
     this.activeVoices.push(entry);
-    // Self-clean after the voice is clearly silent.
+    // Self-clean after the voice is clearly silent. Clamp at zero: a voice that
+    // somehow ends up in the past must not be stopped before it can be heard.
     if (typeof setTimeout === 'function') {
+      const now = this.ctx?.currentTime ?? 0;
+      const delayMs = Math.max(0, (releaseAt - now) * 1000) + 250;
       setTimeout(() => {
         const idx = this.activeVoices.indexOf(entry);
         if (idx >= 0) this.activeVoices.splice(idx, 1);
@@ -527,11 +682,21 @@ export class MusicPlayer {
         } catch {
           // Safe no-op
         }
-      }, Math.max(0, releaseAt - (this.ctx?.currentTime ?? 0)) * 1000 + 250);
+      }, delayMs);
     }
   }
 
   public dispose(): void {
+    this.engineUnsub?.();
+    this.engineUnsub = null;
+    for (const handler of this.autoUnlockHandlers) {
+      window.removeEventListener('pointerdown', handler);
+      window.removeEventListener('touchstart', handler);
+      window.removeEventListener('keydown', handler);
+      window.removeEventListener('click', handler);
+    }
+    this.autoUnlockHandlers = [];
+
     this.stopSequencer();
     for (const voice of this.activeVoices) {
       try {
@@ -543,7 +708,17 @@ export class MusicPlayer {
       }
     }
     this.activeVoices.length = 0;
+    for (const gain of this.themeGains.values()) {
+      try {
+        gain.disconnect();
+      } catch {
+        // Safe no-op
+      }
+    }
     this.themeGains.clear();
+
+    // The AudioContext and master output belong to the shared AudioEngine and
+    // may still be used by SFX (or another player) — never close them here.
     if (this.masterGain) {
       try {
         this.masterGain.disconnect();
@@ -552,16 +727,16 @@ export class MusicPlayer {
       }
       this.masterGain = null;
     }
-    if (this.ctx) {
-      try {
-        this.ctx.close();
-      } catch {
-        // Safe no-op
-      }
-      this.ctx = null;
-    }
+    this.ctx = null;
     this.unlocked = false;
   }
-}
 
-export const musicPlayer = new MusicPlayer();
+  /** Exposed for diagnostics/tests: shared context and this player's bus. */
+  get audioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  get outputBus(): GainNode | null {
+    return this.masterGain;
+  }
+}

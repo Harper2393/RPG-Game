@@ -403,6 +403,7 @@ function bootstrap(): void {
     engine.advanceTime(deltaMs);
     sceneShell?.render(deltaMs);
     syncPlayerPose();
+    hud?.syncMusicZone();
     persistPositionIfMoved(now);
     rafId = requestAnimationFrame(frame);
   };

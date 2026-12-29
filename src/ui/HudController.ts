@@ -1258,6 +1258,15 @@ export class HudController {
     this.musicPlayer.unlock();
   }
 
+  /**
+   * Call every frame from the render loop after the player pose has been
+   * synced, so the music zone follows the authoritative world coordinates
+   * (playerX/playerZ) even when the engine emits nothing that frame.
+   */
+  public syncMusicZone(): void {
+    this.musicPlayer.updateZone(this.engine.state);
+  }
+
   public handleSave(silent = false): boolean {
     const res = saveGame(this.engine.state, this.storage);
     this.lastAutoSaveTick = this.engine.state.tickCount;
