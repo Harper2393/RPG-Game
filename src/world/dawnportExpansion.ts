@@ -40,6 +40,7 @@ export interface DawnportExpansionContext {
   castShadowMesh: (mesh: THREE.Mesh, receive?: boolean) => THREE.Mesh;
   registerInteractive: (object: THREE.Object3D, interaction: SceneInteraction) => void;
   addGlowHalo: (pos: THREE.Vector3, colorHex: string, baseScale?: number, phase?: number) => void;
+  addContactShadow: (x: number, z: number, scale: number) => THREE.Mesh | null;
   getTerrainHeight: (x: number, z: number) => number;
   materials: DawnportMaterials;
   /** Level town-terrace height (y) at Dawnport center. */
@@ -155,7 +156,7 @@ function lanternPost(
   z: number,
   phase: number
 ): void {
-  const { scene, castShadowMesh, materials, addGlowHalo, townY } = ctx;
+  const { scene, castShadowMesh, materials, addGlowHalo, addContactShadow, townY } = ctx;
   const post = castShadowMesh(
     new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 0.14), materials.railWood)
   );
@@ -168,6 +169,7 @@ function lanternPost(
   lamp.position.set(x + 0.66, townY + 2.34, z);
   scene.add(post, arm, lamp);
   addGlowHalo(new THREE.Vector3(x + 0.66, townY + 2.9, z), '#ffd984', 1.4, phase);
+  addContactShadow(x, z, 0.3);
   ctx.worldCollision.addCircle(x, z, 0.3, 'prop', `dawnport_lantern_${x}_${z}`);
 }
 
@@ -178,7 +180,7 @@ function marketStall(
   canopyColor: string,
   id: string
 ): void {
-  const { scene, castShadowMesh, worldCollision, townY } = ctx;
+  const { scene, castShadowMesh, worldCollision, townY, addContactShadow } = ctx;
   const { timber, railWood } = ctx.materials;
   const grp = new THREE.Group();
   grp.position.set(x, townY, z);
@@ -195,6 +197,7 @@ function marketStall(
   canopy.position.y = 2.6;
   grp.add(counter, canopy);
   scene.add(grp);
+  addContactShadow(x, z, 1.1);
   worldCollision.addBox(x, z, 1.5, 0.85, 'prop', 0, id);
 }
 
@@ -205,7 +208,7 @@ function crateStack(
   count = 2,
   id?: string
 ): void {
-  const { scene, castShadowMesh, worldCollision, townY } = ctx;
+  const { scene, castShadowMesh, worldCollision, townY, addContactShadow } = ctx;
   const { timber, darkMetal } = ctx.materials;
   const grp = new THREE.Group();
   grp.position.set(x, townY, z);
@@ -224,6 +227,7 @@ function crateStack(
   band.position.y = 0.31 + Math.min(count, 4) * 0.64;
   grp.add(band);
   scene.add(grp);
+  addContactShadow(x, z, 0.8);
   if (id) {
     worldCollision.addBox(x, z, 0.7, 0.7, 'prop', 0, id);
   }
@@ -235,7 +239,7 @@ function barrel(
   z: number,
   id?: string
 ): void {
-  const { scene, castShadowMesh, worldCollision, townY } = ctx;
+  const { scene, castShadowMesh, worldCollision, townY, addContactShadow } = ctx;
   const { timber, darkMetal } = ctx.materials;
   const grp = new THREE.Group();
   grp.position.set(x, townY, z);
@@ -246,6 +250,7 @@ function barrel(
   hoops.position.y = 0.31;
   grp.add(cask, hoops);
   scene.add(grp);
+  addContactShadow(x, z, 0.4);
   if (id) {
     worldCollision.addBox(x, z, 0.42, 0.42, 'prop', 0, id);
   }
@@ -466,6 +471,7 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     castShadowMesh,
     registerInteractive,
     addGlowHalo,
+    addContactShadow,
     townY,
     materials: { stone, darkStone, timber, plaster, roof, deckWood, railWood, darkMetal }
   } = ctx;
@@ -527,6 +533,7 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   wellRoof.position.y = 3.12;
   well.add(wellBase, wellRim, wellPostL, wellPostR, wellBeam, wellRoof);
   scene.add(well);
+  addContactShadow(102.0, 2.0, 1.0);
   worldCollision.addCircle(102.0, 2.0, 0.5, 'prop', 'dawnport_exp_market_well');
 
   for (const [mx, mz, phase] of [
@@ -690,6 +697,7 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   coalTop.position.y = 1.26;
   coalBunker.add(bunker, coalTop);
   scene.add(coalBunker);
+  addContactShadow(109.0, -8.0, 1.0);
   addPropCol(worldCollision, 109.0, -8.0, 0.9, 0.7, 'dawnport_exp_coal_bunker');
 
   crateStack(ctx, 107.0, -7.0, 2, 'dawnport_exp_crates_smithing_a');
@@ -698,6 +706,7 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const trough = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 0.65), railWood));
   trough.position.set(110.5, townY + 0.1, -2.8);
   scene.add(trough);
+  addContactShadow(110.5, -2.8, 0.8);
 
   // Bakery — warm workshop beside the furnace (west side, clear of the furnace/anvil)
   const bakery = new THREE.Group();

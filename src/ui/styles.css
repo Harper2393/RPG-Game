@@ -821,12 +821,14 @@ button.btn-danger {
 .inv-cat-dot.cat-quest { background: #c084fc; }
 
 .inv-slot-name {
-  font-size: 7.5px;
-  line-height: 1.04;
+  font-size: clamp(6.5px, 1vw, 7.5px);
+  line-height: 1.1;
   max-width: 100%;
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   text-align: center;
 }
 
@@ -857,6 +859,30 @@ button.btn-danger {
   font-size: 10px;
   font-weight: 700;
   color: var(--brass-bright);
+}
+
+.inv-detail-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.inv-detail-name {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--brass-bright);
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.15;
+}
+
+.inv-detail-subtitle {
+  font-size: 8px;
+  line-height: 1.1;
+  color: var(--parchment-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .inv-detail-icon {
@@ -1957,6 +1983,9 @@ button.btn-danger {
 }
 
 .context-menu-header {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   background: linear-gradient(180deg, #3d352b 0%, #28221b 100%);
   color: #e2d6b5;
   font-size: 11px;
@@ -1964,6 +1993,24 @@ button.btn-danger {
   padding: 4px 8px;
   border-bottom: 1px solid #5d5245;
   letter-spacing: 0.4px;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+.context-menu-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e2d6b5;
+  overflow-wrap: break-word;
+}
+
+.context-menu-subtitle {
+  font-size: 8.5px;
+  font-weight: 600;
+  color: var(--parchment-muted);
+  overflow-wrap: break-word;
+  line-height: 1.2;
+  opacity: 0.9;
 }
 
 .context-menu-row {
