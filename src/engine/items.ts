@@ -18,6 +18,31 @@ export function isValidItemId(itemId: string): boolean {
   return ITEM_MAP.has(itemId);
 }
 
+/**
+ * OSRS-style inventory action resolved for a single tap on a backpack slot.
+ *
+ * 'eat' / 'drink' / 'equip' are verbs the GameEngine implements, so the HUD
+ * can execute them on one tap. 'bury' (bones) and 'read' (quest notes /
+ * clues) are OSRS primaries this build has no engine verbs for yet; callers
+ * treat them as "no executable primary" and fall back to select + action bar.
+ *
+ * null means the item has no usable action at all (Drop only) — e.g. Thread,
+ * Water Rune, Iron Bar — so tapping it must select the item and reveal the
+ * action bar, never drop it.
+ */
+export type ItemAction = 'eat' | 'drink' | 'equip' | 'bury' | 'read' | null;
+
+export function getPrimaryItemAction(itemId: string): ItemAction {
+  const def = getItemDef(itemId);
+  if (!def) return null;
+  if (def.edible && def.healAmount && def.healAmount > 0) return 'eat';
+  if (def.drinkable) return 'drink';
+  if (def.slot) return 'equip';
+  if (def.id === 'bones') return 'bury';
+  if (def.category === 'quest') return 'read';
+  return null;
+}
+
 export function createEmptyInventory(): (InventorySlot | null)[] {
   return new Array<InventorySlot | null>(INVENTORY_SIZE).fill(null);
 }
