@@ -603,7 +603,7 @@ function respawnSecondsForLevel(combatLevel: number): number {
  * Agile beasts move faster; standard humanoids move at a normal pace;
  * heavy/armored foes move noticeably slower.
  */
-const MONSTER_SPEED_BY_ID: Record<string, number> = {
+export const MONSTER_SPEED_BY_ID: Record<string, number> = {
   // Agile beasts — faster
   field_rat: 1.05,
   young_wolf: 1.05,
@@ -625,8 +625,21 @@ const MONSTER_SPEED_BY_ID: Record<string, number> = {
   adamant_golem: 0.45,
 };
 
-function monsterSpeedFor(enemyId: string, fallback: number): number {
+export function monsterSpeedFor(enemyId: string, fallback: number): number {
   return MONSTER_SPEED_BY_ID[enemyId] ?? fallback;
+}
+
+/**
+ * Chase speed (world units per second) applied in the live monster update
+ * loop. Scales with the creature's per-type speed but stays inside a fixed
+ * band so no enemy can outrun or crawl past reasonable bounds.
+ */
+const CHASE_SPEED_BASE = 3.4;
+const CHASE_SPEED_MIN = 3.4;
+const CHASE_SPEED_MAX = 3.9;
+
+export function chaseSpeedFor(monsterSpeed: number): number {
+  return Math.max(CHASE_SPEED_MIN, Math.min(CHASE_SPEED_MAX, CHASE_SPEED_BASE + monsterSpeed * 0.45));
 }
 
 interface WorldMonsterInstance {
@@ -7294,7 +7307,7 @@ export class SceneShell {
           }
 
           if (distToPlayer > 1.45) {
-            const chaseSpeed = Math.max(3.4, Math.min(3.9, 3.4 + m.speed * 0.45));
+            const chaseSpeed = chaseSpeedFor(m.speed);
             const step = Math.min(distToPlayer - 1.4, chaseSpeed * dt);
             const wantX = m.curX + (dx / distToPlayer) * step;
             const wantZ = m.curZ + (dz / distToPlayer) * step;
