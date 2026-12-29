@@ -180,7 +180,7 @@ function bootstrap(): void {
         break;
       }
       case 'shop':
-        hud?.openTownShop(interaction.id ?? 'oakhaven_general');
+        if (interaction.id) hud?.openTownShop(interaction.id);
         break;
       case 'bank':
         hud?.openBank();

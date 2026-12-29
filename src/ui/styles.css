@@ -1514,6 +1514,10 @@ button.btn-danger {
 
 .shop-price { color: #fde047; }
 .shop-sell { color: #86efac; }
+.shop-merchant {
+  font-size: 10px;
+  color: var(--parchment-muted);
+}
 
 /* =========================================================================
    Bank Modal (inventory <-> bank deposit/withdraw)
