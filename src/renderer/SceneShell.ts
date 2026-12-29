@@ -6545,6 +6545,10 @@ export class SceneShell {
           m.isDead = false;
           m.rig.root.visible = true;
           m.aiState = 'idle';
+          // Respawn at home coordinates, never at death location.
+          m.curX = m.homeX;
+          m.curZ = m.homeZ;
+          m.aggroed = false;
         }
       }
       if (!this.pendingTargetSpawnId) {

@@ -19,7 +19,14 @@ export const TICK_MS = 600;
 export const EAT_COOLDOWN_TICKS = 3;
 export const POTION_COOLDOWN_TICKS = 3;
 export const BOOST_DECAY_INTERVAL_TICKS = 25;
-export const ENEMY_RESPAWN_TICKS = 3;
+export const ENEMY_RESPAWN_TICKS = 20; // fallback ~12s
+
+export function getEnemyRespawnTicks(enemy: EnemyDef | { combatLevel?: number }): number {
+  const level = (enemy as any)?.combatLevel ?? 1;
+  const seconds = level <= 10 ? 10 + Math.floor(level * 0.5) : level <= 30 ? 25 + Math.floor((level - 10) * 0.75) : 45 + Math.floor((level - 30) * 0.3);
+  const clamped = Math.min(60, Math.max(10, seconds));
+  return Math.round(clamped * 1000 / TICK_MS);
+}
 export const ENEMY_REGEN_INTERVAL_TICKS = 6;
 export const GROUND_LOOT_DESPAWN_TICKS = 200;
 export const MAX_GROUND_LOOT = 32;
@@ -701,7 +708,7 @@ function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
 
   if (state.combat) {
     state.combat.enemyHp = 0;
-    state.combat.respawnDelayTicks = ENEMY_RESPAWN_TICKS;
+    state.combat.respawnDelayTicks = getEnemyRespawnTicks(enemy);
   }
 }
 
@@ -980,20 +987,27 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
   }
 
   if (state.combat.respawnDelayTicks > 0) {
+    const respawnTicks = getEnemyRespawnTicks(enemy);
     state.combat.respawnDelayTicks -= 1;
-    state.activeTask.ticksElapsed = ENEMY_RESPAWN_TICKS - state.combat.respawnDelayTicks;
-    state.activeTask.ticksRequired = ENEMY_RESPAWN_TICKS;
+    state.activeTask.ticksElapsed = respawnTicks - state.combat.respawnDelayTicks;
+    state.activeTask.ticksRequired = respawnTicks;
     if (state.combat.respawnDelayTicks <= 0) {
       state.combat.enemyHp = enemy.maxHp;
       if (state.worldEnemies) {
         const key = state.combat.spawnId ?? enemy.id;
         if (state.worldEnemies[key]) {
           state.worldEnemies[key].currentHp = enemy.maxHp;
-          state.worldEnemies[key].inCombat = true;
+          state.worldEnemies[key].inCombat = false;
+          state.worldEnemies[key].aggroed = false;
+          state.worldEnemies[key].inAttackRange = false;
+          state.worldEnemies[key].attackCooldownTicks = undefined;
         }
         if (state.worldEnemies[enemy.id]) {
           state.worldEnemies[enemy.id].currentHp = enemy.maxHp;
-          state.worldEnemies[enemy.id].inCombat = true;
+          state.worldEnemies[enemy.id].inCombat = false;
+          state.worldEnemies[enemy.id].aggroed = false;
+          state.worldEnemies[enemy.id].inAttackRange = false;
+          state.worldEnemies[enemy.id].attackCooldownTicks = undefined;
         }
       }
       state.combat.playerCooldownTicks = 1;
