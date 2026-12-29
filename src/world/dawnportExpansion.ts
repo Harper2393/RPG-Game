@@ -256,7 +256,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const wellBeam = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 0.14), railWood));
   wellBeam.position.set(0, 2.9, -0.6);
   const wellRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.3, 1.9), roof));
-  wellRoof.position.y = 3.2;
+  // Posts+beam top at y = 2.97; seat roof flush: wallTopY + roofHeight/2 = 2.97 + 0.15
+  wellRoof.position.y = 3.12;
   well.add(wellBase, wellRim, wellPostL, wellPostR, wellBeam, wellRoof);
   scene.add(well);
   worldCollision.addCircle(102.0, 2.0, 0.5, 'prop', 'dawnport_exp_market_well');
@@ -269,6 +270,26 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   ]) {
     lanternPost(ctx, mx, mz, phase);
   }
+
+  // Market pavilion — covered market hall at the north edge of the market square
+  const pavilion = new THREE.Group();
+  pavilion.position.set(94.0, townY, 20.0);
+  const pavilionBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(12.0, 0.9, 9.0), stone));
+  pavilionBase.position.y = 0.45;
+  const pavilionWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(11.4, 3.4, 8.4), plaster));
+  pavilionWalls.position.y = 2.6;
+  const pavilionRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.3, 9.2), roof));
+  // Walls top at y = 2.6 + 3.4/2 = 4.3; seat roof flush: 4.3 + 0.3/2
+  pavilionRoof.position.y = 4.45;
+  const pavilionDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.16), darkMetal));
+  pavilionDoor.position.set(0, 1.55, 4.2);
+  pavilion.add(pavilionBase, pavilionWalls, pavilionRoof, pavilionDoor);
+  scene.add(pavilion);
+  addBuildingCol(worldCollision, 94.0, 20.0, 6.0, 4.5, 'dawnport_exp_market_pavilion');
+
+  // Two additional market stalls (west produce stall and an artisan stall by the smithing quarter)
+  marketStall(ctx, 80.0, 16.0, '#d97706', 'dawnport_exp_stall_market_west'); // West produce stall
+  marketStall(ctx, 122.0, -4.0, '#7f3d3d', 'dawnport_exp_stall_artisan'); // Artisan wares stall (clear of the workshop)
 
   // ------------------------------------------------------------------
   // B. Shipyard & Docks — East Quay (walkable pier over the harbor sea)
@@ -335,7 +356,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const officeWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.0, 3.4, 4.6), plaster));
   officeWalls.position.y = 2.6;
   const officeRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.3, 5.2), roof));
-  officeRoof.position.y = 5.55;
+  // Walls top at y = 2.6 + 3.4/2 = 4.3; seat roof flush: 4.3 + 0.3/2
+  officeRoof.position.y = 4.45;
   const officeDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.16), darkMetal));
   officeDoor.position.set(0, 1.55, 2.28);
   office.add(officeBase, officeWalls, officeRoof, officeDoor);
@@ -371,6 +393,51 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   scene.add(quayLight);
 
   // ------------------------------------------------------------------
+  // East Pier Extension — the quay extends further out into the harbor sea
+  // ------------------------------------------------------------------
+  const extPlanks = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.22, 10.0), deckWood));
+  extPlanks.position.set(144.0, PIER_DECK_Y - 0.11, 6.0);
+  scene.add(extPlanks);
+  for (const px of [137.0, 144.0, 151.0]) {
+    for (const pz of [1.35, 10.65]) {
+      const piling = castShadowMesh(
+        new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 1.8, 7), railWood)
+      );
+      piling.position.set(px, PIER_DECK_Y - 0.9, pz);
+      scene.add(piling);
+    }
+  }
+  // Tip rail at the east end + side rails
+  const extTipRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, 10.0), railWood));
+  extTipRail.position.set(151.88, PIER_DECK_Y + 0.82, 6.0);
+  const extTipMidRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 10.0), railWood));
+  extTipMidRail.position.set(151.88, PIER_DECK_Y + 0.44, 6.0);
+  scene.add(extTipRail, extTipMidRail);
+  for (let pz = 0.2; pz <= 11.8; pz += 1.9) {
+    const tPost = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.94, 0.15), railWood));
+    tPost.position.set(151.88, PIER_DECK_Y + 0.42, pz);
+    scene.add(tPost);
+  }
+  worldCollision.addBox(151.88, 6.0, 0.18, 6.0, 'dock_rail', 0, 'dawnport_exp_east_pier_tip_rail');
+  worldCollision.addWalkableDeck({
+    id: 'dawnport_exp_east_pier',
+    minX: 136.0,
+    maxX: 152.0,
+    minZ: 0.0,
+    maxZ: 12.0,
+    deckY: PIER_DECK_Y,
+    entryZones: [{ minX: 135.5, maxX: 138.0, minZ: 0.5, maxZ: 11.5 }]
+  });
+
+  // Two more moored merchant ships in the harbor gaps beyond the east pier
+  addMooredShip(148.0, -4.0, 'dawnport_exp_ship_c'); // beyond the north side of the east pier
+  addMooredShip(148.0, 16.0, 'dawnport_exp_ship_d'); // beyond the south side of the east pier
+
+  // Cargo on the east pier extension
+  crateStack(ctx, 140.0, 5.0, 2, 'dawnport_exp_crates_pier_c');
+  barrel(ctx, 145.0, 7.0, 'dawnport_exp_barrel_pier_c');
+
+  // ------------------------------------------------------------------
   // C. Craftsman/Smithing Quarter (around the existing furnace & anvil)
   // ------------------------------------------------------------------
   const supplyShed = new THREE.Group();
@@ -380,7 +447,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const shedWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.4, 5.2), timber));
   shedWalls.position.y = 2.6;
   const shedRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.3, 5.6), roof));
-  shedRoof.position.y = 5.45;
+  // Walls top at y = 2.6 + 3.4/2 = 4.3; seat roof flush: 4.3 + 0.3/2
+  shedRoof.position.y = 4.45;
   const shedDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.16), darkMetal));
   shedDoor.position.set(0, 1.55, 2.68);
   supplyShed.add(shedBase, shedWalls, shedRoof, shedDoor);
@@ -394,7 +462,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const fWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.4, 3.5), stone));
   fWalls.position.y = 2.1;
   const fRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.3, 3.9), roof));
-  fRoof.position.y = 4.45;
+  // Walls top at y = 2.1 + 2.4/2 = 3.3; seat roof flush: 3.3 + 0.3/2
+  fRoof.position.y = 3.45;
   const fChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.6, 0.7), darkStone));
   fChimney.position.set(0.6, 4.6, 0);
   foundry.add(fBase, fWalls, fRoof, fChimney);
@@ -417,6 +486,40 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const trough = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 0.65), railWood));
   trough.position.set(110.5, townY + 0.1, -2.8);
   scene.add(trough);
+
+  // Bakery — warm workshop beside the furnace (west side, clear of the furnace/anvil)
+  const bakery = new THREE.Group();
+  bakery.position.set(96.0, townY, -3.0);
+  const bakeryBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.9, 4.2), stone));
+  bakeryBase.position.y = 0.45;
+  const bakeryWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.0, 3.9), plaster));
+  bakeryWalls.position.y = 2.4;
+  const bakeryRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.7, 0.3, 4.4), roof));
+  // Walls top at y = 2.4 + 3.0/2 = 3.9; seat roof flush: 3.9 + 0.3/2
+  bakeryRoof.position.y = 4.05;
+  const bakeryChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.7), darkStone));
+  bakeryChimney.position.set(1.0, 3.9, 0);
+  const bakeryDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.85, 0.16), darkMetal));
+  bakeryDoor.position.set(0, 1.55, 2.1);
+  bakery.add(bakeryBase, bakeryWalls, bakeryRoof, bakeryChimney, bakeryDoor);
+  scene.add(bakery);
+  addBuildingCol(worldCollision, 96.0, -3.0, 2.75, 2.1, 'dawnport_exp_bakery');
+
+  // Artisan workshop — leather/wood working by the east wall
+  const workshop = new THREE.Group();
+  workshop.position.set(124.0, townY, -8.0);
+  const workshopBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.9, 4.8), darkStone));
+  workshopBase.position.y = 0.45;
+  const workshopWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.0, 2.8, 4.4), stone));
+  workshopWalls.position.y = 2.3;
+  const workshopRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.3, 5.0), roof));
+  // Walls top at y = 2.3 + 2.8/2 = 3.7; seat roof flush: 3.7 + 0.3/2
+  workshopRoof.position.y = 3.85;
+  const workshopDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.85, 0.16), darkMetal));
+  workshopDoor.position.set(0, 1.55, 2.2);
+  workshop.add(workshopBase, workshopWalls, workshopRoof, workshopDoor);
+  scene.add(workshop);
+  addBuildingCol(worldCollision, 124.0, -8.0, 3.2, 2.4, 'dawnport_exp_workshop');
 
   // ------------------------------------------------------------------
   // D. Upper Town Terrace (north district: archways, lanterns, fountain, tall buildings)
@@ -450,7 +553,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     const upper = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.5, 3.4, halfD * 1.5), new THREE.MeshStandardMaterial({ color: upperColor, roughness: 0.86 })));
     upper.position.y = 2.6;
     const roofMesh = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.9, 0.3, halfD * 1.9), roof));
-    roofMesh.position.y = 5.45;
+    // Upper walls top at y = 2.6 + 3.4/2 = 4.3; seat roof flush: 4.3 + 0.3/2
+    roofMesh.position.y = 4.45;
     const beamL = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.3, 0.22), railWood));
     beamL.position.set(-halfW * 0.62 + 0.15, 2.6, 0);
     const beamR = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.3, 0.22), railWood));
@@ -498,7 +602,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     const twr = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.75, 7.0, 12), stone));
     twr.position.set(x, townY + 3.5, z);
     const cap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.95, 1.6, 12), roof));
-    cap.position.set(x, townY + 7.6, z);
+    // Tower top at y = 3.5 + 7.0/2 = 7.0; seat cone flush: 7.0 + 1.6/2
+    cap.position.set(x, townY + 7.8, z);
     scene.add(twr, cap);
     worldCollision.addBox(x, z, 1.6, 1.6, 'keep_wall', 0, id);
   };
@@ -536,4 +641,71 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     lanternPost(ctx, wx, -29.6, 10.0 + wx * 0.1);
     lanternPost(ctx, wx, 41.6, 11.0 + wx * 0.1);
   }
+
+  // ------------------------------------------------------------------
+  // F. Residential Ward — row cottages on the upper terrace north of the market
+  // ------------------------------------------------------------------
+  const residentialRoad = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(46.0, 0.05, 8.0), dawnStreet));
+  residentialRoad.position.set(102.0, townY + 0.02, -12.0);
+  residentialRoad.receiveShadow = true;
+  scene.add(residentialRoad);
+
+  const cottage = (x: number, z: number, id: string): void => {
+    const grp = new THREE.Group();
+    grp.position.set(x, townY, z);
+    const base = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.8, 4.0), stone));
+    base.position.y = 0.4;
+    const walls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.8, 3.6), plaster));
+    walls.position.y = 2.2; // bottom 0.8 sits on the base top
+    const roofMesh = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.25, 4.2), roof));
+    // Walls top at y = 0.8 + 2.8 = 3.6; seat roof flush: 3.6 + 0.25/2
+    roofMesh.position.y = 3.725;
+    const door = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.8, 0.16), darkMetal));
+    door.position.set(0, 1.55, 2.0);
+    grp.add(base, walls, roofMesh, door);
+    scene.add(grp);
+    addBuildingCol(worldCollision, x, z, 2.5, 2.0, id);
+  };
+  for (const [cx, cz, id] of [
+    [84.0, -14.0, 'dawnport_exp_cottage_1'],
+    [116.0, -14.0, 'dawnport_exp_cottage_2'],
+    [84.0, -9.0, 'dawnport_exp_cottage_3'],
+    [120.0, -9.0, 'dawnport_exp_cottage_4'],
+    [92.0, -12.0, 'dawnport_exp_cottage_5'],
+    [112.0, -11.0, 'dawnport_exp_cottage_6']
+  ] as Array<[number, number, string]>) {
+    cottage(cx, cz, id);
+  }
+
+  // ------------------------------------------------------------------
+  // G. Keep/Gatehouse — the north gate keep, flanking the open gate passage
+  // ------------------------------------------------------------------
+  const gatehouse = new THREE.Group();
+  gatehouse.position.set(102.0, townY, -21.5);
+  const ghBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.9, 7.0), stone));
+  ghBase.position.y = 0.45;
+  const ghWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(12.0, 4.2, 6.4), plaster));
+  ghWalls.position.y = 2.55;
+  const ghRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.3, 7.2), roof));
+  // Walls top at y = 0.9 + 4.2 = 5.1; seat roof flush: 5.1 + 0.3/2
+  ghRoof.position.y = 5.25;
+  const ghDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.0, 0.16), darkMetal));
+  ghDoor.position.set(0, 1.6, 3.2);
+  gatehouse.add(ghBase, ghWalls, ghRoof, ghDoor);
+  scene.add(gatehouse);
+  // Gatehouse sits south of the gate passage (z in [-30,-26]) and north of the terrace fountain,
+  // leaving the gate crossing open.
+  addBuildingCol(worldCollision, 102.0, -21.5, 6.5, 3.5, 'dawnport_exp_keep_gatehouse');
+
+  const keepTower = (x: number, id: string): void => {
+    const twr = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.75, 6.0, 12), stone));
+    twr.position.set(x, townY + 3.0, -28.0);
+    const cap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.9, 1.4, 12), roof));
+    // Tower top at y = 3.0 + 6.0/2 = 6.0; seat cone flush: 6.0 + 1.4/2
+    cap.position.set(x, townY + 6.7, -28.0);
+    scene.add(twr, cap);
+    worldCollision.addBox(x, -28.0, 1.6, 1.6, 'keep_wall', 0, id);
+  };
+  keepTower(97.0, 'dawnport_exp_keep_tower_w');  // west of the gate passage (x = 102)
+  keepTower(107.0, 'dawnport_exp_keep_tower_e'); // east of the gate passage (x = 102)
 }
