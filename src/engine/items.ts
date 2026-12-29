@@ -43,6 +43,51 @@ export function getPrimaryItemAction(itemId: string): ItemAction {
   return null;
 }
 
+/**
+ * Compact one-line stat/examine subtitle for an item, shown under its full
+ * name in selection headers (Backpack action bar, Choose Option menu).
+ * Returns a stat line when the item has usable stats (healing, potion
+ * boosts, equipment bonuses, tool tier), otherwise the examine description,
+ * or null when there is nothing to add.
+ */
+export function getItemExamineLine(def: ItemDef): string | null {
+  const parts: string[] = [];
+
+  if (def.edible && def.healAmount && def.healAmount > 0) {
+    parts.push(`Eat: restores ${def.healAmount} HP`);
+  } else if (def.drinkable && def.healAmount && def.healAmount > 0) {
+    parts.push(`Drink: restores ${def.healAmount} HP`);
+  }
+  if (def.potionBoosts) {
+    const boosts = Object.entries(def.potionBoosts)
+      .map(([skill, amount]) => `${skill} +${amount}`)
+      .join(', ');
+    if (boosts) parts.push(`Drink: boosts ${boosts}`);
+  }
+  if (def.slot && def.bonuses) {
+    const b = def.bonuses;
+    const stats: string[] = [];
+    if (b.meleeAttack) stats.push(`Melee Atk +${b.meleeAttack}`);
+    if (b.meleeStrength) stats.push(`Melee Str +${b.meleeStrength}`);
+    if (b.rangedAttack) stats.push(`Ranged Atk +${b.rangedAttack}`);
+    if (b.rangedStrength) stats.push(`Ranged Str +${b.rangedStrength}`);
+    if (b.magicAttack) stats.push(`Magic Atk +${b.magicAttack}`);
+    if (b.magicStrength) stats.push(`Magic Str +${b.magicStrength}`);
+    if (b.meleeDefence) stats.push(`Melee Def +${b.meleeDefence}`);
+    if (b.rangedDefence) stats.push(`Ranged Def +${b.rangedDefence}`);
+    if (b.magicDefence) stats.push(`Magic Def +${b.magicDefence}`);
+    if (stats.length) parts.push(`Equip: ${stats.join(' · ')}`);
+  }
+  if (def.toolKind) {
+    const kind = `${def.toolKind.charAt(0).toUpperCase()}${def.toolKind.slice(1)}`;
+    parts.push(`${kind} · Tier ${def.toolTier ?? 1}${def.toolLevelReq ? ` · Lv ${def.toolLevelReq}` : ''}`);
+  }
+
+  if (parts.length) return parts.join(' · ');
+  if (def.description) return def.description;
+  return null;
+}
+
 export function createEmptyInventory(): (InventorySlot | null)[] {
   return new Array<InventorySlot | null>(INVENTORY_SIZE).fill(null);
 }

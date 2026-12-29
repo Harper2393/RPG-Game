@@ -9,7 +9,7 @@ import { soundEffects } from '../audio/SoundEffects';
 import { getEnemyDef } from '../data/enemiesData';
 import { QUESTS_DATA } from '../data/questsData';
 import { getCraftingRecipeDef, getGatheringNodeDef } from '../data/skillsData';
-import { getItemDef } from '../engine/items';
+import { getItemDef, getItemExamineLine } from '../engine/items';
 import { CombatStyle, GameEvent, GameState, GroundLootItem } from '../engine/types';
 import { calculateCombatLevel } from '../engine/xp';
 import {
@@ -46,6 +46,15 @@ export const DEFAULT_CAMERA_DISTANCE = 9.4;
 export const DEFAULT_CAMERA_PITCH_DEG = 28;
 export const DEFAULT_CAMERA_PITCH = THREE.MathUtils.degToRad(DEFAULT_CAMERA_PITCH_DEG);
 export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export const WORLD_MIN_X = -140;
 export const WORLD_MAX_X = 140;
@@ -5413,7 +5422,23 @@ export class SceneShell {
 
     const header = document.createElement('div');
     header.className = 'context-menu-header';
-    header.textContent = 'Choose Option';
+
+    // When an item (loot) is long-pressed, show its full untruncated name plus
+    // a compact stat/examine subtitle instead of the generic "Choose Option".
+    let title = 'Choose Option';
+    let subtitle: string | null = null;
+    const lootAction = actions.find((act) => act.interaction?.type === 'loot');
+    if (lootAction?.interaction?.id) {
+      const def = getItemDef(lootAction.interaction.id);
+      if (def) {
+        title = def.name;
+        subtitle = getItemExamineLine(def);
+      }
+    }
+
+    header.innerHTML =
+      `<span class="context-menu-title">${escapeHtml(title)}</span>` +
+      (subtitle ? `<span class="context-menu-subtitle">${escapeHtml(subtitle)}</span>` : '');
     this.contextMenuEl.appendChild(header);
 
     for (const act of actions) {
