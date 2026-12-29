@@ -59,29 +59,12 @@ describe('TerrainEdgeBlender', () => {
     });
 
     expect(effects.patchCount).toBe(1);
-    expect(effects.featherMesh).not.toBeNull();
+    // The broken white/grey edge-blend skirt mesh is removed so the underlying
+    // cobblestone and grass render cleanly with zero bands.
+    expect(effects.featherMesh).toBeNull();
     expect(effects.tuftMesh).toBeNull();
     expect(effects.pebbleMesh).toBeNull();
-    expect(effects.drawCallsAdded).toBe(1);
-
-    const mesh = effects.featherMesh!;
-    const material = mesh.material as THREE.MeshStandardMaterial;
-    expect(material.transparent).toBe(true);
-    expect(material.alphaTest).toBe(0.01);
-    expect(material.depthWrite).toBe(false);
-    expect(material.polygonOffset).toBe(true);
-    expect(material.vertexColors).toBe(true);
-
-    const geo = mesh.geometry as THREE.BufferGeometry;
-    expect(geo.getAttribute('position')).toBeTruthy();
-    expect(geo.getAttribute('color')).toBeTruthy();
-    expect(geo.getAttribute('edgeRect')).toBeTruthy();
-    expect(geo.getAttribute('edgeCenter')).toBeTruthy();
-    expect(geo.getAttribute('edgeRadius')).toBeTruthy();
-    expect(geo.getAttribute('edgeMode')).toBeTruthy();
-    expect(geo.getAttribute('edgeFeather')).toBeTruthy();
-    expect(geo.index).toBeTruthy();
-    expect(geo.boundingSphere).not.toBeNull();
+    expect(effects.drawCallsAdded).toBe(0);
   });
 
   it('splats terrain vertex colors toward overlays near borders and leaves distant terrain alone', () => {
@@ -160,68 +143,16 @@ describe('TerrainEdgeBlender', () => {
       getHeight: () => 0
     });
 
-    expect(effects.featherMesh).not.toBeNull();
+    expect(effects.featherMesh).toBeNull();
     expect(effects.tuftMesh).not.toBeNull();
     expect(effects.pebbleMesh).not.toBeNull();
     expect(effects.tuftMesh!.count).toBeGreaterThan(0);
     expect(effects.pebbleMesh!.count).toBeGreaterThan(0);
     expect(effects.tuftMesh!.count).toBeLessThanOrEqual(200);
     expect(effects.pebbleMesh!.count).toBeLessThanOrEqual(120);
-    expect(effects.drawCallsAdded).toBe(3);
+    expect(effects.drawCallsAdded).toBe(2);
     expect(effects.tuftMesh!.instanceMatrix.count).toBe(200);
     expect(effects.pebbleMesh!.instanceMatrix.count).toBe(120);
-  });
-
-  it('injects the edge alpha shader with noise, per-patch bounds, and alpha multiply', () => {
-    const terrain = makeTerrain();
-    const scene = new THREE.Scene();
-    const blender = new TerrainEdgeBlender({ scatter: false, noiseAmount: 1.2, noiseScale: 0.25 });
-    blender.addPatch({
-      id: 'test_shader',
-      minX: 0,
-      maxX: 4,
-      minZ: 0,
-      maxZ: 4,
-      y: 0.1,
-      kind: 'cobble',
-      overlayColor: '#ffffff',
-      feather: 2
-    });
-    const effects = blender.finalize(scene, {
-      geometry: terrain,
-      sampleColor: (_x, _z, out) => out.setHex(0x648249),
-      getHeight: () => 0
-    });
-
-    const material = effects.featherMesh!.material as THREE.MeshStandardMaterial;
-    const shader = {
-      uniforms: {} as Record<string, { value: unknown }>,
-      vertexShader: `#include <common>
-void main() {
-  #include <project_vertex>
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}`,
-      fragmentShader: `#include <common>
-void main() {
-  gl_FragColor = vec4( outgoingLight, diffuseColor.a );
-}`
-    };
-
-    (material as unknown as { onBeforeCompile: (s: typeof shader) => void }).onBeforeCompile(
-      shader
-    );
-
-    expect(shader.vertexShader).toContain('attribute vec4 edgeRect');
-    expect(shader.vertexShader).toContain('vEdgeFeather = edgeFeather');
-    expect(shader.fragmentShader).toContain('uniform sampler2D uEdgeNoise');
-    expect(shader.fragmentShader).toContain('terrainEdgeAlpha');
-    expect(shader.fragmentShader).toContain('texture2D(uEdgeNoise, edgeXZ * uEdgeNoiseScale)');
-    expect(shader.fragmentShader).toContain('edgeAlpha < alphaTest');
-    expect(shader.fragmentShader).toContain('discard');
-    expect(shader.fragmentShader).toContain('diffuseColor.a * edgeAlpha');
-    expect(shader.uniforms.uEdgeNoise?.value).toBeDefined();
-    expect(shader.uniforms.uEdgeNoiseScale?.value).toBe(0.25);
-    expect(shader.uniforms.uEdgeNoiseAmount?.value).toBe(1.2);
   });
 
   it('rejects patches and finalize after the build is complete', () => {

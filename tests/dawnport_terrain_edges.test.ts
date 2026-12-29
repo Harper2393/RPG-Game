@@ -85,9 +85,9 @@ describe('Dawnport terrain-edge integration', () => {
     });
 
     expect(effects.patchCount).toBe(9);
-    expect(effects.featherMesh).not.toBeNull();
-    expect(effects.featherMesh!.geometry.getAttribute('edgeRect')).toBeTruthy();
-    expect(effects.featherMesh!.geometry.getAttribute('color')).toBeTruthy();
-    expect(effects.drawCallsAdded).toBe(1);
+    // The broken white/grey edge-blend skirt mesh is removed so the underlying
+    // cobblestone and grass render cleanly with zero bands.
+    expect(effects.featherMesh).toBeNull();
+    expect(effects.drawCallsAdded).toBe(0);
   });
 });
