@@ -681,6 +681,7 @@ export class SceneShell {
   private forceDirectRenderer = false;
   /** Last render error caught in the render loop, shown in the debug overlay. */
   private lastRenderError: string | null = null;
+  private lastRenderMode: 'direct' | 'composer' = 'direct';
   private debugEl: HTMLElement | null = null;
   private hitsplatMgr: HitsplatManager;
   private textures: ProceduralTextureLibrary;
@@ -1544,6 +1545,7 @@ export class SceneShell {
       `forceDirectRenderer: ${this.forceDirectRenderer}\n` +
       `canvas: ${canvasSize}\n` +
       `camera: ${cameraPos}\n` +
+      `render: ${this.lastRenderMode}\n` +
       `error: ${this.lastRenderError ?? 'none'}`;
   }
 
@@ -7536,33 +7538,15 @@ export class SceneShell {
     const canvas = this.renderer?.domElement;
     const size = canvas ? `${canvas.clientWidth}x${canvas.clientHeight}` : 'n/a';
 
-    if (this.forceDirectRenderer || !this.composer) {
-      if (this.renderer) {
-        try {
-          this.lastRenderError = null;
-          this.renderer.render(this.scene, this.camera);
-        } catch (err) {
-          this.lastRenderError = err instanceof Error ? err.message : String(err);
-          console.error('[SceneShell] renderer.render failed:', err);
-        }
-      }
-    } else if (this.composer) {
+    // Temporary: bypass composer entirely and render directly.
+    this.lastRenderMode = 'direct';
+    if (this.renderer) {
       try {
         this.lastRenderError = null;
-        this.composer.render();
-        return;
+        this.renderer.render(this.scene, this.camera);
       } catch (err) {
         this.lastRenderError = err instanceof Error ? err.message : String(err);
-        console.error('[SceneShell] composer.render failed, falling back to renderer:', err);
-        this.composer = null;
-        if (this.renderer) {
-          try {
-            this.renderer.render(this.scene, this.camera);
-          } catch (err2) {
-            this.lastRenderError = err2 instanceof Error ? err2.message : String(err2);
-            console.error('[SceneShell] renderer.render failed:', err2);
-          }
-        }
+        console.error('[SceneShell] renderer.render failed:', err);
       }
     }
 
