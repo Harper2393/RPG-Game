@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
   EAT_COOLDOWN_TICKS,
@@ -21,6 +22,7 @@ import {
 import { equipItem } from '../src/engine/equipment';
 import { GameEngine } from '../src/engine/game';
 import { addItem, countItem, findItemSlot } from '../src/engine/items';
+import { SceneShell } from '../src/renderer/SceneShell';
 import { createInitialGameState } from '../src/engine/state';
 import { xpForLevel } from '../src/engine/xp';
 
@@ -622,6 +624,78 @@ describe('Tick-Based Combat', () => {
       expect(state.worldEnemies['chicken'].aggroed).toBe(false);
       expect(state.worldEnemies['chicken'].inCombat).toBe(false);
       expect(state.combat!.enemyHp).toBe(state.worldEnemies['chicken'].maxHp);
+    });
+  });
+
+  describe('Death / respawn lifecycle (OSRS instance identity)', () => {
+    it('a killed chicken respawns with a fresh instance id and zero combat/aggro', () => {
+      const container = document.createElement('div');
+      Object.defineProperty(container, 'clientWidth', { value: 844, configurable: true });
+      Object.defineProperty(container, 'clientHeight', { value: 390, configurable: true });
+      document.body.appendChild(container);
+      const shell = new SceneShell(container);
+
+      try {
+        const state = createInitialGameState();
+        state.playerX = 0;
+        state.playerY = 0;
+        state.playerZ = 0;
+        state.skills.attack = { level: 50, xp: xpForLevel(50) };
+        state.skills.strength = { level: 70, xp: xpForLevel(70) };
+        const engine = new GameEngine(state, seqRng([0.0, 0.99]));
+        engine.setEnemyPosition('chicken_1', 1, 0, 1); // in melee range of the player at (0, 0, 0)
+
+        // First life: stable spawn id, generation 0.
+        const before = shell.getMonsterInstance('chicken_1')!;
+        expect(before.spawnId).toBe('chicken_1');
+        expect(before.spawnGeneration).toBe(0);
+        expect(before.instanceId).toBe('chicken_1');
+
+        engine.startCombat('chicken', 'chicken_1');
+        engine.tick(1); // lethal hit: chicken maxHp is 3
+
+        // Death wipes the player's combat target and the slain enemy's aggro.
+        expect(state.combat).toBeNull();
+        expect(state.activeTask.kind).toBe('idle');
+        expect(state.worldEnemies['chicken_1']!.currentHp).toBe(0);
+        expect(state.worldEnemies['chicken_1']!.aggroed).toBe(false);
+        expect(state.worldEnemies['chicken_1']!.inCombat).toBe(false);
+
+        // Scene marks it dead and starts the level-scaled respawn timer.
+        shell.syncState(state);
+        const dying = shell.getMonsterInstance('chicken_1')!;
+        expect(dying.isDead).toBe(true);
+        expect(dying.respawnTimer).toBeGreaterThan(0);
+
+        // Advance the scene render loop past the chicken's ~15s respawn timer.
+        let resurrected = dying;
+        for (let i = 0; i < 300 && resurrected.isDead; i++) {
+          shell.render(100);
+          resurrected = shell.getMonsterInstance('chicken_1')!;
+        }
+        expect(resurrected.isDead).toBe(false);
+
+        // Respawn: fresh instance identity at home coords, wiped aggro.
+        expect(resurrected.spawnGeneration).toBe(1);
+        expect(resurrected.instanceId).not.toBe('chicken_1');
+        expect(resurrected.instanceId).toBe('chicken_1:gen1');
+        expect(resurrected.curX).toBeCloseTo(8.6);
+        expect(resurrected.curZ).toBeCloseTo(-3.6);
+
+        // Zero combat / aggro on the new life: passive chicken never re-engages.
+        const we = state.worldEnemies['chicken_1']!;
+        expect(we.currentHp).toBe(we.maxHp);
+        expect(we.aggroed).toBe(false);
+        expect(we.inCombat).toBe(false);
+        expect(we.inAttackRange).toBe(false);
+        expect(we.attackCooldownTicks).toBeUndefined();
+        expect(state.combat).toBeNull();
+        expect(state.activeTask.kind).toBe('idle');
+        expect(shell.getTargetState().targetedSpawnId).toBeNull();
+      } finally {
+        shell.dispose();
+        container.remove();
+      }
     });
   });
 });
