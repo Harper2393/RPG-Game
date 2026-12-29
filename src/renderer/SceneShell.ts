@@ -739,13 +739,7 @@ export class SceneShell {
   private crystalMesh!: THREE.Mesh;
   private shrineAuraRing!: THREE.Mesh;
 
-  // Atmospheric Particles
-  private pyrefliesPoints: THREE.Points | null = null;
-  private pyreflyBasePos: Float32Array | null = null;
-  private pyreflyPhases: Float32Array | null = null;
-  private emberPoints: THREE.Points | null = null;
-  private emberOrigins: Float32Array | null = null;
-  private emberAges: Float32Array | null = null;
+  // Shared soft sprite texture for object glow halos
   private particleTexture: THREE.CanvasTexture | null = null;
 
   // Interactive world meshes
@@ -925,7 +919,6 @@ export class SceneShell {
     this.buildVolumetricSunbeams();
     this.buildWorld();
     this.buildInstancedGrass();
-    this.buildParticles();
 
     // Check WebGL availability
     this.hasWebGL = canCreateWebGLContext();
@@ -5013,120 +5006,6 @@ export class SceneShell {
     }
   }
 
-  private buildParticles(): void {
-    const pyreflyCount = 64;
-    const pPositions = new Float32Array(pyreflyCount * 3);
-    const pColors = new Float32Array(pyreflyCount * 3);
-    this.pyreflyBasePos = new Float32Array(pyreflyCount * 3);
-    this.pyreflyPhases = new Float32Array(pyreflyCount);
-    const palette = [
-      new THREE.Color('#fde047'),
-      new THREE.Color('#67e8f9'),
-      new THREE.Color('#86efac'),
-      new THREE.Color('#c4b5fd')
-    ];
-
-    for (let i = 0; i < pyreflyCount; i++) {
-      let bx = 0;
-      let bz = 0;
-      if (i < 18) {
-        const a = Math.random() * Math.PI * 2;
-        const r = 0.8 + Math.random() * 2.5;
-        bx = Math.cos(a) * r;
-        bz = 6.4 + Math.sin(a) * r;
-      } else if (i < 38) {
-        bx = POND_CENTER_X + (Math.random() - 0.5) * 7.2;
-        bz = POND_CENTER_Z + (Math.random() - 0.5) * 5.0;
-      } else {
-        bx = -6.2 + (Math.random() - 0.5) * 5.8;
-        bz = -2.2 + (Math.random() - 0.5) * 4.8;
-      }
-      const by = getTerrainHeight(bx, bz) + 0.45 + Math.random() * 2.6;
-      pPositions[i * 3] = bx;
-      pPositions[i * 3 + 1] = by;
-      pPositions[i * 3 + 2] = bz;
-      this.pyreflyBasePos[i * 3] = bx;
-      this.pyreflyBasePos[i * 3 + 1] = by;
-      this.pyreflyBasePos[i * 3 + 2] = bz;
-      this.pyreflyPhases[i] = Math.random() * Math.PI * 2;
-      const c = palette[i % palette.length];
-      pColors[i * 3] = c.r;
-      pColors[i * 3 + 1] = c.g;
-      pColors[i * 3 + 2] = c.b;
-    }
-
-    const pGeo = new THREE.BufferGeometry();
-    pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
-    pGeo.setAttribute('color', new THREE.BufferAttribute(pColors, 3));
-    const pMat = new THREE.PointsMaterial({
-      size: 0.32,
-      ...(this.particleTexture ? { map: this.particleTexture } : {}),
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.94,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    this.pyrefliesPoints = new THREE.Points(pGeo, pMat);
-    this.scene.add(this.pyrefliesPoints);
-
-    const emberCount = 110;
-    const ePositions = new Float32Array(emberCount * 3);
-    const eColors = new Float32Array(emberCount * 3);
-    this.emberOrigins = new Float32Array(emberCount * 3);
-    this.emberAges = new Float32Array(emberCount);
-    const emberPalette = [
-      new THREE.Color('#ffbf5e'),
-      new THREE.Color('#fde047'),
-      new THREE.Color('#fb923c')
-    ];
-    for (let i = 0; i < emberCount; i++) {
-      let ox = 0;
-      let oy = 0;
-      let oz = 0;
-      if (i < 24) {
-        ox = (Math.random() - 0.5) * 0.55;
-        oy = getTerrainHeight(0, 0) + 0.85;
-        oz = (Math.random() - 0.5) * 0.55;
-      } else if (i < 42) {
-        ox = 5.2 + (Math.random() - 0.5) * 0.55;
-        oy = getTerrainHeight(5.8, 1.45) + 0.9;
-        oz = 1.45 + (Math.random() - 0.5) * 0.55;
-      } else {
-        // Golden twilight drifting air motes across the courtyard
-        ox = (Math.random() - 0.5) * 20;
-        oz = (Math.random() - 0.5) * 16;
-        oy = getTerrainHeight(ox, oz) + 0.6 + Math.random() * 2.8;
-      }
-      this.emberOrigins[i * 3] = ox;
-      this.emberOrigins[i * 3 + 1] = oy;
-      this.emberOrigins[i * 3 + 2] = oz;
-      const age = Math.random();
-      this.emberAges[i] = age;
-      ePositions[i * 3] = ox;
-      ePositions[i * 3 + 1] = oy + age * 2.6;
-      ePositions[i * 3 + 2] = oz;
-      const c = emberPalette[i % emberPalette.length];
-      eColors[i * 3] = c.r;
-      eColors[i * 3 + 1] = c.g;
-      eColors[i * 3 + 2] = c.b;
-    }
-    const eGeo = new THREE.BufferGeometry();
-    eGeo.setAttribute('position', new THREE.BufferAttribute(ePositions, 3));
-    eGeo.setAttribute('color', new THREE.BufferAttribute(eColors, 3));
-    const eMat = new THREE.PointsMaterial({
-      size: 0.17,
-      vertexColors: true,
-      ...(this.particleTexture ? { map: this.particleTexture } : {}),
-      transparent: true,
-      opacity: 0.88,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    this.emberPoints = new THREE.Points(eGeo, eMat);
-    this.scene.add(this.emberPoints);
-  }
-
   private registerInteractive(object: THREE.Object3D, interaction: SceneInteraction): void {
     this.interactiveObjects.push({ object, interaction });
   }
@@ -7356,41 +7235,6 @@ export class SceneShell {
       if (!qm.marker.visible) continue;
       qm.marker.rotation.y += dt * 1.9;
       qm.marker.position.y = qm.baseY + Math.sin(this.animTime * 3.4 + i) * 0.11;
-    }
-
-    if (this.pyrefliesPoints && this.pyreflyBasePos && this.pyreflyPhases) {
-      const attr = this.pyrefliesPoints.geometry.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < attr.count; i++) {
-        const ph = this.pyreflyPhases[i];
-        const bx = this.pyreflyBasePos[i * 3];
-        const by = this.pyreflyBasePos[i * 3 + 1];
-        const bz = this.pyreflyBasePos[i * 3 + 2];
-        attr.setXYZ(
-          i,
-          bx + Math.sin(this.animTime * 0.7 + ph) * 0.34,
-          by + Math.sin(this.animTime * 0.95 + ph * 1.4) * 0.28,
-          bz + Math.cos(this.animTime * 0.65 + ph) * 0.34
-        );
-      }
-      attr.needsUpdate = true;
-    }
-
-    if (this.emberPoints && this.emberOrigins && this.emberAges) {
-      const attr = this.emberPoints.geometry.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < attr.count; i++) {
-        this.emberAges[i] = (this.emberAges[i] + dt * (0.45 + (i % 5) * 0.08)) % 1.0;
-        const a = this.emberAges[i];
-        const ox = this.emberOrigins[i * 3];
-        const oy = this.emberOrigins[i * 3 + 1];
-        const oz = this.emberOrigins[i * 3 + 2];
-        attr.setXYZ(
-          i,
-          ox + Math.sin(this.animTime * 4.0 + i) * (0.12 + a * 0.22),
-          oy + a * 3.2,
-          oz + Math.cos(this.animTime * 3.5 + i) * (0.12 + a * 0.18)
-        );
-      }
-      attr.needsUpdate = true;
     }
 
     const activeProj: ProjectileAnim[] = [];
