@@ -7286,9 +7286,9 @@ export class SceneShell {
       m.attackPulse = Math.max(0, m.attackPulse - dt * 2.8);
       const isMyTarget = this.targetedSpawnId === m.spawnId;
 
-      if (m.isDead) {
+      if (m.isDead || m.respawnTimer > 0) {
         m.aiState = 'idle';
-        if (m.rig.root.visible) m.rig.root.visible = false;
+        m.rig.root.visible = false;
         // Never leave a dead/respawning monster as the active combat target.
         if (this.targetedSpawnId === m.spawnId) {
           this.targetedSpawnId = null;
