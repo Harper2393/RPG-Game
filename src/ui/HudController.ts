@@ -741,6 +741,20 @@ export class HudController {
         case 'select-slot': {
           const idx = Number(target.getAttribute('data-slot'));
           if (Number.isInteger(idx) && this.engine.state.inventory[idx]) {
+            if (this.isBankModalOpen) {
+              // While bank is open, tapping inventory deposits immediately.
+              const slot = this.engine.state.inventory[idx];
+              if (slot) {
+                const qty =
+                  this.bankQty === 'all'
+                    ? countItem(this.engine.state.inventory, slot.itemId)
+                    : this.bankQty;
+                const res = this.engine.deposit(slot.itemId, qty);
+                if (res.ok) this.handleSave(true);
+                if (this.isBankModalOpen) this.refreshBankGrids();
+              }
+              break;
+            }
             this.selectedInventorySlot = idx;
             this.renderRightPanel();
           }
@@ -788,18 +802,31 @@ export class HudController {
         case 'bank-select-inventory': {
           const idx = Number(target.getAttribute('data-slot'));
           if (Number.isInteger(idx)) {
-            this.bankSource = 'inventory';
-            this.bankSlot = idx;
-            this.renderModal();
+            const slot = this.engine.state.inventory[idx];
+            if (slot) {
+              const qty =
+                this.bankQty === 'all'
+                  ? countItem(this.engine.state.inventory, slot.itemId)
+                  : this.bankQty;
+              const res = this.engine.deposit(slot.itemId, qty);
+              if (res.ok) this.handleSave(true);
+              this.bankSlot = null;
+              if (this.isBankModalOpen) this.refreshBankGrids();
+            }
           }
           break;
         }
         case 'bank-select-bank': {
           const idx = Number(target.getAttribute('data-slot'));
           if (Number.isInteger(idx)) {
-            this.bankSource = 'bank';
-            this.bankSlot = idx;
-            this.renderModal();
+            const slot = this.engine.state.bank[idx];
+            if (slot) {
+              const qty = this.bankQty === 'all' ? slot.quantity : this.bankQty;
+              const res = this.engine.withdraw(slot.itemId, qty);
+              if (res.ok) this.handleSave(true);
+              this.bankSlot = null;
+              if (this.isBankModalOpen) this.refreshBankGrids();
+            }
           }
           break;
         }
