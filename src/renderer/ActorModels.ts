@@ -2644,8 +2644,8 @@ export function createArticulatedMonster(
     hitHeight = 1.45;
     barOffsetY = 2.35;
     tagOffsetY = 2.95;
-    const hideMat = actorMat({ color: '#f7f2e8', roughness: 0.88, ...cowMaps(textures, 'cow') }, 0.5, 0.42);
-    const spotMat = actorMat({ color: '#2e2a24', roughness: 0.9, ...cowMaps(textures, 'cow') }, 0.42, 0.44);
+    const hideMat = actorMat({ color: '#ffffff', roughness: 0.88, ...cowMaps(textures, 'cow') }, 0.5, 0.42);
+    const spotMat = actorMat({ color: '#1a1715', roughness: 0.9 }, 0.42, 0.44);
     const snoutMat = actorMat({ roughness: 0.8, ...cowMaps(textures, 'cowAccent') }, 0.5, 0.38);
     const hornMat = actorMat({ color: '#d9cbaa', roughness: 0.55 }, 0.5, 0.34);
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#140e0c' });

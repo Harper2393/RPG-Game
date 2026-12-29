@@ -804,8 +804,8 @@ function buildCowSet(): TextureSet {
   const k = s / 512;
   const rng = mulberry32(6311);
 
-  // Warm off-white coat base with soft broad tonal variation.
-  cMap.ctx.fillStyle = '#f1eadc';
+  // Bright white dairy coat base with soft broad tonal variation.
+  cMap.ctx.fillStyle = '#ffffff';
   cMap.ctx.fillRect(0, 0, s, s);
   cBump.ctx.fillStyle = '#808080';
   cBump.ctx.fillRect(0, 0, s, s);
@@ -817,7 +817,7 @@ function buildCowSet(): TextureSet {
     const y = rng() * s;
     const r = (140 + rng() * 240) * k;
     const wash = cMap.ctx.createRadialGradient(x, y, 0, x, y, r);
-    wash.addColorStop(0, rng() > 0.5 ? 'rgba(255,253,246,0.24)' : 'rgba(146,136,120,0.12)');
+    wash.addColorStop(0, 'rgba(255,255,250,0.18)');
     wash.addColorStop(1, 'rgba(0,0,0,0)');
     cMap.ctx.fillStyle = wash;
     cMap.ctx.fillRect(x - r, y - r, r * 2, r * 2);
@@ -827,12 +827,12 @@ function buildCowSet(): TextureSet {
     cBump.ctx.fill();
   }
 
-  // Fine fur speckle.
+  // Fine fur speckle (white/gray only, no brown).
   for (let i = 0; i < 1200; i++) {
     const x = rng() * s;
     const y = rng() * s;
     const light = rng() > 0.42;
-    cMap.ctx.fillStyle = light ? 'rgba(255,255,250,0.16)' : 'rgba(118,110,98,0.10)';
+    cMap.ctx.fillStyle = light ? 'rgba(255,255,250,0.16)' : 'rgba(200,200,196,0.10)';
     cMap.ctx.fillRect(x, y, 2 * k, 2 * k);
     cRough.ctx.fillStyle = light ? 'rgba(242,242,242,0.20)' : 'rgba(188,188,188,0.18)';
     cRough.ctx.fillRect(x, y, 3 * k, 3 * k);
