@@ -32,6 +32,7 @@ import { ProceduralTextureLibrary, createProceduralTextures } from './Procedural
 import { TWILIGHT_SUN_DIR, applyTwilightShader } from './TwilightShader';
 import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
+import { buildDawnportExpansion } from '../world/dawnportExpansion';
 
 export const DEFAULT_STAGE_WIDTH = 844;
 export const DEFAULT_STAGE_HEIGHT = 390;
@@ -201,6 +202,8 @@ export function isOnDawnportDock(x: number, z: number): boolean {
   if (x >= 121.0 && x <= 133.0 && z >= -5.8 && z <= -1.8) return true;
   // South finger dock (x in [121, 133], z in [13.8, 17.8])
   if (x >= 121.0 && x <= 133.0 && z >= 13.8 && z <= 17.8) return true;
+  // East Quay / Shipyard Pier extending into Eastern Harbor Sea (x in [124, 136], z in [0, 12])
+  if (x >= 124.0 && x <= 136.0 && z >= 0.0 && z <= 12.0) return true;
   return false;
 }
 
@@ -322,20 +325,20 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // 9. Dawnport Harbor level town terrace (x in [80, 121], z in [-20, +34])
-  if (x >= 78 && x <= 122 && z >= -24 && z <= 38) {
+  // 9. Dawnport Harbor level town terrace (x in [72, 130], z in [-30, +40])
+  if (x >= 72 && x <= 130 && z >= -34 && z <= 44) {
     const townMask =
-      smoothstep(78, 83, x) *
-      (1 - smoothstep(118, 122, x)) *
-      smoothstep(-24, -18, z) *
-      (1 - smoothstep(32, 38, z));
+      smoothstep(72, 77, x) *
+      (1 - smoothstep(124, 130, x)) *
+      smoothstep(-30, -24, z) *
+      (1 - smoothstep(34, 40, z));
     y *= 1 - townMask;
   }
 
-  // 10. Eastern Harbor Sea basin (x > 119.5, z in [-26, +38])
-  if (x > 119.5 && z >= -30 && z <= 42) {
+  // 10. Eastern Harbor Sea basin (x > 130.5, z in [-26, +38])
+  if (x > 130.5 && z >= -30 && z <= 42) {
     const seaZFade = smoothstep(-30, -22, z) * (1 - smoothstep(34, 42, z));
-    const harborDrop = smoothstep(119.5, 125.0, x) * seaZFade;
+    const harborDrop = smoothstep(130.5, 136.0, x) * seaZFade;
     y -= harborDrop * 1.15;
   }
 
@@ -869,8 +872,8 @@ export class SceneShell {
         if (Math.abs(x) <= 68 && z > 31.2 && y <= -0.13) return true;
         // Silverbrook River channel (x ≈ 54) — off-bridge wading blocked
         if (x > 46 && x < 63 && z > -115 && z < 75 && y <= -0.22) return true;
-        // Eastern Harbor Sea east of Dawnport Harbor (x > 119.5)
-        if (x > 119.5 && z >= -26 && z <= 38 && y <= -0.13) return true;
+        // Eastern Harbor Sea east of Dawnport Harbor (x > 130.5)
+        if (x > 130.5 && z >= -26 && z <= 38 && y <= -0.13) return true;
         // Courtyard SW mill pond water plane sits at y = 0.02
         const pd = Math.hypot((x - POND_CENTER_X) / 4.2, (z - POND_CENTER_Z) / 3.0);
         if (pd < 1.18 && y <= 0.01) return true;
@@ -4643,8 +4646,8 @@ export class SceneShell {
       this.scene.add(marker);
       this.registerInteractive(marker, { type: 'gathering', id: nodeId, name });
     };
-    addFishingMarker(126.5, 1.4, 'shrimp_spot', 'Harbor Shrimp Shallows');
-    addFishingMarker(129.0, 10.6, 'trout_spot', 'Harbor Trout Run');
+    addFishingMarker(137.0, 6.0, 'shrimp_spot', 'Harbor Shrimp Shallows');
+    addFishingMarker(135.5, 13.5, 'trout_spot', 'Harbor Trout Run');
     addFishingMarker(134.5, -3.8, 'salmon_spot', 'Dawnport Salmon Shoal');
     addFishingMarker(134.5, 15.8, 'lobster_spot', 'Dawnport Lobster Pots');
 
@@ -4683,6 +4686,33 @@ export class SceneShell {
         this.questMarkers.push({ questId: spec.questId, marker, mat: markerMat, baseY: 2.28 });
       }
     }
+
+    // 9. Dawnport Expansion — multi-district harbor city (src/world/dawnportExpansion.ts).
+    // SceneShell stays lean: all district geometry, streets, walls, docks and collision
+    // registration live in the dedicated module.
+    buildDawnportExpansion({
+      scene: this.scene,
+      worldCollision: this.worldCollision,
+      textures: this.textures,
+      castShadowMesh,
+      registerInteractive: (object: THREE.Object3D, interaction: SceneInteraction) =>
+        this.registerInteractive(object, interaction),
+      addGlowHalo: (pos: THREE.Vector3, colorHex: string, baseScale?: number, phase?: number) =>
+        this.addGlowHalo(pos, colorHex, baseScale, phase),
+      getTerrainHeight,
+      materials: {
+        stone: stoneMat,
+        darkStone: darkStoneMat,
+        timber: timberMat,
+        plaster: plasterMat,
+        roof: roofMat,
+        deckWood: deckWoodMat,
+        railWood: railWoodMat,
+        darkMetal: darkMetalMat,
+        lanternGlow: lanternGlowMat
+      },
+      townY
+    });
   }
 
   private buildRoamingMonsters(): void {
