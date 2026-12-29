@@ -37,7 +37,7 @@ import { ProceduralTextureLibrary, createProceduralTextures } from './Procedural
 import { TWILIGHT_SUN_DIR, applyTwilightShader } from './TwilightShader';
 import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
-import { TerrainEdgeBlender } from './terrainEdges';
+import { TerrainEdgeBlender, sampleTerrainColorGrid } from './terrainEdges';
 import { buildDawnportExpansion } from '../world/dawnportExpansion';
 import { ContactShadowManager } from './ContactShadows';
 
@@ -678,11 +678,7 @@ export class SceneShell {
   /** Set when the WebGL context is lost; cleared on restore. */
   private webglContextLost = false;
   /** Temporary debug toggle: bypass EffectComposer and render straight to renderer. */
-  private forceDirectRenderer = false;
-  /** Last render error caught in the render loop, shown in the debug overlay. */
-  private lastRenderError: string | null = null;
-  private lastRenderMode: 'direct' | 'composer' = 'direct';
-  private debugEl: HTMLElement | null = null;
+  private forceDirectRenderer = true;
   private hitsplatMgr: HitsplatManager;
   private textures: ProceduralTextureLibrary;
   private waterMesh: WaterMesh | null = null;
@@ -763,6 +759,7 @@ export class SceneShell {
 
   // Interactive world meshes
   private groundMesh!: THREE.Mesh;
+  private groundColorBox: THREE.Box3 | null = null;
   private terrainEdges!: TerrainEdgeBlender;
   private interactiveObjects: { object: THREE.Object3D; interaction: SceneInteraction }[] = [];
   private raycaster = new THREE.Raycaster();
@@ -996,10 +993,6 @@ export class SceneShell {
       this.renderer.domElement.addEventListener('webglcontextlost', onContextLost);
       this.renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
     }
-
-    // Temporary debug overlay: shows render errors, canvas size, camera position,
-    // and WebGL context-lost state in the top-left corner while diagnosing a blank scene.
-    this.mountDebugOverlay();
 
     // Window resize / orientationchange also drive the canvas + camera aspect so
     // the 3D canvas stays edge-to-edge on Chrome, Firefox, Safari and mobile
@@ -1514,41 +1507,6 @@ export class SceneShell {
     return this.webglContextLost;
   }
 
-  private mountDebugOverlay(): void {
-    const el = document.createElement('div');
-    el.style.position = 'absolute';
-    el.style.top = '8px';
-    el.style.left = '8px';
-    el.style.zIndex = '10000';
-    el.style.padding = '6px 8px';
-    el.style.background = 'rgba(0,0,0,0.75)';
-    el.style.color = '#ffd166';
-    el.style.fontFamily = 'monospace';
-    el.style.fontSize = '11px';
-    el.style.lineHeight = '1.4';
-    el.style.borderRadius = '4px';
-    el.style.pointerEvents = 'none';
-    el.style.userSelect = 'none';
-    el.style.whiteSpace = 'pre';
-    el.style.border = '1px solid rgba(255,255,255,0.25)';
-    el.textContent = '[SceneShell debug] initializing...';
-    this.container.appendChild(el);
-    this.debugEl = el;
-  }
-
-  private updateDebugOverlay(canvasSize: string, cameraPos: string): void {
-    const el = this.debugEl;
-    if (!el) return;
-    el.textContent =
-      '[SceneShell debug]\n' +
-      `contextLost: ${this.webglContextLost}\n` +
-      `forceDirectRenderer: ${this.forceDirectRenderer}\n` +
-      `canvas: ${canvasSize}\n` +
-      `camera: ${cameraPos}\n` +
-      `render: ${this.lastRenderMode}\n` +
-      `error: ${this.lastRenderError ?? 'none'}`;
-  }
-
   public setZoomDistance(dist: number, immediate = false): void {
     this.setTargetZoomDistance(dist, true);
     if (immediate) {
@@ -1874,41 +1832,17 @@ export class SceneShell {
 
     const geometry = this.groundMesh?.geometry;
     const position = geometry?.attributes.position;
-    const color = geometry?.attributes.color as THREE.BufferAttribute | undefined;
-    if (!position || !color) return out.setHex(0x648249);
-
-    geometry.computeBoundingBox();
-    const box = geometry.boundingBox!;
-    const segments = Math.round(Math.sqrt(position.count)) - 1;
-    if (segments <= 0) return out.setRGB(color.getX(0), color.getY(0), color.getZ(0));
-
-    const cellX = (box.max.x - box.min.x) / segments;
-    const cellZ = (box.max.z - box.min.z) / segments;
-    const fx = (x - box.min.x) / cellX;
-    // PlaneGeometry rows run along +Y before rotation; after rotateX(-PI/2)
-    // world z = -originalY, so row j maps to z = maxZ - j * cellZ.
-    const jz = (box.max.z - z) / cellZ;
-    const ix = Math.min(segments - 1, Math.max(0, Math.floor(fx)));
-    const iz = Math.min(segments - 1, Math.max(0, Math.floor(jz)));
-    const tx = Math.min(1, Math.max(0, fx - ix));
-    const tz = Math.min(1, Math.max(0, jz - iz));
-
-    const get = (i: number, j: number): [number, number, number] => {
-      const idx = (j * (segments + 1) + i) * 3;
-      return [color.getX(idx), color.getY(idx), color.getZ(idx)];
-    };
-    const x0 = Math.min(segments, ix + 1);
-    const z1 = Math.min(segments, iz + 1);
-    const c00 = get(ix, iz);
-    const c10 = get(x0, iz);
-    const c01 = get(ix, z1);
-    const c11 = get(x0, z1);
-
-    return out.setRGB(
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[0], c10[0], tx), THREE.MathUtils.lerp(c01[0], c11[0], tx), tz),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[1], c10[1], tx), THREE.MathUtils.lerp(c01[1], c11[1], tx), tz),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[2], c10[2], tx), THREE.MathUtils.lerp(c01[2], c11[2], tx), tz)
-    );
+    const color = geometry?.attributes.color;
+    if (
+      !(position instanceof THREE.BufferAttribute) ||
+      !(color instanceof THREE.BufferAttribute)
+    ) {
+      return out.setHex(0x648249);
+    }
+    if (!this.groundColorBox) {
+      this.groundColorBox = new THREE.Box3().setFromBufferAttribute(position);
+    }
+    return sampleTerrainColorGrid(position, color, x, z, out, this.groundColorBox);
   }
 
   private buildSculptedTerrain(): THREE.Mesh {
@@ -7541,24 +7475,31 @@ export class SceneShell {
       this.snapCameraImmediate();
     }
 
-    const cam = this.camera;
-    const camPos = cam ? `(${cam.position.x.toFixed(2)}, ${cam.position.y.toFixed(2)}, ${cam.position.z.toFixed(2)})` : 'null';
-    const canvas = this.renderer?.domElement;
-    const size = canvas ? `${canvas.clientWidth}x${canvas.clientHeight}` : 'n/a';
-
-    // Temporary: bypass composer entirely and render directly.
-    this.lastRenderMode = 'direct';
-    if (this.renderer) {
+    // Render directly by default (bypasses the composer), or through the
+    // composer when the debug toggle re-enables post-processing.
+    if (this.forceDirectRenderer || !this.composer) {
+      if (this.renderer) {
+        try {
+          this.renderer.render(this.scene, this.camera);
+        } catch (err) {
+          console.error('[SceneShell] renderer.render failed:', err);
+        }
+      }
+    } else if (this.composer) {
       try {
-        this.lastRenderError = null;
-        this.renderer.render(this.scene, this.camera);
+        this.composer.render();
       } catch (err) {
-        this.lastRenderError = err instanceof Error ? err.message : String(err);
-        console.error('[SceneShell] renderer.render failed:', err);
+        console.error('[SceneShell] composer.render failed, falling back to renderer:', err);
+        this.composer = null;
+        if (this.renderer) {
+          try {
+            this.renderer.render(this.scene, this.camera);
+          } catch (err2) {
+            console.error('[SceneShell] renderer.render failed:', err2);
+          }
+        }
       }
     }
-
-    this.updateDebugOverlay(size, camPos);
   }
 
   public resize(): void {

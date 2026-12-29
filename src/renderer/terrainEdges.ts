@@ -13,7 +13,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
  *   ring that slopes from the overlay top down to the terrain, with vertex
  *   colors blended overlay -> terrain and a noise-perturbed alpha falloff.
  * - The feather material is a single MeshStandardMaterial (transparent,
- *   depthWrite:false, polygonOffset) so every patch stays to one draw call.
+ *   alphaTest 0.01, depthWrite:false, polygonOffset) so every patch stays to
+ *   one draw call and antialiased feather edges cannot produce a black fringe.
  * - Terrain vertex colors are splatted toward each overlay in the feathered
  *   band, giving a hand-painted color bleed under the alpha skirt.
  * - Grass tufts and pebbles along patch borders are instanced (two draw calls
@@ -223,6 +224,59 @@ function smoothstep01(value: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Bilinear sample of a terrain grid's color attribute in world XZ.
+ *
+ * BufferAttribute.getX/getY/getZ take a *vertex* index, not a flat component
+ * index. Scaling the row/column index by the color itemSize (3) reads the wrong
+ * components (usually NaN), which makes feathered edge bands render as black
+ * rings/rectangles instead of blending into the terrain.
+ */
+export function sampleTerrainColorGrid(
+  position: THREE.BufferAttribute,
+  color: THREE.BufferAttribute,
+  x: number,
+  z: number,
+  out: THREE.Color,
+  box: THREE.Box3 = new THREE.Box3().setFromBufferAttribute(position)
+): THREE.Color {
+  if (!position || !color) return out.setHex(0x648249);
+
+  const segments = Math.round(Math.sqrt(position.count)) - 1;
+  if (segments <= 0) return out.setRGB(color.getX(0), color.getY(0), color.getZ(0));
+
+  const cellX = (box.max.x - box.min.x) / segments;
+  const cellZ = (box.max.z - box.min.z) / segments;
+  if (!(cellX > 0) || !(cellZ > 0)) return out.setRGB(color.getX(0), color.getY(0), color.getZ(0));
+
+  const fx = (x - box.min.x) / cellX;
+  // PlaneGeometry rows run along +Z after rotateX(-PI/2), so row j maps to
+  // z = minZ + j * cellZ.
+  const jz = (z - box.min.z) / cellZ;
+  const ix = Math.min(segments - 1, Math.max(0, Math.floor(fx)));
+  const iz = Math.min(segments - 1, Math.max(0, Math.floor(jz)));
+  const tx = Math.min(1, Math.max(0, fx - ix));
+  const tz = Math.min(1, Math.max(0, jz - iz));
+
+  const get = (i: number, j: number): [number, number, number] => {
+    // Vertex index into the color attribute (itemSize is 3).
+    const idx = j * (segments + 1) + i;
+    return [color.getX(idx), color.getY(idx), color.getZ(idx)];
+  };
+  const x0 = Math.min(segments, ix + 1);
+  const z1 = Math.min(segments, iz + 1);
+  const c00 = get(ix, iz);
+  const c10 = get(x0, iz);
+  const c01 = get(ix, z1);
+  const c11 = get(x0, z1);
+
+  return out.setRGB(
+    THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[0], c10[0], tx), THREE.MathUtils.lerp(c01[0], c11[0], tx), tz),
+    THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[1], c10[1], tx), THREE.MathUtils.lerp(c01[1], c11[1], tx), tz),
+    THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00[2], c10[2], tx), THREE.MathUtils.lerp(c01[2], c11[2], tx), tz)
+  );
+}
+
 function patchOutside(patch: ResolvedPatch, x: number, z: number): number {
   if (patch.isDisc) {
     return Math.hypot(x - patch.centerX, z - patch.centerZ) - patch.radius;
@@ -347,6 +401,9 @@ function createEdgeMaterial(
     roughness: 0.96,
     metalness: 0,
     transparent: true,
+    // Alpha-test the feathered edge so the outermost fragments do not leave a
+    // dark/black anti-aliased fringe where the alpha fades to zero.
+    alphaTest: 0.01,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -420,6 +477,9 @@ function createEdgeMaterial(
         vEdgeMode,
         vEdgeFeather
       );
+      // Mirror the feathered alpha into alphaTest so the outermost fragments
+      // are discarded instead of being blended with an undefined/black color.
+      if (edgeAlpha < alphaTest) discard;
       gl_FragColor = vec4( outgoingLight, diffuseColor.a * edgeAlpha );`
     );
   };
