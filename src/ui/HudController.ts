@@ -1,4 +1,5 @@
 import { soundEffects } from '../audio/SoundEffects';
+import { MusicPlayer } from '../audio/MusicPlayer';
 import { getEnemyDef } from '../data/enemiesData';
 import { SHOPS_DATA, getShopDef } from '../data/shopsData';
 import {
@@ -199,6 +200,9 @@ export class HudController {
   ) => void;
   private readonly onZoomChange?: (distance: number) => void;
 
+  public static readonly AUDIO_SETTINGS_KEY = 'eldoria_audio_settings_v1';
+  private readonly musicPlayer = new MusicPlayer();
+
   private activeRightTab: RightPanelTab = 'inventory';
   private isDrawerOpen = false;
   private isChatExpanded = true;
@@ -289,6 +293,11 @@ export class HudController {
       this.handleEngineUpdate(state);
     });
 
+    const audioSettings = this.loadAudioSettings();
+    soundEffects.setMuted(!audioSettings.sfxOn);
+    this.musicPlayer.setEnabled(audioSettings.musicOn);
+    this.musicPlayer.updateZone(this.engine.state);
+
     this.updateViewportOrientation();
     this.renderAll();
 
@@ -339,6 +348,7 @@ export class HudController {
             <div class="drawer-body" data-role="right-body"></div>
             <div class="drawer-footer">
               <button type="button" class="btn-util btn-audio" data-action="toggle-audio" aria-pressed="false">SFX On</button>
+              <button type="button" class="btn-util btn-audio btn-music" data-action="toggle-music" aria-pressed="false">Music On</button>
               <button type="button" class="btn-util btn-primary" data-action="save">Save</button>
               <button type="button" class="btn-util" data-action="load">Load</button>
               <button type="button" class="btn-util btn-danger" data-action="reset">Reset</button>
@@ -480,6 +490,12 @@ export class HudController {
         case 'toggle-audio':
           soundEffects.toggleMute();
           this.syncAudioButton();
+          this.saveAudioSettings();
+          break;
+        case 'toggle-music':
+          this.musicPlayer.toggle();
+          this.syncMusicButton();
+          this.saveAudioSettings();
           break;
         case 'save':
           this.handleSave();
@@ -1214,6 +1230,11 @@ export class HudController {
     return portrait;
   }
 
+  public unlockAudio(): void {
+    soundEffects.unlock();
+    this.musicPlayer.unlock();
+  }
+
   public handleSave(silent = false): boolean {
     const res = saveGame(this.engine.state, this.storage);
     this.lastAutoSaveTick = this.engine.state.tickCount;
@@ -1271,6 +1292,7 @@ export class HudController {
       this.handleSave(true);
     }
     this.onStateSync?.(state);
+    this.musicPlayer.updateZone(state);
     this.renderLiveUpdate();
     if (this.isShopModalOpen) {
       const sig = JSON.stringify({ inv: this.engine.state.inventory, shop: this.selectedShopId });
@@ -1297,6 +1319,7 @@ export class HudController {
     this.renderEventLog(true);
     this.renderRightPanel(true);
     this.syncAudioButton();
+    this.syncMusicButton();
     this.saveBadgeEl.textContent = this.statusMessage;
   }
 
@@ -1306,16 +1329,26 @@ export class HudController {
     this.renderEventLog(false);
     this.renderRightPanel(false);
     this.syncAudioButton();
+    this.syncMusicButton();
     this.saveBadgeEl.textContent = this.statusMessage;
   }
 
   private syncAudioButton(): void {
-    const btn = this.root.querySelector('button[data-action="toggle-audio"]') as HTMLButtonElement | null;
-    if (!btn) return;
     const muted = soundEffects.isMutedState();
-    btn.textContent = muted ? 'Muted' : 'SFX On';
-    btn.setAttribute('aria-pressed', String(muted));
-    btn.classList.toggle('is-muted', muted);
+    this.root.querySelectorAll('button[data-action="toggle-audio"]').forEach((btn) => {
+      btn.textContent = muted ? 'Muted' : 'SFX On';
+      btn.setAttribute('aria-pressed', String(muted));
+      btn.classList.toggle('is-muted', muted);
+    });
+  }
+
+  private syncMusicButton(): void {
+    const on = this.musicPlayer.isEnabled();
+    this.root.querySelectorAll('button[data-action="toggle-music"]').forEach((btn) => {
+      btn.textContent = on ? 'Music On' : 'Music Off';
+      btn.setAttribute('aria-pressed', String(on));
+      btn.classList.toggle('is-muted', !on);
+    });
   }
 
   private syncChatState(): void {
@@ -1515,7 +1548,7 @@ export class HudController {
       return `${open}:quests:${qSig}:${Object.values(s.killCounts).join(',')}`;
     }
     if (this.activeRightTab === 'settings') {
-      return `${open}:settings:${soundEffects.isMutedState()}:${this.isRunEnabled}:${s.autoRetaliate}:${Math.round(this.currentZoomDistance * 10)}`;
+      return `${open}:settings:${soundEffects.isMutedState()}:${this.musicPlayer.isEnabled() ? 1 : 0}:${this.isRunEnabled}:${s.autoRetaliate}:${Math.round(this.currentZoomDistance * 10)}`;
     }
     const eqSig = EQUIPMENT_SLOTS.map((sl) => {
       const e = s.equipment[sl];
@@ -1550,6 +1583,7 @@ export class HudController {
 
   private renderSettingsTab(): void {
     const muted = soundEffects.isMutedState();
+    const musicOn = this.musicPlayer.isEnabled();
     const autoRet = this.engine.state.autoRetaliate;
     this.rightBodyEl.innerHTML = `
       <div class="settings-panel" data-panel="settings">
@@ -1563,6 +1597,7 @@ export class HudController {
         <div class="section-cap">Audio &amp; Controls</div>
         <div class="settings-row">
           <button type="button" class="drawer-chip ${muted ? '' : 'is-active'}" data-action="toggle-audio">${muted ? 'SFX Off' : 'SFX On'}</button>
+          <button type="button" class="drawer-chip ${musicOn ? 'is-active' : ''}" data-action="toggle-music">${musicOn ? 'Music On' : 'Music Off'}</button>
           <button type="button" class="drawer-chip ${this.isRunEnabled ? 'is-active' : ''}" data-action="toggle-run">${this.isRunEnabled ? 'Run: On' : 'Walk'}</button>
           <button type="button" class="drawer-chip ${autoRet ? 'is-active' : ''}" data-action="toggle-auto-retaliate">Retaliate: ${autoRet ? 'On' : 'Off'}</button>
         </div>
@@ -2399,7 +2434,36 @@ export class HudController {
     }
   }
 
+  private loadAudioSettings(): { sfxOn: boolean; musicOn: boolean } {
+    try {
+      const raw = this.storage.getItem(HudController.AUDIO_SETTINGS_KEY);
+      if (!raw) return { sfxOn: true, musicOn: true };
+      const parsed = JSON.parse(raw);
+      return {
+        sfxOn: typeof parsed.sfxOn === 'boolean' ? parsed.sfxOn : true,
+        musicOn: typeof parsed.musicOn === 'boolean' ? parsed.musicOn : true
+      };
+    } catch {
+      return { sfxOn: true, musicOn: true };
+    }
+  }
+
+  private saveAudioSettings(): void {
+    try {
+      this.storage.setItem(
+        HudController.AUDIO_SETTINGS_KEY,
+        JSON.stringify({
+          sfxOn: !soundEffects.isMutedState(),
+          musicOn: this.musicPlayer.isEnabled()
+        })
+      );
+    } catch {
+      // Safe no-op if storage is unavailable or quota-exceeded.
+    }
+  }
+
   dispose(): void {
+    this.musicPlayer.dispose();
     this.unsubscribe?.();
     this.unsubscribe = null;
   }
