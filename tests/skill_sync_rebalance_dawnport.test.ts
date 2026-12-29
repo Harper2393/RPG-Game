@@ -17,6 +17,7 @@ import {
   DAWNPORT_CENTER_X,
   DAWNPORT_CENTER_Z,
   DAWNPORT_MIN_X,
+  DAWNPORT_MAX_X,
   KEEP_HALF_X,
   SceneShell,
   WORLD_MAX_X,
@@ -153,11 +154,13 @@ describe('Single Source of Truth Skill Sync, Starter Rebalance & Dawnport Harbor
       container.remove();
     });
 
-    it('expands world >= 240x240 and places Dawnport Harbor far East with >= 60u wilderness', () => {
-      expect(WORLD_MAX_X - WORLD_MIN_X).toBeGreaterThanOrEqual(240);
-      expect(WORLD_MAX_Z - WORLD_MIN_Z).toBeGreaterThanOrEqual(240);
+    it('expands world >= 340x340 and places the 2x Dawnport footprint far East', () => {
+      expect(WORLD_MAX_X - WORLD_MIN_X).toBeGreaterThanOrEqual(340);
+      expect(WORLD_MAX_Z - WORLD_MIN_Z).toBeGreaterThanOrEqual(340);
       expect(Math.hypot(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z)).toBeGreaterThanOrEqual(95);
-      expect(DAWNPORT_MIN_X - KEEP_HALF_X).toBeGreaterThanOrEqual(60);
+      // 2x west boundary at x=44 leaves a wilderness buffer east of the keep.
+      expect(DAWNPORT_MIN_X - KEEP_HALF_X).toBeGreaterThanOrEqual(20);
+      expect(WORLD_MAX_X - DAWNPORT_MAX_X).toBeGreaterThanOrEqual(10);
     });
 
     it('populates >= 75% of Keep/outskirts spawns with non-aggressive Lv 1-4 creatures', () => {
@@ -187,10 +190,14 @@ describe('Single Source of Truth Skill Sync, Starter Rebalance & Dawnport Harbor
       expect(railBlock.blocked).toBe(true);
       expect(railBlock.z).toBeGreaterThan(-6.2);
 
-      // Dawnport main dock tip rail should block seaward walk-off
-      const tipBlock = col.resolveMovement(130.0, 6.0, 138.0, 6.0, ACTOR_RADIUS);
+      // The new east waterfront pier (x 150-169) should be enterable from the quay,
+      // and its tip rail should block seaward walk-off.
+      const pierEntry = col.resolveMovement(148.0, 6.0, 152.0, 6.0, ACTOR_RADIUS);
+      expect(pierEntry.blocked).toBe(false);
+      expect(pierEntry.x).toBeGreaterThan(150.0);
+      const tipBlock = col.resolveMovement(164.0, 6.0, 170.0, 6.0, ACTOR_RADIUS);
       expect(tipBlock.blocked).toBe(true);
-      expect(tipBlock.x).toBeLessThan(135.2);
+      expect(tipBlock.x).toBeLessThan(169.9);
     });
 
     it('completes Dawnport quests, shops, and NPC dialogue end-to-end', () => {

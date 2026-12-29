@@ -174,8 +174,10 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
   it('produces sunken pond basin, level central plaza, and elevated outer crags', () => {
     expect(getTerrainHeight(-13.2, 7.6)).toBeLessThan(-0.15);
     expect(Math.abs(getTerrainHeight(0, 0))).toBeLessThan(0.1);
-    expect(getTerrainHeight(-146, 0)).toBeGreaterThan(1.0);
-    expect(getTerrainHeight(0, -146)).toBeGreaterThan(1.0);
+    // Outer crags rise just beyond the expanded 340x340 world edge (170),
+    // where the horizon ridge ring peaks.
+    expect(getTerrainHeight(-175, 0)).toBeGreaterThan(1.0);
+    expect(getTerrainHeight(0, -175)).toBeGreaterThan(1.0);
   });
 
   it('initializes SceneShell, exposes valid catalog IDs, handles fallback, and syncs state', () => {
