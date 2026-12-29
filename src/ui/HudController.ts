@@ -211,6 +211,7 @@ export class HudController {
   private activeDialogue: DialogueView | null = null;
   private activeStationModal: ArtisanSubTab | null = null;
   private activeSkillGuideModal: SkillId | null = null;
+  private activeQuestLogModal: string | null = null;
   private isShopModalOpen = false;
   private lastShopRenderSig = '';
   private isBankModalOpen = false;
@@ -425,6 +426,10 @@ export class HudController {
           this.closeSkillGuide();
           return;
         }
+        if (this.activeQuestLogModal) {
+          this.closeQuestLog();
+          return;
+        }
       }
       const target = clickEl?.closest('button');
       if (!target) return;
@@ -439,6 +444,12 @@ export class HudController {
           this.isDrawerOpen = true;
         }
         this.renderRightPanel();
+        return;
+      }
+
+      if (target.getAttribute('data-action') === 'open-quest-log') {
+        const questId = target.getAttribute('data-quest');
+        if (questId) this.openQuestLog(questId);
         return;
       }
 
@@ -693,6 +704,7 @@ export class HudController {
           this.activeDialogue = null;
           this.activeStationModal = null;
           this.activeSkillGuideModal = null;
+          this.activeQuestLogModal = null;
           this.isShopModalOpen = false;
           this.isBankModalOpen = false;
           this.bankSource = null;
@@ -704,6 +716,10 @@ export class HudController {
           if (hadFocus) {
             this.onCameraFocusChange?.('gameplay');
           }
+          break;
+        }
+        case 'close-quest-log': {
+          this.closeQuestLog();
           break;
         }
         case 'select-slot': {
@@ -1270,6 +1286,9 @@ export class HudController {
         this.refreshBankGrids();
       }
     }
+    if (this.activeQuestLogModal) {
+      this.refreshQuestLog();
+    }
   }
 
   public renderAll(): void {
@@ -1693,32 +1712,10 @@ export class HudController {
             : q.status === 'in_progress'
               ? 'Active'
               : 'Done';
-        const branchPill = q.branch
-          ? `<span class="quest-branch">${escapeHtml(q.branch)}</span>`
-          : '';
-        const stepsHtml = q.steps
-          .map((step) => {
-            const objText = step.objectives
-              .map((o) => `${o.label} (${o.current}/${o.target})`)
-              .join(' · ');
-            return `
-              <div class="quest-step ${step.state}">
-                <strong>${escapeHtml(step.title)}</strong>
-                <div class="quest-note">${escapeHtml(objText)}</div>
-              </div>
-            `;
-          })
-          .join('');
         return `
-          <div class="quest-card" data-quest="${q.id}">
-            <div class="quest-card-header">
-              <span class="quest-title">${escapeHtml(q.title)}</span>
-              <span class="quest-status ${q.status}">${statusLabel}</span>
-            </div>
-            ${branchPill}
-            <div class="quest-summary">${escapeHtml(q.summary)}</div>
-            <div class="quest-steps">${stepsHtml}</div>
-          </div>
+          <button type="button" class="quest-card ${q.status}" data-action="open-quest-log" data-quest="${q.id}" aria-label="${escapeHtml(q.title)} — ${statusLabel}">
+            <span class="quest-title ${q.status}">${escapeHtml(q.title)}</span>
+          </button>
         `;
       })
       .join('');
@@ -2218,6 +2215,50 @@ export class HudController {
       return;
     }
 
+    if (this.activeQuestLogModal) {
+      const journal = this.engine.getJournal();
+      const entry = journal.find((q) => q.id === this.activeQuestLogModal);
+      if (!entry) {
+        this.activeQuestLogModal = null;
+        this.modalHostEl.innerHTML = '';
+        return;
+      }
+      const statusLabel =
+        entry.status === 'not_started'
+          ? 'Not Started'
+          : entry.status === 'in_progress'
+            ? 'Active'
+            : 'Done';
+      const uncovered = entry.steps.filter(
+        (step) => step.state === 'completed' || step.state === 'active'
+      );
+      const notesHtml = uncovered
+        .map(
+          (step) =>
+            `<div class="quest-log-note">
+              <div class="quest-log-step">${escapeHtml(step.title)}</div>
+              <p class="quest-log-note-text">${escapeHtml(step.description)}</p>
+            </div>`
+        )
+        .join('');
+      this.modalHostEl.innerHTML = `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Adventurer's Log — ${escapeHtml(entry.title)}">
+          <div class="quest-log-modal" data-role="quest-log-modal">
+            <div class="dialogue-header quest-log-header">
+              <span class="dialogue-speaker">Adventurer's Log</span>
+              <button type="button" class="btn-util" data-action="close-modal">Close</button>
+            </div>
+            <div class="quest-log-body" data-role="quest-log-body">
+              <div class="quest-log-title">${escapeHtml(entry.title)}</div>
+              <div class="quest-log-status ${entry.status}">${statusLabel}</div>
+              ${notesHtml || `<p class="quest-log-empty">No journal notes uncovered yet.</p>`}
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     this.modalHostEl.innerHTML = '';
   }
 
@@ -2235,6 +2276,44 @@ export class HudController {
   public closeSkillGuide(): void {
     this.activeSkillGuideModal = null;
     this.renderModal();
+  }
+
+  public openQuestLog(questId: string): void {
+    const journal = this.engine.getJournal();
+    if (!journal.some((q) => q.id === questId)) return;
+    const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
+    this.activeDialogue = null;
+    this.activeStationModal = null;
+    this.activeSkillGuideModal = null;
+    this.isShopModalOpen = false;
+    this.isBankModalOpen = false;
+    this.isCharacterCreationOpen = false;
+    this.isDrawerOpen = false;
+    this.activeQuestLogModal = questId;
+    this.renderRightPanel();
+    this.renderModal();
+    if (hadFocus) this.onCameraFocusChange?.('gameplay');
+  }
+
+  public closeQuestLog(): void {
+    this.activeQuestLogModal = null;
+    this.renderModal();
+    this.renderRightPanel();
+  }
+
+  // Rebuilds only the Adventurer's Log body in place so newly uncovered
+  // journal notes appear while the scroll position stays put on mobile.
+  private refreshQuestLog(): void {
+    if (!this.activeQuestLogModal) return;
+    const body = this.modalHostEl.querySelector(
+      '[data-role="quest-log-body"]'
+    ) as HTMLElement | null;
+    const prevScroll = body?.scrollTop ?? 0;
+    this.renderModal();
+    const nextBody = this.modalHostEl.querySelector(
+      '[data-role="quest-log-body"]'
+    ) as HTMLElement | null;
+    if (nextBody) nextBody.scrollTop = prevScroll;
   }
 
   public openCharacterCreation(immediate = false): void {
