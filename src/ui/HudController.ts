@@ -21,7 +21,7 @@ import {
   getPrimaryItemAction
 } from '../engine/items';
 import { loadGame, resetSave, saveGame } from '../engine/persistence';
-import { DialogueView } from '../engine/quests';
+import { DialogueView, getQuestStartHintById, type QuestJournalEntry } from '../engine/quests';
 import { getShopBuyPrice, getShopSellPrice } from '../engine/shop';
 import {
   ALL_SKILLS,
@@ -2471,6 +2471,12 @@ export class HudController {
             </div>`
         )
         .join('');
+      // Not-started quests show an OSRS-style "how to start" prompt built from
+      // the quest and giver definitions (exact NPC + location + spoiler-free
+      // hook). Active/completed quests keep only the journal notes uncovered so
+      // far, with no checklist or future-step spoilers.
+      const startPromptHtml =
+        entry.status === 'not_started' ? this.renderQuestStartPrompt(entry) : '';
       this.modalHostEl.innerHTML = `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Adventurer's Log — ${escapeHtml(entry.title)}">
           <div class="quest-log-modal" data-role="quest-log-modal">
@@ -2481,7 +2487,7 @@ export class HudController {
             <div class="quest-log-body" data-role="quest-log-body">
               <div class="quest-log-title">${escapeHtml(entry.title)}</div>
               <div class="quest-log-status ${entry.status}">${statusLabel}</div>
-              ${notesHtml || `<p class="quest-log-empty">No journal notes uncovered yet.</p>`}
+              ${startPromptHtml || notesHtml || `<p class="quest-log-empty">No journal notes uncovered yet.</p>`}
             </div>
           </div>
         </div>
@@ -2506,6 +2512,26 @@ export class HudController {
   public closeSkillGuide(): void {
     this.activeSkillGuideModal = null;
     this.renderModal();
+  }
+
+  // Builds the "How to Start" block for a Not Started quest from the quest and
+  // giver definitions. Derived data means every quest (and any future quest
+  // added to the definitions) gets the prompt automatically.
+  private renderQuestStartPrompt(entry: QuestJournalEntry): string {
+    const hint = getQuestStartHintById(entry.id);
+    const startSentence =
+      hint?.startSentence ?? 'Speak to the quest giver to start this quest.';
+    const hook = hint?.hook ?? entry.summary;
+    return `
+      <div class="quest-log-start" data-role="quest-start-prompt" data-quest="${escapeHtml(entry.id)}">
+        <div class="quest-log-start-kicker">How to Start</div>
+        <p class="quest-log-start-line">${escapeHtml(startSentence)}</p>
+        <div class="quest-log-hook">
+          <span class="quest-log-hook-label">Hook</span>
+          <span class="quest-log-hook-text">${escapeHtml(hook)}</span>
+        </div>
+      </div>
+    `;
   }
 
   public openQuestLog(questId: string): void {
