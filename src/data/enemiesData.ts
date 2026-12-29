@@ -120,6 +120,8 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
       { itemId: 'bronze_dagger', minQty: 1, maxQty: 1, chance: 0.12 },
       { itemId: 'copper_ore', minQty: 1, maxQty: 1, chance: 0.25 }
     ],
+    aggressive: true,
+    aggroRadius: 4,
     location: 'Whisperwood Road',
     color: '#5a7338'
   },
@@ -145,6 +147,8 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
       { itemId: 'chaos_rune', minQty: 1, maxQty: 3, chance: 0.2 },
       { itemId: 'sealed_dispatch', minQty: 1, maxQty: 1, chance: 0.4 }
     ],
+    aggressive: true,
+    aggroRadius: 6,
     location: 'Whisperwood Road',
     color: '#c9bfae'
   },
@@ -170,6 +174,8 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
       { itemId: 'cooked_trout', minQty: 1, maxQty: 1, chance: 0.35 },
       { itemId: 'steel_dagger', minQty: 1, maxQty: 1, chance: 0.08 }
     ],
+    aggressive: true,
+    aggroRadius: 4,
     location: 'Sunken Shrine',
     color: '#4f3a36'
   },
@@ -195,6 +201,8 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
       { itemId: 'cooked_lobster', minQty: 1, maxQty: 1, chance: 0.3 },
       { itemId: 'iron_helm', minQty: 1, maxQty: 1, chance: 0.12 }
     ],
+    aggressive: true,
+    aggroRadius: 3.5,
     location: 'Ironcrag Outpost',
     color: '#5a6069'
   },
@@ -246,6 +254,8 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
       { itemId: 'attack_potion', minQty: 1, maxQty: 1, chance: 0.2 },
       { itemId: 'steel_dagger', minQty: 1, maxQty: 1, chance: 0.1 }
     ],
+    aggressive: true,
+    aggroRadius: 4,
     location: 'King’s Road',
     color: '#6e4736'
   },
@@ -299,6 +309,8 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
       { itemId: 'magic_potion', minQty: 1, maxQty: 1, chance: 0.18 },
       { itemId: 'mystic_hat', minQty: 1, maxQty: 1, chance: 0.08 }
     ],
+    aggressive: true,
+    aggroRadius: 4,
     location: 'Sunken Shrine',
     color: '#5a7882'
   },
@@ -326,6 +338,8 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
       { itemId: 'super_combat_potion', minQty: 1, maxQty: 1, chance: 0.15 },
       { itemId: 'adamant_helm', minQty: 1, maxQty: 1, chance: 0.09 }
     ],
+    aggressive: true,
+    aggroRadius: 3,
     location: 'Deepcrag Cavern',
     color: '#3f5b48'
   },
@@ -505,6 +519,8 @@ export const ENEMIES_DATA: readonly EnemyDef[] = [
       { itemId: 'gold_ore', minQty: 1, maxQty: 1, chance: 0.22 },
       { itemId: 'law_rune', minQty: 1, maxQty: 3, chance: 0.25 }
     ],
+    aggressive: true,
+    aggroRadius: 3.5,
     location: 'Saltmere Cove',
     color: '#6b2a34'
   }
