@@ -180,6 +180,19 @@ function woodMaps(textures: ProceduralTextureLibrary, key: 'timber' | 'bark' = '
   };
 }
 
+function cowMaps(
+  textures: ProceduralTextureLibrary,
+  key: 'cow' | 'cowAccent'
+): Partial<THREE.MeshStandardMaterialParameters> {
+  const tex = textures.get(key);
+  return {
+    ...(tex.map ? { map: tex.map } : {}),
+    ...(tex.normalMap ? { normalMap: tex.normalMap, normalScale: new THREE.Vector2(0.35, 0.35) } : {}),
+    ...(tex.bumpMap ? { bumpMap: tex.bumpMap, bumpScale: 0.012 } : {}),
+    ...(tex.roughnessMap ? { roughnessMap: tex.roughnessMap } : {})
+  };
+}
+
 function createSculptedHeadGeometry(radialSegs = 20): THREE.LatheGeometry {
   // Contoured jawline -> cheekbones -> temples -> crown
   const pts = [
@@ -2558,7 +2571,6 @@ export function createArticulatedMonster(
   let isFloating = false;
 
   const timber = woodMaps(textures, 'timber');
-  const bark = woodMaps(textures, 'bark');
   const fab = fabricMaps(textures);
   const woodMat = actorMat({ color: '#6e4729', roughness: 0.82, ...timber }, 0.44, 0.4);
   const ironMat = actorMat({ color: '#3b3f48', metalness: 0.76, roughness: 0.38 }, 0.5, 0.4);
@@ -2632,10 +2644,10 @@ export function createArticulatedMonster(
     hitHeight = 1.45;
     barOffsetY = 2.35;
     tagOffsetY = 2.95;
-    const hideMat = actorMat({ color: '#f2ece2', roughness: 0.85, ...bark }, 0.45, 0.4);
-    const spotMat = actorMat({ color: '#2b241e', roughness: 0.88, ...bark }, 0.4, 0.42);
-    const snoutMat = actorMat({ color: '#dfb2aa', roughness: 0.78, ...fab }, 0.45, 0.36);
-    const hornMat = actorMat({ color: '#d7c8a5', roughness: 0.52, ...bark }, 0.48, 0.34);
+    const hideMat = actorMat({ color: '#f7f2e8', roughness: 0.88, ...cowMaps(textures, 'cow') }, 0.5, 0.42);
+    const spotMat = actorMat({ color: '#2e2a24', roughness: 0.9, ...cowMaps(textures, 'cow') }, 0.42, 0.44);
+    const snoutMat = actorMat({ roughness: 0.8, ...cowMaps(textures, 'cowAccent') }, 0.5, 0.38);
+    const hornMat = actorMat({ color: '#d9cbaa', roughness: 0.55 }, 0.5, 0.34);
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#140e0c' });
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.62, 1.24), hideMat);
