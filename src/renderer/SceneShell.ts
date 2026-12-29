@@ -6508,7 +6508,15 @@ export class SceneShell {
       const enemyHp = state.combat?.enemyHp ?? 0;
       const isDeadNow = enemyHp <= 0;
       if (target) {
-        target.aiState = 'chasing';
+        // A passive enemy tapped (or walked into weapon range) must stay idle
+        // until performPlayerAttack executes the player's first attack roll
+        // (hit or miss) and sets aggroed. Only then does the monster chase
+        // and retaliate. Selecting the target or walking into range must not
+        // provoke a passive enemy.
+        const combatKey = state.combat?.spawnId ?? state.combat?.enemyId;
+        const isAggroed =
+          combatKey != null && state.worldEnemies?.[combatKey]?.aggroed === true;
+        target.aiState = isAggroed ? 'chasing' : 'idle';
         if (isDeadNow && this.lastWasCombatEnemyHp > 0) {
           this.lastDeadMonsterPos = { x: target.curX, z: target.curZ };
         }
