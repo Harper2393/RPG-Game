@@ -20,6 +20,7 @@
 
 import { getAudioEngine } from './AudioEngine';
 import type { GameState } from '../engine/types';
+import { isInDawnportRegion } from '../data/dawnportRegion';
 
 export type MusicZone = 'oakhaven' | 'dawnport' | 'wilderness' | 'combat';
 
@@ -145,7 +146,9 @@ export function detectMusicZone(state: GameState): MusicZone {
   if (state.combat) return 'combat';
   const x = state.playerX;
   const z = state.playerZ;
-  if (x >= 44 && x <= 160 && z >= -64 && z <= 76) return 'dawnport';
+  // Uses the canonical Dawnport region bounds (land footprint + east pier deck)
+  // so the area banner and harbor music cover the entire 2x city footprint.
+  if (isInDawnportRegion(x, z)) return 'dawnport';
   if (Math.abs(x) <= 23 && z >= -18 && z <= 17) return 'oakhaven';
   return 'wilderness';
 }

@@ -587,6 +587,18 @@ interface WorldMonsterInstance {
   leashRadius: number;
 }
 
+interface AmbientNpcInstance {
+  id: string;
+  rig: ArticulatedNpcRig;
+  homeX: number;
+  homeZ: number;
+  curX: number;
+  curZ: number;
+  speed: number;
+  radius: number;
+  phase: number;
+}
+
 interface GroundLootVisual {
   lootId: number;
   itemId: string;
@@ -662,6 +674,7 @@ export class SceneShell {
   private playerRig!: ArticulatedPlayerRig;
   private playerGroup!: THREE.Group;
   private npcRigs: ArticulatedNpcRig[] = [];
+  private ambientNpcs: AmbientNpcInstance[] = [];
   private monsters: WorldMonsterInstance[] = [];
   private monsterMap = new Map<string, WorldMonsterInstance>();
   private lastPursuitSync = new Map<string, string>();
@@ -4638,7 +4651,24 @@ export class SceneShell {
         darkMetal: darkMetalMat,
         lanternGlow: lanternGlowMat
       },
-      townY
+      townY,
+      spawnAmbientNpc: (spec) => {
+        const rig = createArticulatedNpc(spec, this.textures);
+        rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
+        this.scene.add(rig.root);
+        this.npcRigs.push(rig);
+        this.ambientNpcs.push({
+          id: spec.id,
+          rig,
+          homeX: spec.x,
+          homeZ: spec.z,
+          curX: spec.x,
+          curZ: spec.z,
+          speed: spec.speed,
+          radius: spec.radius,
+          phase: spec.phase
+        });
+      }
     });
   }
 
@@ -6694,6 +6724,19 @@ export class SceneShell {
     });
 
     // NPC breathing animations
+    // Ambient NPC patrol wander (constrained by water, rails, boulders, and walls)
+    for (const npc of this.ambientNpcs) {
+      const ang = this.animTime * npc.speed + npc.phase;
+      const wantX = npc.homeX + Math.cos(ang) * npc.radius;
+      const wantZ = npc.homeZ + Math.sin(ang * 0.9) * (npc.radius * 0.72);
+      const lookX = npc.homeX + Math.cos(ang + 0.08) * npc.radius;
+      const lookZ = npc.homeZ + Math.sin((ang + 0.08) * 0.9) * (npc.radius * 0.72);
+      const res = this.worldCollision.resolveMovement(npc.curX, npc.curZ, wantX, wantZ, ACTOR_RADIUS);
+      npc.curX = res.x;
+      npc.curZ = res.z;
+      npc.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
+      npc.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
+    }
     for (const npc of this.npcRigs) {
       animateNpc(npc, this.animTime);
     }
