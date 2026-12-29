@@ -495,13 +495,19 @@ describe('Wave 3 Features: OSRS Context Menu, Skill Guides, Persistent HP & Leas
       }
     });
 
-    it('transitions monster to chasing when player engages combat', () => {
+    it('keeps a passive enemy idle until the first attack roll, then chases', () => {
       const engine = new GameEngine();
       engine.startCombat('field_rat', 'rat_1');
       shell.syncState(engine.state);
 
       const rat = shell.getMonsterInstance('rat_1');
       expect(rat).toBeDefined();
+      // Selection / entering combat must not provoke a passive enemy.
+      expect(rat?.aiState).toBe('idle');
+
+      // First attack roll (hit or miss) provokes aggression -> monster chases.
+      engine.tick(1);
+      shell.syncState(engine.state);
       expect(rat?.aiState).toBe('chasing');
     });
 
