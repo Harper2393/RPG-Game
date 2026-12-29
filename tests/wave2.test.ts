@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { SoundEffects, soundEffects } from '../src/audio/SoundEffects';
+import { MusicPlayer } from '../src/audio/MusicPlayer';
 import { ENEMIES_DATA } from '../src/data/enemiesData';
 import { NPCS_DATA } from '../src/data/questsData';
 import { SHOPS_DATA } from '../src/data/shopsData';
@@ -86,9 +87,22 @@ describe('Wave 2: Procedural Sound Synthesizer', () => {
       soundEffects.playSmithAnvilClink();
       soundEffects.playCraftTick();
       soundEffects.playLevelUpFanfare();
+      soundEffects.playLevelUpFanfare(10);
+      soundEffects.playLevelUpFanfare(99);
       soundEffects.playCoinPickupChime();
       soundEffects.playQuestFanfare();
       soundEffects.playUiClick();
+
+      const music = new MusicPlayer();
+      music.setZone('oakhaven');
+      music.setZone('dawnport');
+      music.setZone('wilderness');
+      music.setZone('combat');
+      music.toggle();
+      music.setEnabled(true);
+      music.setEnabled(false);
+      music.setMusicVolume(0.7);
+      music.dispose();
     }).not.toThrow();
   });
 });

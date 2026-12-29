@@ -6389,8 +6389,9 @@ export class SceneShell {
     }
 
     if (evt.kind === 'skill') {
-      if (evt.message.includes('leveled up to')) {
-        soundEffects.playLevelUpFanfare();
+      const levelMatch = evt.message.match(/leveled up to (\d+)/);
+      if (levelMatch) {
+        soundEffects.playLevelUpFanfare(Number(levelMatch[1]));
         this.hitsplatMgr.spawnStatusSplat(this.playerGroup.position, 'LEVEL UP!', 'level');
         return;
       }

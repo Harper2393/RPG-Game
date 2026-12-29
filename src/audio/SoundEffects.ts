@@ -4,6 +4,8 @@
  * Safe in headless environments, test runners, and browsers with suspended AudioContext.
  */
 
+import { MAX_LEVEL } from '../engine/xp';
+
 export class SoundEffects {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -562,14 +564,34 @@ export class SoundEffects {
 
   /**
    * Triumphant level up fanfare arpeggio (C4 - E4 - G4 - C5).
+   * Milestone levels (10, 20, …, 90 and 99) sound a grander, bell-laden chime.
    */
-  public playLevelUpFanfare(): void {
+  public playLevelUpFanfare(newLevel?: number): void {
     if (this.isMuted) return;
     const ctx = this.getContext();
     if (!ctx || !this.masterGain) return;
 
     try {
       const now = ctx.currentTime;
+      const isMilestone =
+        newLevel !== undefined && (newLevel % 10 === 0 || newLevel === MAX_LEVEL);
+      if (isMilestone) {
+        this.playMilestoneFanfare(now);
+      } else {
+        this.playLevelUpArpeggio(now);
+      }
+    } catch {
+      // Safe no-op
+    }
+  }
+
+  /**
+   * Standard level up arpeggio: C4 - E4 - G4 - C5.
+   */
+  private playLevelUpArpeggio(now: number): void {
+    const ctx = this.getContext();
+    if (!ctx || !this.masterGain) return;
+    try {
       const notes = [
         { freq: 261.63, time: 0, dur: 0.1 },
         { freq: 329.63, time: 0.09, dur: 0.1 },
@@ -594,6 +616,70 @@ export class SoundEffects {
         osc.start(start);
         osc.stop(start + note.dur + 0.02);
       });
+    } catch {
+      // Safe no-op
+    }
+  }
+
+  /**
+   * Grand milestone chime: two-octave arpeggio plus sustained bell-like high
+   * C/E/G chimes and a low royal swell. Used for levels 10/20/…/90 and 99.
+   */
+  private playMilestoneFanfare(now: number): void {
+    const ctx = this.getContext();
+    if (!ctx || !this.masterGain) return;
+    try {
+      // Two-octave arpeggio: C4 E4 G4 C5 E5 G5 C6
+      const arp = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99, 1046.5];
+      arp.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + i * 0.09;
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.3, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.5);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain!);
+        osc.start(start);
+        osc.stop(start + 0.55);
+      });
+
+      // Bell-like chimes on high C / E / G with long decay
+      [523.25, 783.99, 1046.5].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + 0.28 + i * 0.07;
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.22, start + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 1.0);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain!);
+        osc.start(start);
+        osc.stop(start + 1.1);
+      });
+
+      // Low royal swell on C2
+      const swell = ctx.createOscillator();
+      const swellGain = ctx.createGain();
+      swell.type = 'sine';
+      swell.frequency.setValueAtTime(130.81, now);
+      swellGain.gain.setValueAtTime(0.001, now);
+      swellGain.gain.linearRampToValueAtTime(0.18, now + 0.3);
+      swellGain.gain.exponentialRampToValueAtTime(0.001, now + 2.2);
+      swell.connect(swellGain);
+      swellGain.connect(this.masterGain!);
+      swell.start(now);
+      swell.stop(now + 2.3);
     } catch {
       // Safe no-op
     }
@@ -635,7 +721,8 @@ export class SoundEffects {
   }
 
   /**
-   * Majestic quest complete fanfare flourish.
+   * Majestic quest complete fanfare flourish — grander than a level-up fanfare,
+   * with a low harmony layer beneath the arpeggio and a sustained tonic finish.
    */
   public playQuestFanfare(): void {
     if (this.isMuted) return;
@@ -649,10 +736,12 @@ export class SoundEffects {
         { freq: 523.25, time: 0.11, dur: 0.12 },
         { freq: 587.33, time: 0.22, dur: 0.12 },
         { freq: 659.25, time: 0.33, dur: 0.14 },
-        { freq: 783.99, time: 0.46, dur: 0.5 }
+        { freq: 783.99, time: 0.44, dur: 0.14 },
+        { freq: 1046.5, time: 0.6, dur: 0.8 }
       ];
 
       notes.forEach((note) => {
+        // Lead arpeggio
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         const start = now + note.time;
@@ -668,6 +757,20 @@ export class SoundEffects {
         gain.connect(this.masterGain!);
         osc.start(start);
         osc.stop(start + note.dur + 0.02);
+
+        // Low harmony layer (one octave below) for grandeur
+        const bass = ctx.createOscillator();
+        const bassGain = ctx.createGain();
+        const bassStart = now + note.time;
+        bass.type = 'sine';
+        bass.frequency.setValueAtTime(note.freq / 2, bassStart);
+        bassGain.gain.setValueAtTime(0.001, bassStart);
+        bassGain.gain.linearRampToValueAtTime(0.14, bassStart + 0.03);
+        bassGain.gain.exponentialRampToValueAtTime(0.001, bassStart + note.dur + 0.2);
+        bass.connect(bassGain);
+        bassGain.connect(this.masterGain!);
+        bass.start(bassStart);
+        bass.stop(bassStart + note.dur + 0.25);
       });
     } catch {
       // Safe no-op
