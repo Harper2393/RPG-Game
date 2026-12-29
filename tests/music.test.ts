@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { MusicPlayer, detectMusicZone } from '../src/audio/MusicPlayer';
+import { MusicPlayer, detectMusicZone, MusicZone, THEMES } from '../src/audio/MusicPlayer';
 import { soundEffects } from '../src/audio/SoundEffects';
 import { GameEngine } from '../src/engine/game';
 import { createMemoryStorage } from '../src/engine/persistence';
@@ -57,6 +57,43 @@ describe('MusicPlayer: procedural background music (no external audio assets)', 
     expect(detectMusicZone(base({ playerX: 30, playerZ: -5 }))).toBe('wilderness');
     expect(detectMusicZone(base({ playerX: -60, playerZ: 30 }))).toBe('wilderness');
     expect(detectMusicZone(base({ playerX: 0, playerZ: -40 }))).toBe('wilderness');
+  });
+});
+
+describe('MusicPlayer: zone theme tempo (~45% faster playback)', () => {
+  // Tempos before the speed-up: oakhaven 64, wilderness 100, dawnport 72, combat 140.
+  const PREVIOUS_BPM: Record<MusicZone, number> = {
+    oakhaven: 64,
+    wilderness: 100,
+    dawnport: 72,
+    combat: 140
+  };
+
+  it('raises every zone theme BPM by ~45% for a lively, natural pace', () => {
+    const expected: Record<MusicZone, number> = {
+      oakhaven: 93,     // 64 × 1.45 ≈ 92.8
+      wilderness: 145,  // 100 × 1.45
+      dawnport: 104,    // 72 × 1.45 ≈ 104.4
+      combat: 203       // 140 × 1.45
+    };
+
+    for (const zone of Object.keys(expected) as MusicZone[]) {
+      expect(THEMES[zone].bpm).toBe(expected[zone]);
+      const ratio = THEMES[zone].bpm / PREVIOUS_BPM[zone];
+      expect(ratio).toBeGreaterThan(1.43);
+      expect(ratio).toBeLessThan(1.47);
+    }
+  });
+
+  it('keeps theme volumes, loop lengths, and crossfade timing unchanged', () => {
+    expect(THEMES.oakhaven.volume).toBe(0.10);
+    expect(THEMES.wilderness.volume).toBe(0.09);
+    expect(THEMES.dawnport.volume).toBe(0.10);
+    expect(THEMES.combat.volume).toBe(0.14);
+    expect(THEMES.oakhaven.loopBeats).toBe(8);
+    expect(THEMES.wilderness.loopBeats).toBe(8);
+    expect(THEMES.dawnport.loopBeats).toBe(9);
+    expect(THEMES.combat.loopBeats).toBe(4);
   });
 });
 

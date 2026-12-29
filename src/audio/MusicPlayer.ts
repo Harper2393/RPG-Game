@@ -48,10 +48,10 @@ function mtof(midi: number): number {
  * Zone themes. All in comfortable major/minor folk registers, looping
  * seamlessly so the sequencer can repeat them indefinitely.
  */
-const THEMES: Record<MusicZone, ThemeDef> = {
+export const THEMES: Record<MusicZone, ThemeDef> = {
   oakhaven: {
-    // Peaceful regal theme: slow C major flute phrases over the keep courtyard.
-    bpm: 64,
+    // Peaceful regal theme: lively C major flute phrases over the keep courtyard.
+    bpm: 93,
     instrument: 'flute',
     volume: 0.10,
     loopBeats: 8,
@@ -67,8 +67,8 @@ const THEMES: Record<MusicZone, ThemeDef> = {
     ]
   },
   wilderness: {
-    // Adventurous folk melody: D mixolydian lute strumming along the King's Road.
-    bpm: 100,
+    // Adventurous folk melody: brisk D mixolydian lute strumming along the King's Road.
+    bpm: 145,
     instrument: 'lute',
     volume: 0.09,
     loopBeats: 8,
@@ -90,8 +90,8 @@ const THEMES: Record<MusicZone, ThemeDef> = {
     ]
   },
   dawnport: {
-    // Coastal/harbor theme: lilting G major harp figures by the eastern sea.
-    bpm: 72,
+    // Coastal/harbor theme: sprightly G major harp figures by the eastern sea.
+    bpm: 104,
     instrument: 'harp',
     volume: 0.10,
     loopBeats: 9,
@@ -107,7 +107,7 @@ const THEMES: Record<MusicZone, ThemeDef> = {
   },
   combat: {
     // Tense combat motif: staccato D minor sawtooth motif during active combat.
-    bpm: 140,
+    bpm: 203,
     instrument: 'combat',
     volume: 0.14,
     loopBeats: 4,
