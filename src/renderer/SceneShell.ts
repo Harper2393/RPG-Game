@@ -179,8 +179,13 @@ export interface ContextMenuAction {
 export function getWeaponRangeForStyle(style: CombatStyle): number {
   if (style === 'ranged_accurate') return 7.2;
   if (style === 'longrange' || style === 'magic_autocast') return 8.4;
-  return 1.55;
+  return 1.55; // melee
 }
+
+// Enemy attack ranges (tiles). Enemies close to these before attacking and never
+// strike from out of range; beyond leash they drop aggro.
+const ENEMY_MELEE_RANGE_TILES = 1.8;
+const ENEMY_RANGED_RANGE_TILES = 7.0;
 
 function getOsrsLevelColor(monsterLevel: number, playerLevel: number): string {
   const diff = monsterLevel - playerLevel;
@@ -6399,6 +6404,7 @@ export class SceneShell {
     // Wipe the combat target if it points at this spawn.
     if (this.targetedSpawnId === m.spawnId) {
       this.targetedSpawnId = null;
+      this.pendingTargetSpawnId = null;
       this.targetRing.visible = false;
     }
     // Wipe aggro/combat state on the persistent world enemy so the monster
@@ -7360,15 +7366,18 @@ export class SceneShell {
             this.onInteract({ type: 'move' });
           }
         } else {
-          // Actively chase player across navigable terrain
+          // Actively chase player across navigable terrain. Enemies close to
+          // weapon range before attacking and never strike from out of range;
+          // beyond leash they drop aggro. Distance is strict 3D tile distance.
           const playerPos = this.playerGroup.position;
+          const enemyPos = m.rig.root.position;
           const dx = playerPos.x - m.curX;
           const dz = playerPos.z - m.curZ;
-          const distToPlayer = Math.hypot(dx, dz);
+          const distToPlayer = Math.hypot(dx, playerPos.y - enemyPos.y, dz);
           const enemyDef = getEnemyDef(m.enemyId);
           const isRangedOrMagic =
             enemyDef?.attackCategory === 'ranged' || enemyDef?.attackCategory === 'magic';
-          const attackRange = isRangedOrMagic ? 6.5 : 1.9;
+          const attackRange = isRangedOrMagic ? ENEMY_RANGED_RANGE_TILES : ENEMY_MELEE_RANGE_TILES;
           const inAttackRange = distToPlayer <= attackRange;
 
           const pursuitKey = `true:${inAttackRange}`;
@@ -7377,9 +7386,10 @@ export class SceneShell {
             this.onEnemyPursuitChange?.(m.spawnId, m.enemyId, true, inAttackRange);
           }
 
-          if (distToPlayer > 1.45) {
+          if (distToPlayer > attackRange) {
+            // Close the distance to weapon range before attacking.
             const chaseSpeed = chaseSpeedFor(m.speed);
-            const step = Math.min(distToPlayer - 1.4, chaseSpeed * dt);
+            const step = Math.min(distToPlayer - attackRange + 0.05, chaseSpeed * dt);
             const wantX = m.curX + (dx / distToPlayer) * step;
             const wantZ = m.curZ + (dz / distToPlayer) * step;
             const prevX = m.curX;
@@ -7399,7 +7409,7 @@ export class SceneShell {
               m.movePhase += dt * (chaseSpeed * 2.8);
             }
           } else {
-            // Reached attack range: face player, stationary attack stance
+            // Reached attack range: face player, stationary attack stance.
             m.rig.root.rotation.y = Math.atan2(dx, dz);
           }
         }
@@ -7470,10 +7480,19 @@ export class SceneShell {
         }
       }
 
+      const chaseDist = Math.hypot(
+        this.playerGroup.position.x - m.curX,
+        this.playerGroup.position.y - m.rig.root.position.y,
+        this.playerGroup.position.z - m.curZ
+      );
+      const chaseDef = getEnemyDef(m.enemyId);
+      const chaseRanged =
+        chaseDef?.attackCategory === 'ranged' || chaseDef?.attackCategory === 'magic';
+      const chaseRange = chaseRanged ? ENEMY_RANGED_RANGE_TILES : ENEMY_MELEE_RANGE_TILES;
+
       const isMoving =
         m.aiState === 'returning' ||
-        (m.aiState === 'chasing' &&
-          Math.hypot(this.playerGroup.position.x - m.curX, this.playerGroup.position.z - m.curZ) > 1.45) ||
+        (m.aiState === 'chasing' && chaseDist > chaseRange) ||
         m.aiState === 'idle';
 
       animateMonster(m.rig, {

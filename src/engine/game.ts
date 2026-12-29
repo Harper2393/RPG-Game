@@ -18,6 +18,7 @@ import {
   decaySkillBoosts,
   drinkPotion,
   dropEnemyAggro,
+  getAttackCategoryForStyle,
   eatFood,
   pickupGroundLoot,
   setAutoRetaliate,
@@ -63,6 +64,11 @@ const VALID_STARTER_CLASSES: ReadonlySet<string> = new Set<StarterClass>([
 ]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
+// Strict weapon ranges (tiles) enforced at the moment an attack executes.
+// Melee ~1.8 tiles; ranged/magic ~7 tiles. Out-of-range attacks never connect.
+const MELEE_ATTACK_RANGE_TILES = 1.8;
+const RANGED_ATTACK_RANGE_TILES = 7.0;
+
 export type EngineListener = (state: GameState) => void;
 
 export interface BankResult {
@@ -79,6 +85,13 @@ export class GameEngine {
   private rng: RngFn;
   private accumulatorMs = 0;
   private listeners = new Set<EngineListener>();
+  /**
+   * Last known world position of each enemy, keyed by spawnId (falls back to
+   * enemyId). Populated by the scene layer via setEnemyPosition. Used to gate
+   * damage by strict 3D tile distance. Unknown positions default to in-range so
+   * position-blind callers see no behaviour change.
+   */
+  private enemyPositions = new Map<string, { x: number; y: number; z: number }>();
 
   constructor(initialState?: GameState, rng: RngFn = Math.random) {
     this.state = initialState ?? createInitialGameState();
@@ -121,7 +134,11 @@ export class GameEngine {
 
       switch (this.state.activeTask.kind) {
         case 'combat':
-          stepCombatTick(this.state, this.rng);
+          // Enforce strict 3D tile-distance at the exact moment the attack
+          // executes: out-of-range melee/ranged attacks never deal damage.
+          if (this.isCombatTargetInRange()) {
+            stepCombatTick(this.state, this.rng);
+          }
           break;
         case 'gathering':
           stepGatheringTick(this.state, this.rng);
@@ -179,6 +196,29 @@ export class GameEngine {
     const res = startCombat(this.state, enemyId, spawnId);
     this.emit();
     return res;
+  }
+
+  private getPlayerAttackRange(): number {
+    const category = getAttackCategoryForStyle(this.state.combatStyle);
+    return category === 'melee' ? MELEE_ATTACK_RANGE_TILES : RANGED_ATTACK_RANGE_TILES;
+  }
+
+  /**
+   * True when the active combat target is within weapon range of the player,
+   * measured as strict 3D tile distance at the moment the attack executes.
+   * Out-of-range melee (~1.8 tiles) and ranged (~7 tiles) attacks never connect.
+   * When the scene has not reported a position for the target, defaults to
+   * in-range so position-blind callers are unaffected.
+   */
+  private isCombatTargetInRange(): boolean {
+    const combat = this.state.combat;
+    if (!combat) return true;
+    const key = combat.spawnId ?? combat.enemyId;
+    const target = this.enemyPositions.get(key);
+    if (!target) return true;
+    const p = this.state;
+    const dist = Math.hypot(target.x - p.playerX, target.y - p.playerY, target.z - p.playerZ);
+    return dist <= this.getPlayerAttackRange();
   }
 
   startGathering(nodeId: string) {
@@ -556,6 +596,25 @@ export class GameEngine {
   dropEnemyAggro(key: string): void {
     dropEnemyAggro(this.state, key);
     this.emit();
+  }
+
+  /**
+   * Records the world position of an enemy (keyed by spawnId) so the engine can
+   * enforce strict 3D tile-distance checks before dealing damage. Called by the
+   * scene layer each frame for each tracked monster.
+   */
+  setEnemyPosition(spawnId: string, x: number, y: number, z: number): void {
+    this.enemyPositions.set(spawnId, { x, y, z });
+  }
+
+  /** Returns the last known world position of an enemy, or null if unknown. */
+  getEnemyPosition(spawnId: string): { x: number; y: number; z: number } | null {
+    return this.enemyPositions.get(spawnId) ?? null;
+  }
+
+  /** Clears the stored position for an enemy (e.g. when it despawns). */
+  clearEnemyPosition(spawnId: string): void {
+    this.enemyPositions.delete(spawnId);
   }
 
   drop(slotIndex: number, quantity?: number) {
