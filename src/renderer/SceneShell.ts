@@ -6681,6 +6681,35 @@ export class SceneShell {
         this.targetRing.visible = false;
       }
 
+      // The engine clears the active combat task the instant an enemy dies, so
+      // a slain monster can reach this branch with no active combat task. Make
+      // sure every dead monster is marked dead in the scene: hide its 3D mesh
+      // group (which also hides its contact shadow, keyed to rig.root.visible),
+      // stop all movement/follow updates, and start the respawn timer so it
+      // revives at its home coordinates. The overhead HP bar is hidden because
+      // showEnemyHp is false once state.combat is cleared and world HP is 0.
+      for (const m of this.monsters) {
+        const we =
+          state.worldEnemies ? (state.worldEnemies[m.spawnId] ?? state.worldEnemies[m.enemyId]) : null;
+        const isDeadNow = m.isDead || !!(we && we.currentHp <= 0);
+        if (isDeadNow && !m.isDead) {
+          m.isDead = true;
+          m.respawnTimer = respawnSecondsForLevel(m.combatLevel);
+          m.aiState = 'idle';
+          m.attackPulse = 0;
+          m.movePhase = 0;
+          this.lastDeadMonsterPos = { x: m.curX, z: m.curZ };
+        }
+        if (m.isDead) {
+          if (m.rig.root.visible) m.rig.root.visible = false;
+          if (this.targetedSpawnId === m.spawnId) {
+            this.targetedSpawnId = null;
+            this.pendingTargetSpawnId = null;
+            this.targetRing.visible = false;
+          }
+        }
+      }
+
       if (task.kind === 'gathering') {
         isGatherOrArtisan = true;
         ticksElapsed = task.ticksElapsed;
