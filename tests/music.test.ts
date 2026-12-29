@@ -61,14 +61,6 @@ describe('MusicPlayer: procedural background music (no external audio assets)', 
 });
 
 describe('MusicPlayer: zone theme tempo (~45% faster playback)', () => {
-  // Tempos before the speed-up: oakhaven 64, wilderness 100, dawnport 72, combat 140.
-  const PREVIOUS_BPM: Record<MusicZone, number> = {
-    oakhaven: 64,
-    wilderness: 100,
-    dawnport: 72,
-    combat: 140
-  };
-
   it('sets every zone theme BPM to a lively 115-130 pace', () => {
     const expected: Record<MusicZone, number> = {
       oakhaven: 120,
