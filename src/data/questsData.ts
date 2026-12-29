@@ -1382,6 +1382,134 @@ export const NPCS_DATA: readonly NpcDef[] = [
         choices: [{ id: 'close_c_done', label: 'Thank you, Corin.', close: true }]
       }
     }
+  },
+  {
+    id: 'dawnport_market_woman',
+    name: 'Market Woman',
+    title: 'Townsfolk',
+    location: 'Harbor Market',
+    description: 'A Dawnport townsfolk going about their day.',
+    initialNodeId: 'dawnport_market_woman_root',
+    nodes: {
+      dawnport_market_woman_root: {
+        id: 'dawnport_market_woman_root',
+        speaker: 'Market Woman',
+        text: 'The market\'s busy today. Fresh fish from the pier, warm bread from the bakery—what can I tell you?',
+        choices: [{ id: 'close_mw', label: 'Farewell.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_fishmonger',
+    name: 'Fishmonger',
+    title: 'Harbor Market',
+    location: 'Harbor Market',
+    description: 'Sells the day\'s catch from the Dawnport pier.',
+    initialNodeId: 'dawnport_fishmonger_root',
+    nodes: {
+      dawnport_fishmonger_root: {
+        id: 'dawnport_fishmonger_root',
+        speaker: 'Fishmonger',
+        text: 'Fresh shrimp, trout, salmon and lobster, straight off the east pier. Need anything for the pot?',
+        choices: [{ id: 'close_fm', label: 'Maybe later.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_baker',
+    name: 'Baker',
+    title: 'Townsfolk',
+    location: 'Harbor Market',
+    description: 'Bakes bread at the market ovens.',
+    initialNodeId: 'dawnport_baker_root',
+    nodes: {
+      dawnport_baker_root: {
+        id: 'dawnport_baker_root',
+        speaker: 'Baker',
+        text: 'Just pulled a batch from the oven. Smells like home, doesn\'t it?',
+        choices: [{ id: 'close_bk', label: 'Smells wonderful.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_dockworker_1',
+    name: 'Dockworker',
+    title: 'Harbor Dock',
+    location: 'East Quay',
+    description: 'Loads and unloads merchant ships at the Dawnport pier.',
+    initialNodeId: 'dawnport_dockworker_1_root',
+    nodes: {
+      dawnport_dockworker_1_root: {
+        id: 'dawnport_dockworker_1_root',
+        speaker: 'Dockworker',
+        text: 'Another galley come in with the tide. These crates won\'t unload themselves.',
+        choices: [{ id: 'close_dw1', label: 'Hard at it, I see.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_dockworker_2',
+    name: 'Dockworker',
+    title: 'Harbor Dock',
+    location: 'East Quay',
+    description: 'Loads and unloads merchant ships at the Dawnport pier.',
+    initialNodeId: 'dawnport_dockworker_2_root',
+    nodes: {
+      dawnport_dockworker_2_root: {
+        id: 'dawnport_dockworker_2_root',
+        speaker: 'Dockworker',
+        text: 'Watch your step on the planks—sea spray makes them slick.',
+        choices: [{ id: 'close_dw2', label: 'I will.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_guard_market',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    location: 'Harbor Market',
+    description: 'Keeps the peace around the market square.',
+    initialNodeId: 'dawnport_guard_market_root',
+    nodes: {
+      dawnport_guard_market_root: {
+        id: 'dawnport_guard_market_root',
+        speaker: 'City Guard',
+        text: 'Move along, citizen. The market stays orderly under the Watch.',
+        choices: [{ id: 'close_gm', label: 'Yes, sir.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_guard_docks',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    location: 'East Quay',
+    description: 'Guards the harbor gate and pier approaches.',
+    initialNodeId: 'dawnport_guard_docks_root',
+    nodes: {
+      dawnport_guard_docks_root: {
+        id: 'dawnport_guard_docks_root',
+        speaker: 'City Guard',
+        text: 'The pier gate is open to honest traders. Smugglers keep clear.',
+        choices: [{ id: 'close_gd', label: 'Understood.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_guard_keep',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    location: 'Upper Keep',
+    description: 'Guards the north gate and keep grounds.',
+    initialNodeId: 'dawnport_guard_keep_root',
+    nodes: {
+      dawnport_guard_keep_root: {
+        id: 'dawnport_guard_keep_root',
+        speaker: 'City Guard',
+        text: 'The keep stands firm. Nothing gets past the Watch on the ramparts.',
+        choices: [{ id: 'close_gk', label: 'Safe travels.', close: true }]
+      }
+    }
   }
 ];
 

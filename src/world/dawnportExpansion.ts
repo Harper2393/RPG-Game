@@ -2,12 +2,37 @@ import * as THREE from 'three';
 import type { ProceduralTextureLibrary } from '../renderer/ProceduralTextures';
 import type { WorldCollisionSystem } from '../renderer/WorldCollision';
 import type { SceneInteraction } from '../renderer/SceneShell';
+import {
+  DAWNPORT_REGION_MIN_X,
+  DAWNPORT_REGION_MAX_X,
+  DAWNPORT_REGION_MIN_Z,
+  DAWNPORT_REGION_MAX_Z,
+  DAWNPORT_PIER_MIN_X,
+  DAWNPORT_PIER_MAX_X,
+  DAWNPORT_PIER_MIN_Z,
+  DAWNPORT_PIER_MAX_Z,
+  isInDawnportRegion
+} from '../data/dawnportRegion';
 
 /**
  * Context handed to the Dawnport expansion builder by SceneShell.
  * Keeps the module independent of SceneShell internals: SceneShell stays lean,
  * all district geometry and collision registration lives here.
  */
+export interface AmbientNpcSpec {
+  id: string;
+  name: string;
+  title: string;
+  x: number;
+  z: number;
+  robe: string;
+  trim: string;
+  district: 'market' | 'docks' | 'artisan' | 'keep';
+  speed: number;
+  radius: number;
+  phase: number;
+}
+
 export interface DawnportExpansionContext {
   scene: THREE.Scene;
   worldCollision: WorldCollisionSystem;
@@ -20,6 +45,8 @@ export interface DawnportExpansionContext {
   materials: DawnportMaterials;
   /** Level town-terrace height (y) at Dawnport center. */
   townY: number;
+  /** Spawn an ambient NPC rig (SceneShell creates the ArticulatedNpcRig and tracks it). */
+  spawnAmbientNpc: (spec: AmbientNpcSpec) => void;
 }
 
 export interface DawnportMaterials {
@@ -49,6 +76,19 @@ export const DAWNPORT_WATER_MIN_X = 160.5;
 export const DAWNPORT_TOWN_MIN_X = 44.0;
 export const DAWNPORT_TOWN_MAX_Z = 76.0;
 export const DAWNPORT_TOWN_MIN_Z = -64.0;
+// Canonical region bounds (single source of truth, shared with MusicPlayer.ts so
+// the area banner and harbor music cover the full 2x footprint incl. the pier deck).
+export {
+  DAWNPORT_REGION_MIN_X,
+  DAWNPORT_REGION_MAX_X,
+  DAWNPORT_REGION_MIN_Z,
+  DAWNPORT_REGION_MAX_Z,
+  DAWNPORT_PIER_MIN_X,
+  DAWNPORT_PIER_MAX_X,
+  DAWNPORT_PIER_MIN_Z,
+  DAWNPORT_PIER_MAX_Z,
+  isInDawnportRegion
+};
 // 2x footprint extents (half-widths from center) used by the street grid + placement.
 export const DAWNPORT_HALF_X = 58.0;
 export const DAWNPORT_HALF_Z = 70.0;
@@ -274,11 +314,163 @@ function cottage(
   building(ctx, x, z, 2.5, 2.0, 2.8, id, wallKey);
 }
 
+/**
+ * Ambient NPCs strolling the expanded Dawnport districts. Each NPC has a home
+ * position, a patrol radius, speed and phase so they wander in a small oval
+ * around their post (constrained by WorldCollision). They are registered as
+ * 'npc' interactables so the player can talk-to / examine them.
+ */
+const DAWNPORT_AMBIENT_NPCS: readonly AmbientNpcSpec[] = [
+  // ---- Harbor Market townsfolk ----
+  {
+    id: 'dawnport_market_woman',
+    name: 'Market Woman',
+    title: 'Townsfolk',
+    x: 102.0, z: 18.0,
+    robe: '#7c2d12', trim: '#fbbf24',
+    district: 'market',
+    speed: 0.6, radius: 3.5, phase: 0.0
+  },
+  {
+    id: 'dawnport_fishmonger',
+    name: 'Fishmonger',
+    title: 'Harbor Market',
+    x: 86.0, z: 14.0,
+    robe: '#0f4c5c', trim: '#7dd3fc',
+    district: 'market',
+    speed: 0.5, radius: 2.5, phase: 1.2
+  },
+  {
+    id: 'dawnport_baker',
+    name: 'Baker',
+    title: 'Townsfolk',
+    x: 88.0, z: -14.0,
+    robe: '#92400e', trim: '#fde68a',
+    district: 'market',
+    speed: 0.55, radius: 2.0, phase: 2.4
+  },
+  // ---- Dockworkers ----
+  {
+    id: 'dawnport_dockworker_1',
+    name: 'Dockworker',
+    title: 'Harbor Dock',
+    x: 158.0, z: 4.0,
+    robe: '#374151', trim: '#9ca3af',
+    district: 'docks',
+    speed: 0.65, radius: 3.0, phase: 0.8
+  },
+  {
+    id: 'dawnport_dockworker_2',
+    name: 'Dockworker',
+    title: 'Harbor Dock',
+    x: 164.0, z: 9.0,
+    robe: '#374151', trim: '#9ca3af',
+    district: 'docks',
+    speed: 0.6, radius: 2.5, phase: 2.0
+  },
+  // ---- City guards ----
+  {
+    id: 'dawnport_guard_market',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    x: 110.0, z: 8.0,
+    robe: '#1d4ed8', trim: '#eab308',
+    district: 'market',
+    speed: 0.5, radius: 2.0, phase: 3.0
+  },
+  {
+    id: 'dawnport_guard_docks',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    x: 152.0, z: 6.0,
+    robe: '#1d4ed8', trim: '#eab308',
+    district: 'docks',
+    speed: 0.55, radius: 2.5, phase: 0.4
+  },
+  {
+    id: 'dawnport_guard_keep',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    x: 102.0, z: -48.0,
+    robe: '#1d4ed8', trim: '#eab308',
+    district: 'keep',
+    speed: 0.5, radius: 3.0, phase: 1.8
+  }
+];
+
+/**
+ * Spawn all ambient NPCs, register them as interactive 'npc' targets, and
+ * register collision-free stand points (NPCs do not block movement).
+ */
+function spawnAmbientNpcs(ctx: DawnportExpansionContext): void {
+  const { scene, registerInteractive, spawnAmbientNpc, townY } = ctx;
+  for (const spec of DAWNPORT_AMBIENT_NPCS) {
+    spawnAmbientNpc(spec);
+    // NPC hit volume for targeting, but no movement-blocking collider.
+    const hitVol = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.35, 1.8, 12),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hitVol.position.set(spec.x, townY + 0.9, spec.z);
+    hitVol.userData.isHitVolume = true;
+    scene.add(hitVol);
+    registerInteractive(hitVol, { type: 'npc', id: spec.id, name: spec.name });
+  }
+}
+
+/**
+ * District-appropriate skilling spots on the expanded harbor piers and in the
+ * market/artisan quarters. Each is registered with WorldCollision (so players
+ * can stand beside it but not through it) and with registerInteractive so the
+ * long-press "Choose Option" menu offers the skilling action.
+ */
+function addSkillingSpots(ctx: DawnportExpansionContext): void {
+  const { scene, worldCollision, registerInteractive, castShadowMesh, addGlowHalo, townY } = ctx;
+  const { darkStone, darkMetal } = ctx.materials;
+
+  // ---- Fishing spots along the expanded east pier / quay ----
+  const addFishingSpot = (x: number, z: number, nodeId: string, name: string): void => {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.72, 16),
+      new THREE.MeshBasicMaterial({ color: '#7dd3fc', side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, townY + 0.06, z);
+    scene.add(ring);
+    worldCollision.addCircle(x, z, 0.5, 'prop', `dawnport_exp_fishing_${nodeId}`);
+    registerInteractive(ring, { type: 'gathering', id: nodeId, name });
+  };
+
+  // Pier-edge fishing spots (seaward side of the east quay, x in [150, 169])
+  addFishingSpot(154.0, 2.0, 'shrimp_spot', 'Quay Shrimp Shallows');
+  addFishingSpot(164.0, 3.0, 'trout_spot', 'Pier Trout Run');
+  addFishingSpot(166.0, 10.0, 'salmon_spot', 'Pier Salmon Weir');
+  addFishingSpot(168.0, -2.0, 'lobster_spot', 'Pier Lobster Pots');
+
+  // ---- Cooking range near the market tavern / bakery ----
+  const cookingRange = new THREE.Group();
+  cookingRange.position.set(86.0, townY, -8.0);
+  const rangeBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.5, 1.4), darkStone));
+  rangeBase.position.y = 0.25;
+  const rangeTop = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.14, 1.6), darkMetal));
+  rangeTop.position.y = 0.62;
+  const rangeFlue = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.2, 0.3), darkMetal));
+  rangeFlue.position.set(0.6, 1.22, 0);
+  cookingRange.add(rangeBase, rangeTop, rangeFlue);
+  scene.add(cookingRange);
+  worldCollision.addBox(86.0, -8.0, 1.0, 0.8, 'prop', 0, 'dawnport_exp_cooking_range');
+  registerInteractive(cookingRange, { type: 'cooking', id: 'cook_chicken', name: 'Market Cooking Range' });
+
+  addGlowHalo(new THREE.Vector3(86.0, townY + 0.9, -8.0), '#fbbf24', 1.1, 0.0);
+}
+
 export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const {
     scene,
     worldCollision,
     castShadowMesh,
+    registerInteractive,
+    addGlowHalo,
     addContactShadow,
     townY,
     materials: { stone, darkStone, timber, plaster, roof, deckWood, railWood, darkMetal }
@@ -550,6 +742,43 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   scene.add(workshop);
   addBuildingCol(worldCollision, 124.0, -8.0, 3.2, 2.4, 'dawnport_exp_workshop');
 
+  // Artisan Quarter smelt furnace (expanded smithing station) — registers a
+  // WorldCollision block so players stand beside it but cannot walk through,
+  // and a long-press "Choose Option" smithing action.
+  const artFurnace = new THREE.Group();
+  artFurnace.position.set(132.0, townY, -2.0);
+  const artFurnaceBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.9, 1.6), darkStone));
+  artFurnaceBase.position.y = 0.45;
+  const artFurnaceBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.0, 1.4), stone));
+  artFurnaceBody.position.y = 1.95;
+  const artFurnaceChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.4, 0.5), darkStone));
+  artFurnaceChimney.position.set(0.55, 3.4, 0);
+  const artFurnaceDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.1, 0.16), darkMetal));
+  artFurnaceDoor.position.set(0, 1.4, 0.72);
+  artFurnace.add(artFurnaceBase, artFurnaceBody, artFurnaceChimney, artFurnaceDoor);
+  scene.add(artFurnace);
+  addPropCol(worldCollision, 132.0, -2.0, 1.15, 1.0, 'dawnport_exp_artisan_furnace');
+  registerInteractive(artFurnace, { type: 'smithing', id: 'smelt_bronze_bar', name: 'Artisan Quarter Furnace' });
+  addGlowHalo(new THREE.Vector3(132.0, townY + 2.2, -2.0), '#fb923c', 1.3, 0.5);
+
+  // Artisan Quarter anvil (expanded smithing station) — collision block +
+  // long-press "Choose Option" smithing action for forging.
+  const artAnvil = new THREE.Group();
+  artAnvil.position.set(130.0, townY, 1.0);
+  const anvilBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.9), darkMetal));
+  anvilBase.position.y = 0.25;
+  const anvilBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.5, 0.7), darkMetal));
+  anvilBody.position.y = 0.85;
+  const anvilTop = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 0.8), darkMetal));
+  anvilTop.position.y = 1.15;
+  const anvilHorn = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 0.7), darkMetal));
+  anvilHorn.position.set(-0.85, 1.1, 0);
+  artAnvil.add(anvilBase, anvilBody, anvilTop, anvilHorn);
+  scene.add(artAnvil);
+  addPropCol(worldCollision, 130.0, 1.0, 1.0, 0.6, 'dawnport_exp_artisan_anvil');
+  registerInteractive(artAnvil, { type: 'smithing', id: 'forge_bronze_dagger', name: 'Artisan Quarter Anvil' });
+  addGlowHalo(new THREE.Vector3(130.0, townY + 1.4, 1.0), '#e0f2fe', 0.9, 1.2);
+
   // ------------------------------------------------------------------
   // D. Upper Town Terrace (north district: archways, lanterns, fountain, tall buildings)
   // ------------------------------------------------------------------
@@ -746,4 +975,10 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   };
   keepTower(96.0, 'dawnport_exp_keep_tower_w');  // west of the gate passage (x = 102)
   keepTower(108.0, 'dawnport_exp_keep_tower_e'); // east of the gate passage (x = 102)
+
+  // ------------------------------------------------------------------
+  // Phase 2 — Ambient NPCs & skilling spots across the expanded districts.
+  // ------------------------------------------------------------------
+  spawnAmbientNpcs(ctx);
+  addSkillingSpots(ctx);
 }
