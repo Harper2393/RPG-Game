@@ -563,11 +563,11 @@ export class MusicPlayer {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(mtof(midi), startTime);
 
-    // Gentle breath vibrato
+    // Gentle breath vibrato (5 Hz)
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
     lfo.type = 'sine';
-    lfo.frequency.setValueAtTime(5.6, startTime);
+    lfo.frequency.setValueAtTime(5.0, startTime);
     lfoGain.gain.setValueAtTime(2.2, startTime);
     lfo.connect(lfoGain);
     lfoGain.connect(osc.frequency);
@@ -594,24 +594,38 @@ export class MusicPlayer {
     startTime: number,
     dur: number
   ): void {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(mtof(midi), startTime);
-    osc.frequency.exponentialRampToValueAtTime(mtof(midi) * 0.997, startTime + 0.05);
+    // Layered triangle + sawtooth harmonics with fast low-pass pluck envelope.
+    const freq = mtof(midi);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2200, startTime);
+    filter.frequency.exponentialRampToValueAtTime(400, startTime + 0.25);
+    filter.Q.value = 1.2;
+    filter.connect(out);
 
-    const peak = 0.42;
-    const decay = Math.min(0.32, dur * 0.8);
-    gain.gain.setValueAtTime(0, startTime);
-    gain.gain.linearRampToValueAtTime(peak, startTime + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, startTime + decay);
+    const envGain = ctx.createGain();
+    envGain.gain.setValueAtTime(0, startTime);
+    envGain.gain.linearRampToValueAtTime(0.35, startTime + 0.008);
+    envGain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.min(0.4, dur));
+    envGain.connect(filter);
 
-    osc.connect(gain);
-    gain.connect(out);
-    osc.start(startTime);
-    osc.stop(startTime + decay + 0.05);
-
-    this.trackVoice(osc, gain, startTime + decay + 0.1);
+    const oscs: OscillatorNode[] = [];
+    const types: OscillatorType[] = ['triangle', 'sawtooth'];
+    const gains = [0.6, 0.25];
+    types.forEach((t, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = t;
+      osc.frequency.setValueAtTime(freq * (i === 0 ? 1 : 2), startTime);
+      const g = ctx.createGain();
+      g.gain.value = gains[i];
+      osc.connect(g);
+      g.connect(envGain);
+      osc.start(startTime);
+      osc.stop(startTime + Math.min(0.4, dur) + 0.05);
+      oscs.push(osc);
+      this.trackVoice(osc, g, startTime + Math.min(0.4, dur) + 0.1);
+    });
+    this.trackVoice(oscs[0], envGain, startTime + Math.min(0.4, dur) + 0.1);
   }
 
   private playHarp(
@@ -621,23 +635,27 @@ export class MusicPlayer {
     startTime: number,
     dur: number
   ): void {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(3000, startTime);
+    filter.frequency.exponentialRampToValueAtTime(600, startTime + 0.3);
+    filter.Q.value = 0.8;
+    filter.connect(out);
+
     [midi, midi + 12].forEach((harmonic, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
+      osc.type = i === 0 ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(mtof(harmonic), startTime);
-      osc.frequency.exponentialRampToValueAtTime(mtof(harmonic) * 0.995, startTime + 0.06);
-
-      const peak = i === 0 ? 0.4 : 0.18;
+      const peak = i === 0 ? 0.35 : 0.15;
       gain.gain.setValueAtTime(0, startTime);
-      gain.gain.linearRampToValueAtTime(peak, startTime + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.min(0.3, dur));
-
+      gain.gain.linearRampToValueAtTime(peak, startTime + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.min(0.35, dur));
       osc.connect(gain);
-      gain.connect(out);
+      gain.connect(filter);
       osc.start(startTime);
-      osc.stop(startTime + Math.min(0.3, dur) + 0.05);
-      this.trackVoice(osc, gain, startTime + Math.min(0.3, dur) + 0.1);
+      osc.stop(startTime + Math.min(0.35, dur) + 0.05);
+      this.trackVoice(osc, gain, startTime + Math.min(0.35, dur) + 0.1);
     });
   }
 
