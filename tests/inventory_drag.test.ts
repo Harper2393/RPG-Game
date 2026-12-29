@@ -287,15 +287,17 @@ describe('Bank drag-and-drop (deposit / withdraw / reorder)', () => {
     hud.dispose();
   });
 
-  it('short tap on a bank slot still selects it (Choose Option)', () => {
-    const { root, hud } = openBankWith([{ itemId: 'bronze_sword', quantity: 1 }]);
+  it('short tap on a bank slot withdraws it immediately (qty 1)', () => {
+    const { root, engine, hud } = openBankWith([{ itemId: 'bronze_sword', quantity: 1 }]);
     const b0 = slotEl(root, 'bank', 0)!;
 
     b0.dispatchEvent(pointerEvent('pointerdown', 200, 300));
     b0.dispatchEvent(pointerEvent('pointerup', 200, 300));
 
     expect(document.querySelector('.inv-drag-icon')).toBeNull();
-    expect(root.querySelector('.bank-slot.selected')).not.toBeNull();
+    expect(root.querySelector('.bank-slot.selected')).toBeNull();
+    expect(engine.state.bank).toHaveLength(0);
+    expect(countItem(engine.state.inventory, 'bronze_sword')).toBe(1);
     hud.dispose();
   });
 });

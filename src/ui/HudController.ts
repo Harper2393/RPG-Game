@@ -229,6 +229,17 @@ export class HudController {
   private bankQty: 1 | 5 | 10 | 'all' = 1;
   private lastBankRenderSig = '';
 
+  // The slot whose short-tap action already ran on pointerup (or whose drag
+  // completed on pointerup). iOS Safari synthesizes a click on the same
+  // screen position a few hundred ms later, possibly against a re-rendered
+  // button, so the guard matches by grid side + slot index rather than by
+  // element identity. It makes the deposit / withdraw (or primary inventory
+  // action) fire exactly once instead of once on pointerup and again on the
+  // synthesized click. Populated by handleSlotTap and completeDrag,
+  // consumed/expiring in the root click handler.
+  private pointerTapSlot: { side: 'inventory' | 'bank'; slot: number; time: number } | null = null;
+  private readonly POINTER_TAP_CLICK_WINDOW_MS = 450;
+
   // Hold-to-lift drag state
   private dragPressTimer: ReturnType<typeof setTimeout> | null = null;
   private dragIconEl: HTMLElement | null = null;
@@ -449,6 +460,29 @@ export class HudController {
       }
       const target = clickEl?.closest('button');
       if (!target) return;
+
+      // Short taps on slots run their action on pointerup (deposit/withdraw
+      // while the bank is open, or the inventory primary action). iOS Safari
+      // synthesizes a click on the same screen position a few hundred ms
+      // later (possibly against a re-rendered button): swallow it when it
+      // hits the same grid slot so the action fires exactly once.
+      const pending = this.pointerTapSlot;
+      const now = Date.now();
+      if (pending) {
+        const targetSide = target.closest('[data-role="bank-bank-grid"]') ? 'bank' : 'inventory';
+        const targetSlot = this.slotIndex(target);
+        if (
+          targetSlot !== null &&
+          targetSide === pending.side &&
+          targetSlot === pending.slot &&
+          now - pending.time < this.POINTER_TAP_CLICK_WINDOW_MS
+        ) {
+          this.pointerTapSlot = null;
+          return;
+        }
+        if (now - pending.time >= this.POINTER_TAP_CLICK_WINDOW_MS) this.pointerTapSlot = null;
+      }
+
       soundEffects.playUiClick();
 
       const rightTab = target.getAttribute('data-tab') as RightPanelTab | null;
@@ -906,6 +940,41 @@ export class HudController {
     return Number.isInteger(idx) ? idx : null;
   }
 
+  /** Deposits the tapped inventory slot into the bank right away while the Bank modal is open. */
+  private depositInventorySlot(index: number): void {
+    const slot = this.engine.state.inventory[index];
+    if (!slot) return;
+    const qty =
+      this.bankQty === 'all'
+        ? countItem(this.engine.state.inventory, slot.itemId)
+        : this.bankQty;
+    const res = this.engine.deposit(slot.itemId, qty);
+    if (res.ok) this.handleSave(true);
+    this.bankSource = null;
+    this.bankSlot = null;
+    this.selectedInventorySlot = null;
+    if (this.isBankModalOpen) {
+      this.refreshBankGrids();
+      this.renderRightPanel(); // keeps an open Backpack drawer in sync
+    }
+  }
+
+  /** Withdraws the tapped bank slot right away while the Bank modal is open. */
+  private withdrawBankSlot(index: number): void {
+    const slot = this.engine.state.bank[index];
+    if (!slot) return;
+    const qty = this.bankQty === 'all' ? slot.quantity : this.bankQty;
+    const res = this.engine.withdraw(slot.itemId, qty);
+    if (res.ok) this.handleSave(true);
+    this.bankSource = null;
+    this.bankSlot = null;
+    this.selectedInventorySlot = null;
+    if (this.isBankModalOpen) {
+      this.refreshBankGrids();
+      this.renderRightPanel();
+    }
+  }
+
   // OSRS-style hold-to-lift: ~350ms press on a filled slot lifts the item with
   // a floating icon. Moving > 8px before lift cancels the press so pan-y
   // scrolling keeps working.
@@ -1094,6 +1163,21 @@ export class HudController {
     const index = this.slotIndex(slotEl);
     if (index === null) return;
     const side = this.slotSide(slotEl);
+    this.pointerTapSlot = { side, slot: index, time: Date.now() };
+
+    // While the Bank modal is open, tapping ANY item slot is an immediate
+    // bank transaction using the active quantity selector (1 / 5 / 10 / All):
+    // inventory slots deposit into the bank, bank slots withdraw from it.
+    // This applies both inside the modal's inventory grid and in the main
+    // Backpack side drawer; the backpack's equip / eat / drink / drop actions
+    // are never available while the bank is open.
+    if (this.isBankModalOpen) {
+      soundEffects.playUiClick();
+      if (side === 'inventory') this.depositInventorySlot(index);
+      else this.withdrawBankSlot(index);
+      return;
+    }
+
     if (side === 'inventory') {
       const slot = this.engine.state.inventory[index];
       if (!slot) return;
@@ -1176,6 +1260,13 @@ export class HudController {
     this.bankSlot = null;
     this.renderRightPanel();
     if (this.isBankModalOpen) this.refreshBankGrids();
+    // A drag ends on pointerup; the synthesized click that follows on iOS
+    // must not re-run the slot action against the drop target.
+    this.pointerTapSlot = {
+      side: targetSide ?? this.dragSource?.side,
+      slot: targetIndex ?? this.dragSource?.index,
+      time: Date.now()
+    };
   }
 
   private endDrag(): void {
