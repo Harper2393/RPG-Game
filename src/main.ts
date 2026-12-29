@@ -404,7 +404,7 @@ function bootstrap(): void {
     sceneShell?.render(deltaMs);
     syncPlayerPose();
     hud?.syncMusicZone();
-    persistPositionIfMoved(now);
+    hud?.syncAreaTitle();    persistPositionIfMoved(now);
     rafId = requestAnimationFrame(frame);
   };
   rafId = requestAnimationFrame(frame);
