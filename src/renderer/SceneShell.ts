@@ -939,6 +939,7 @@ export class SceneShell {
     this.buildWorld();
     this.buildInstancedGrass();
     this.buildParticles();
+    this.scanSceneForBadGeometry();
 
     // Check WebGL availability
     this.hasWebGL = canCreateWebGLContext();
@@ -1708,6 +1709,42 @@ export class SceneShell {
       '<div class="scene-fallback-sub" data-role="fallback-activity">Courtyard Watch</div>';
     this.container.appendChild(fallback);
     this.fallbackEl = fallback;
+  }
+
+  /** Temporary startup scan: logs NaN/Inf geometry attributes and zero/negative mesh scales. */
+  private scanSceneForBadGeometry(): void {
+    const issues: string[] = [];
+    let checked = 0;
+    this.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!(mesh instanceof THREE.Mesh)) return;
+      const geometry = mesh.geometry as THREE.BufferGeometry | null;
+      if (!geometry) return;
+      checked++;
+      const label = `${mesh.name || '(unnamed)'} [${obj.type}]`;
+      for (const attributeKey of ['position', 'normal'] as const) {
+        const attribute = geometry.attributes?.[attributeKey];
+        if (!attribute) continue;
+        const array = attribute.array as ArrayLike<number>;
+        for (let i = 0; i < array.length; i++) {
+          const value = array[i];
+          if (typeof value === 'number' && !Number.isFinite(value)) {
+            issues.push(`${label} ${attributeKey}[${i}] = ${value}`);
+            break;
+          }
+        }
+      }
+      const scale = mesh.scale;
+      if (scale.x === 0 || scale.y === 0 || scale.z === 0 ||
+          scale.x < 0 || scale.y < 0 || scale.z < 0) {
+        issues.push(`${label} scale (${scale.x}, ${scale.y}, ${scale.z}) is zero/negative`);
+      }
+    });
+    if (issues.length > 0) {
+      console.error('[SceneShell] geometry scan found issues:', issues);
+    } else {
+      console.info(`[SceneShell] geometry scan ok: ${checked} meshes checked`);
+    }
   }
 
   private buildSkyDome(): void {
