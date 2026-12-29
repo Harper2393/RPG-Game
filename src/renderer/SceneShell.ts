@@ -670,6 +670,13 @@ export class SceneShell {
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private fallbackEl: HTMLElement | null = null;
+  /** Set when the WebGL context is lost; cleared on restore. */
+  private webglContextLost = false;
+  /** Temporary debug toggle: bypass EffectComposer and render straight to renderer. */
+  private forceDirectRenderer = false;
+  /** Last render error caught in the render loop, shown in the debug overlay. */
+  private lastRenderError: string | null = null;
+  private debugEl: HTMLElement | null = null;
   private hitsplatMgr: HitsplatManager;
   private textures: ProceduralTextureLibrary;
   private waterMesh: WaterMesh | null = null;
@@ -959,6 +966,27 @@ export class SceneShell {
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.container);
     }
+
+    // Log WebGL context loss/restoration so a blank scene is diagnosable rather
+    // than silent. Context loss produces blank frames without throwing.
+    if (this.renderer?.domElement) {
+      const onContextLost = (event: Event) => {
+        this.webglContextLost = true;
+        console.warn('[SceneShell] WebGL context lost:', event.type);
+        event.preventDefault();
+      };
+      const onContextRestored = () => {
+        this.webglContextLost = false;
+        console.info('[SceneShell] WebGL context restored; resizing renderer.');
+        this.resize();
+      };
+      this.renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+      this.renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+    }
+
+    // Temporary debug overlay: shows render errors, canvas size, camera position,
+    // and WebGL context-lost state in the top-left corner while diagnosing a blank scene.
+    this.mountDebugOverlay();
 
     // Window resize / orientationchange also drive the canvas + camera aspect so
     // the 3D canvas stays edge-to-edge on Chrome, Firefox, Safari and mobile
@@ -1441,6 +1469,70 @@ export class SceneShell {
     );
     this.camera.position.copy(camPos);
     this.camera.lookAt(center);
+  }
+
+  /**
+   * Returns false when the camera position or look-at target contains NaN or
+   * Infinity, which would cause Three.js to produce blank frames. Used as a
+   * defensive render-loop guard so a single bad frame cannot darken the scene.
+   */
+  private isCameraFinite(): boolean {
+    const p = this.camera.position;
+    const l = this.currentLookAt;
+    return (
+      p !== null &&
+      Number.isFinite(p.x) &&
+      Number.isFinite(p.y) &&
+      Number.isFinite(p.z) &&
+      Number.isFinite(l.x) &&
+      Number.isFinite(l.y) &&
+      Number.isFinite(l.z)
+    );
+  }
+
+  /** Temporary debug toggle: bypass EffectComposer and render straight to renderer. */
+  public setForceDirectRenderer(enabled: boolean): void {
+    this.forceDirectRenderer = enabled;
+    console.info(`[SceneShell] forceDirectRenderer = ${enabled}`);
+  }
+
+  /** Returns whether the WebGL context is currently lost. */
+  public isWebGLContextLost(): boolean {
+    return this.webglContextLost;
+  }
+
+  private mountDebugOverlay(): void {
+    const el = document.createElement('div');
+    el.style.position = 'absolute';
+    el.style.top = '8px';
+    el.style.left = '8px';
+    el.style.zIndex = '10000';
+    el.style.padding = '6px 8px';
+    el.style.background = 'rgba(0,0,0,0.75)';
+    el.style.color = '#ffd166';
+    el.style.fontFamily = 'monospace';
+    el.style.fontSize = '11px';
+    el.style.lineHeight = '1.4';
+    el.style.borderRadius = '4px';
+    el.style.pointerEvents = 'none';
+    el.style.userSelect = 'none';
+    el.style.whiteSpace = 'pre';
+    el.style.border = '1px solid rgba(255,255,255,0.25)';
+    el.textContent = '[SceneShell debug] initializing...';
+    this.container.appendChild(el);
+    this.debugEl = el;
+  }
+
+  private updateDebugOverlay(canvasSize: string, cameraPos: string): void {
+    const el = this.debugEl;
+    if (!el) return;
+    el.textContent =
+      '[SceneShell debug]\n' +
+      `contextLost: ${this.webglContextLost}\n` +
+      `forceDirectRenderer: ${this.forceDirectRenderer}\n` +
+      `canvas: ${canvasSize}\n` +
+      `camera: ${cameraPos}\n` +
+      `error: ${this.lastRenderError ?? 'none'}`;
   }
 
   public setZoomDistance(dist: number, immediate = false): void {
@@ -7258,17 +7350,49 @@ export class SceneShell {
     }
     this.projectiles = activeProj;
 
-    if (this.composer) {
+    // Guard against NaN/Infinity camera state (e.g. from a bad restored save
+    // or terrain query) which would otherwise produce blank frames.
+    if (!this.isCameraFinite()) {
+      console.warn('[SceneShell] Non-finite camera state detected; snapping camera to safe position.');
+      this.snapCameraImmediate();
+    }
+
+    const cam = this.camera;
+    const camPos = cam ? `(${cam.position.x.toFixed(2)}, ${cam.position.y.toFixed(2)}, ${cam.position.z.toFixed(2)})` : 'null';
+    const canvas = this.renderer?.domElement;
+    const size = canvas ? `${canvas.clientWidth}x${canvas.clientHeight}` : 'n/a';
+
+    if (this.forceDirectRenderer || !this.composer) {
+      if (this.renderer) {
+        try {
+          this.lastRenderError = null;
+          this.renderer.render(this.scene, this.camera);
+        } catch (err) {
+          this.lastRenderError = err instanceof Error ? err.message : String(err);
+          console.error('[SceneShell] renderer.render failed:', err);
+        }
+      }
+    } else if (this.composer) {
       try {
+        this.lastRenderError = null;
         this.composer.render();
         return;
-      } catch {
+      } catch (err) {
+        this.lastRenderError = err instanceof Error ? err.message : String(err);
+        console.error('[SceneShell] composer.render failed, falling back to renderer:', err);
         this.composer = null;
+        if (this.renderer) {
+          try {
+            this.renderer.render(this.scene, this.camera);
+          } catch (err2) {
+            this.lastRenderError = err2 instanceof Error ? err2.message : String(err2);
+            console.error('[SceneShell] renderer.render failed:', err2);
+          }
+        }
       }
     }
-    if (this.renderer) {
-      this.renderer.render(this.scene, this.camera);
-    }
+
+    this.updateDebugOverlay(size, camPos);
   }
 
   public resize(): void {
