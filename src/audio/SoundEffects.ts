@@ -2,43 +2,61 @@
  * Procedural Web Audio API Sound Synthesizer for Eldoria: Keep of Oakhaven.
  * 100% procedural (zero external audio asset dependencies).
  * Safe in headless environments, test runners, and browsers with suspended AudioContext.
+ *
+ * Audio output is shared with MusicPlayer through AudioEngine: one AudioContext
+ * and one master output node, with a per-instance bus for volume/mute.
  */
 
 import { MAX_LEVEL } from '../engine/xp';
+import { getAudioEngine } from './AudioEngine';
 
 export class SoundEffects {
   private ctx: AudioContext | null = null;
+  /** This instance's bus -> shared master output (shared AudioContext). */
   private masterGain: GainNode | null = null;
   private isMuted = false;
   private volume = 0.5;
-  private unlocked = false;
 
   constructor() {
     this.setupAutoUnlock();
   }
 
   /**
+   * Resolve the shared AudioContext and this instance's bus on the shared
+   * output chain (AudioContext -> shared master -> destination). Returns null
+   * when running headless or Web Audio is unavailable. The context is
+   * created/resumed via AudioEngine so SFX and music share one context and one
+   * master output.
+   */
+  private syncGraph(ensureContext = false): { ctx: AudioContext; masterGain: GainNode } | null {
+    const engine = getAudioEngine();
+    if (!engine) return null;
+
+    if (!engine.context) {
+      // Playing audio should make sure the shared context exists; volume/mute
+      // changes must not create one (they may run before any user gesture).
+      if (!ensureContext) return null;
+      void engine.unlock();
+    }
+    const ctx = engine.context;
+    const master = engine.master;
+    if (!ctx || !master) return null;
+
+    this.ctx = ctx;
+    if (!this.masterGain) {
+      const bus = ctx.createGain();
+      bus.gain.value = this.isMuted ? 0 : this.volume;
+      bus.connect(master);
+      this.masterGain = bus;
+    }
+    return { ctx, masterGain: this.masterGain };
+  }
+
+  /**
    * Safe getter for AudioContext. Returns null if running headless or unsupported.
    */
   private getContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
-    if (this.ctx) return this.ctx;
-
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
-      this.masterGain.connect(this.ctx.destination);
-    } catch {
-      this.ctx = null;
-      this.masterGain = null;
-    }
-    return this.ctx;
+    return this.syncGraph(true)?.ctx ?? null;
   }
 
   /**
@@ -62,35 +80,29 @@ export class SoundEffects {
   }
 
   /**
-   * Unlock AudioContext safely upon user interaction.
+   * Unlock the shared AudioContext safely upon user interaction. SFX and music
+   * share the same context/output chain, so unlocking here also resumes music.
    */
   public unlock(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
-    if (this.unlocked && ctx.state === 'running') return;
-    if (ctx.state === 'suspended') {
-      ctx.resume().then(() => {
-        this.unlocked = true;
-      }).catch(() => {
-        // Safe no-op on headless or permissions block
-      });
-    } else {
-      this.unlocked = true;
-    }
+    const engine = getAudioEngine();
+    if (!engine) return;
+    void engine.unlock().then(() => {
+      // Create the SFX bus on the shared chain even when idle, so SFX and
+      // music are guaranteed to share the same context/master output.
+      this.syncGraph(false);
+    });
   }
 
   public isUnlocked(): boolean {
-    return this.unlocked;
+    return getAudioEngine()?.isUnlocked ?? false;
   }
 
   public setMuted(muted: boolean): void {
     this.isMuted = muted;
-    if (this.masterGain && this.ctx) {
+    const graph = this.syncGraph(false);
+    if (graph) {
       try {
-        this.masterGain.gain.setValueAtTime(
-          muted ? 0 : this.volume,
-          this.ctx.currentTime
-        );
+        graph.masterGain.gain.setValueAtTime(muted ? 0 : this.volume, graph.ctx.currentTime);
       } catch {
         // Safe no-op
       }
@@ -108,9 +120,10 @@ export class SoundEffects {
 
   public setMasterVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
-    if (this.masterGain && this.ctx && !this.isMuted) {
+    const graph = this.syncGraph(false);
+    if (graph && !this.isMuted) {
       try {
-        this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+        graph.masterGain.gain.setValueAtTime(this.volume, graph.ctx.currentTime);
       } catch {
         // Safe no-op
       }
@@ -804,6 +817,18 @@ export class SoundEffects {
     } catch {
       // Safe no-op
     }
+  }
+
+  /**
+   * Exposed for diagnostics/tests: shared context and this instance's bus.
+   * Both are wired into the shared AudioEngine output chain.
+   */
+  get audioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  get outputBus(): GainNode | null {
+    return this.masterGain;
   }
 }
 
