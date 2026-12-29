@@ -1190,6 +1190,55 @@ button.btn-danger {
   padding: 6px 0;
 }
 
+/* Not-started quest starting prompt: exact giver NPC/place plus a spoiler-free hook. */
+.quest-log-start {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 4px;
+  border: 1px solid rgba(224, 185, 110, 0.45);
+  background: linear-gradient(180deg, rgba(224, 185, 110, 0.14), rgba(224, 185, 110, 0.04));
+}
+
+.quest-log-start-kicker {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--brass-bright);
+}
+
+.quest-log-start-line {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--parchment);
+}
+
+.quest-log-hook {
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--parchment-muted);
+}
+
+.quest-log-hook-label {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--brass);
+  padding-top: 1px;
+}
+
+.quest-log-hook-text {
+  min-width: 0;
+}
+
 /* Equipment */
 .equipment-grid {
   display: grid;

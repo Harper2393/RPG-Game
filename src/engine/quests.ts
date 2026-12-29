@@ -453,3 +453,46 @@ export function getQuestJournal(state: GameState): QuestJournalEntry[] {
     };
   });
 }
+
+export interface QuestStartHint {
+  questId: string;
+  questTitle: string;
+  giverName: string;
+  giverTitle: string;
+  giverLocation: string;
+  /** Brief spoiler-free hook used when the quest has not been started yet. */
+  hook: string;
+  /** "Speak to <NPC> in <location> to start this quest." */
+  startSentence: string;
+}
+
+/**
+ * Builds the OSRS-style "how to start" copy for a quest from its definition and
+ * its giver's dialogue data. The giver is quest.giverNpcId, which is the NPC
+ * who hands out the quest; their NPC location is the exact place to go.
+ *
+ * Because this is derived from the quest/NPC definitions, every quest (and any
+ * quest added later) gets the same prompt automatically as long as it names a
+ * valid giver NPC. Returns null when the giver cannot be resolved so callers can
+ * fall back to generic copy instead of naming the wrong NPC.
+ */
+export function getQuestStartHint(quest: QuestDef): QuestStartHint | null {
+  const npc = getNpcDef(quest.giverNpcId);
+  if (!npc) return null;
+  const location = npc.location.trim();
+  const where = location ? ` in ${location}` : '';
+  return {
+    questId: quest.id,
+    questTitle: quest.title,
+    giverName: npc.name,
+    giverTitle: npc.title,
+    giverLocation: location,
+    hook: quest.summary.trim(),
+    startSentence: `Speak to ${npc.name}${where} to start this quest.`
+  };
+}
+
+export function getQuestStartHintById(questId: string): QuestStartHint | null {
+  const quest = getQuestDef(questId);
+  return quest ? getQuestStartHint(quest) : null;
+}
