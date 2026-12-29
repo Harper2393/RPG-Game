@@ -960,6 +960,21 @@ export class SceneShell {
       this.resizeObserver.observe(this.container);
     }
 
+    // Log WebGL context loss/restoration so a blank scene is diagnosable rather
+    // than silent. Context loss produces blank frames without throwing.
+    if (this.renderer?.domElement) {
+      const onContextLost = (event: Event) => {
+        console.warn('[SceneShell] WebGL context lost:', event.type);
+        event.preventDefault();
+      };
+      const onContextRestored = () => {
+        console.info('[SceneShell] WebGL context restored; resizing renderer.');
+        this.resize();
+      };
+      this.renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+      this.renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+    }
+
     // Window resize / orientationchange also drive the canvas + camera aspect so
     // the 3D canvas stays edge-to-edge on Chrome, Firefox, Safari and mobile
     // tablets/desktops when the view or device orientation changes.
@@ -1441,6 +1456,25 @@ export class SceneShell {
     );
     this.camera.position.copy(camPos);
     this.camera.lookAt(center);
+  }
+
+  /**
+   * Returns false when the camera position or look-at target contains NaN or
+   * Infinity, which would cause Three.js to produce blank frames. Used as a
+   * defensive render-loop guard so a single bad frame cannot darken the scene.
+   */
+  private isCameraFinite(): boolean {
+    const p = this.camera.position;
+    const l = this.currentLookAt;
+    return (
+      p !== null &&
+      Number.isFinite(p.x) &&
+      Number.isFinite(p.y) &&
+      Number.isFinite(p.z) &&
+      Number.isFinite(l.x) &&
+      Number.isFinite(l.y) &&
+      Number.isFinite(l.z)
+    );
   }
 
   public setZoomDistance(dist: number, immediate = false): void {
@@ -7258,16 +7292,28 @@ export class SceneShell {
     }
     this.projectiles = activeProj;
 
+    // Guard against NaN/Infinity camera state (e.g. from a bad restored save
+    // or terrain query) which would otherwise produce blank frames.
+    if (!this.isCameraFinite()) {
+      console.warn('[SceneShell] Non-finite camera state detected; snapping camera to safe position.');
+      this.snapCameraImmediate();
+    }
+
     if (this.composer) {
       try {
         this.composer.render();
         return;
-      } catch {
+      } catch (err) {
+        console.error('[SceneShell] composer.render failed, falling back to renderer:', err);
         this.composer = null;
       }
     }
     if (this.renderer) {
-      this.renderer.render(this.scene, this.camera);
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } catch (err) {
+        console.error('[SceneShell] renderer.render failed:', err);
+      }
     }
   }
 
