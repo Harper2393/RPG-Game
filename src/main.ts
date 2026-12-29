@@ -7,7 +7,8 @@ import {
 } from './data/skillsData';
 import { findBestTool } from './engine/equipment';
 import { GameEngine } from './engine/game';
-import { countItem, hasItems } from './engine/items';
+import { addItem, canFitItems, countItem, hasItems, logEvent, removeItems } from './engine/items';
+import { completeQuest } from './engine/quests';
 import { createMemoryStorage, loadGame, resolvePlayerSpawn, saveGame } from './engine/persistence';
 import { GameState, StorageLike } from './engine/types';
 import { lockLandscapeOrientation, watchOrientation } from './platform/orientation';
@@ -184,6 +185,50 @@ function bootstrap(): void {
       case 'bank':
         hud?.openBank();
         break;
+      case 'inspect': {
+        switch (interaction.id) {
+          case 'oakhaven_plaque':
+            hud?.setStageHint(
+              'Weathered Stone Plaque: “The reliquary hungers for forged steel — a bar tempered at the keep’s anvil — and rests where the King’s Road kneels to the Silverbrook, beside the mossy ruin.”'
+            );
+            break;
+          case 'dawnport_ledger':
+            hud?.setStageHint(
+              'Dusty Ledger: “The reliquary seal answers only to the old order spoken aloud: iron before oak, seal before storm. Say it in that order at the sealed door, with a steel bar in hand.”'
+            );
+            break;
+          case 'sealed_reliquary': {
+            const quest = engine.state.quests.the_sealed_reliquary;
+            const hasOffering = hasItems(engine.state.inventory, [{ itemId: 'steel_bar', quantity: 1 }]);
+            if (quest && quest.status === 'in_progress' && quest.stepIndex >= 2 && hasOffering) {
+              const rewardEntries = [
+                { itemId: 'coins', quantity: 500 },
+                { itemId: 'sealed_reliquary_relic', quantity: 1 }
+              ];
+              if (canFitItems(engine.state.inventory, rewardEntries)) {
+                removeItems(engine.state.inventory, [{ itemId: 'steel_bar', quantity: 1 }]);
+                addItem(engine.state.inventory, 'coins', 500);
+                addItem(engine.state.inventory, 'sealed_reliquary_relic', 1);
+                completeQuest(engine.state, 'the_sealed_reliquary');
+                logEvent(
+                  engine.state,
+                  'quest',
+                  'The Sealed Reliquary yields its relic and a royal reward.'
+                );
+                hud?.setStageHint('The seal breaks. You claim the Sealed Reliquary Relic and 500 Gold.');
+              } else {
+                hud?.setStageHint('Free inventory space to claim the relic and reward.');
+              }
+            } else {
+              hud?.setStageHint(
+                'The seal holds. Learn the old order and bring a steel bar offering to the reliquary.'
+              );
+            }
+            break;
+          }
+        }
+        break;
+      }
       case 'npc':
         if (interaction.id) {
           hud?.openNpcDialogue(interaction.id);

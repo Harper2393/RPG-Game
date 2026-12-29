@@ -391,6 +391,54 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       xp: { smithing: 260, crafting: 220, defence: 180 },
       items: [{ itemId: 'black_sword', quantity: 1 }]
     }
+  },
+  {
+    id: 'the_sealed_reliquary',
+    title: 'The Sealed Reliquary of Oakhaven',
+    summary:
+      'Mirabel’s rumor speaks of an age-old ward sealed by three rites: a forged offering laid on the altar, the old passphrase spoken in order, and a resting place where the King’s Road kneels to the Silverbrook. No waymark leads there — only world clues.',
+    giverNpcId: 'mirabel',
+    steps: [
+      {
+        stepIndex: 0,
+        title: 'The Lorekeeper’s Rumor',
+        description:
+          'Mirabel in the Keep Library speaks of the Sealed Reliquary: its wards demand a forged offering of steel, words spoken in the old order, and a resting place where the King’s Road dips low to the river.',
+        objectives: [
+          { kind: 'talk', npcId: 'mirabel', label: 'Speak with Mirabel about the Sealed Reliquary' }
+        ],
+        completeOnNpcId: 'mirabel'
+      },
+      {
+        stepIndex: 1,
+        title: 'The Dusty Ledger',
+        description:
+          "Bram's ledger at The Gilded Anchor recalls the old order: 'iron before oak, seal before storm.' Speak it in that order when you stand before the sealed door.",
+        objectives: [
+          { kind: 'talk', npcId: 'bram', label: 'Speak with Bram at the Gilded Anchor' }
+        ],
+        completeOnNpcId: 'bram'
+      },
+      {
+        stepIndex: 2,
+        title: 'Break the Seal',
+        description:
+          'The Sealed Reliquary rests where the King’s Road kneels to the Silverbrook, beside the mossy wayfarer ruin. Offer a steel bar, speak the old order, and break the seal.',
+        objectives: [
+          {
+            kind: 'items',
+            items: [{ itemId: 'steel_bar', quantity: 1 }],
+            consumeOnComplete: true,
+            label: 'Offer a steel bar at the Sealed Reliquary'
+          }
+        ]
+      }
+    ],
+    rewards: {
+      coins: 500,
+      xp: { crafting: 200, mining: 150 },
+      items: [{ itemId: 'sealed_reliquary_relic', quantity: 1 }]
+    }
   }
 ];
 
@@ -817,6 +865,13 @@ export const NPCS_DATA: readonly NpcDef[] = [
             condition: { questId: 'sunken_shrine', status: 'not_started' }
           },
           {
+            id: 'start_reliquary',
+            label: 'What can you tell me of the Sealed Reliquary?',
+            nextNodeId: 'mirabel_reliquary_offer',
+            condition: { questId: 'the_sealed_reliquary', status: 'not_started' },
+            effect: { startQuestId: 'the_sealed_reliquary' }
+          },
+          {
             id: 'choose_scholar',
             label: '[Scholar · Magic 15] I will bind the ward with cosmic runes.',
             nextNodeId: 'mirabel_scholar_brief',
@@ -884,6 +939,12 @@ export const NPCS_DATA: readonly NpcDef[] = [
             }
           },
           {
+            id: 'reliquary_remind',
+            label: 'Remind me about the Sealed Reliquary.',
+            nextNodeId: 'mirabel_reliquary_remind',
+            condition: { questId: 'the_sealed_reliquary', status: 'in_progress', stepIndex: 1 }
+          },
+          {
             id: 'mirabel_remind',
             label: 'Remind me what the shrine needs.',
             nextNodeId: 'mirabel_hint',
@@ -935,6 +996,26 @@ export const NPCS_DATA: readonly NpcDef[] = [
         speaker: 'Lorekeeper Mirabel',
         text: 'Clear a dark cultist first, choose either the Scholar or Warden rite, and bring the required runes or relic back to me.',
         choices: [{ id: 'close_m_hint', label: 'Understood.', close: true }]
+      },
+      mirabel_reliquary_offer: {
+        id: 'mirabel_reliquary_offer',
+        speaker: 'Lorekeeper Mirabel',
+        text:
+          'The Sealed Reliquary was warded by three rites long forgotten. It hungers for an honest forged offering — a steel bar tempered at the keep’s own anvil. The ward yields only to the old passphrase spoken in order, and it rests where the King’s Road kneels to the Silverbrook, beside the mossy wayfarer ruin. Seek it without a waymark.',
+        choices: [
+          {
+            id: 'accept_reliquary',
+            label: 'I will seek the Sealed Reliquary.',
+            close: true
+          }
+        ]
+      },
+      mirabel_reliquary_remind: {
+        id: 'mirabel_reliquary_remind',
+        speaker: 'Lorekeeper Mirabel',
+        text:
+          'A steel bar offered at the altar, the old passphrase in order, and the reliquary where the King’s Road dips to the river. Bram’s ledger in Dawnport may recall the passphrase.',
+        choices: [{ id: 'close_m_rel', label: 'Understood.', close: true }]
       }
     }
   },
@@ -1158,6 +1239,23 @@ export const NPCS_DATA: readonly NpcDef[] = [
               ]
             }
           },
+          {
+            id: 'reliquary_ledger',
+            label: 'Does your ledger mention a sealed reliquary?',
+            nextNodeId: 'bram_reliquary_ledger',
+            condition: {
+              questId: 'the_sealed_reliquary',
+              status: 'in_progress',
+              stepIndex: 1
+            },
+            effect: { advanceQuestId: 'the_sealed_reliquary' }
+          },
+          {
+            id: 'reliquary_remind',
+            label: 'What was that old order again?',
+            nextNodeId: 'bram_reliquary_remind',
+            condition: { questId: 'the_sealed_reliquary', status: 'in_progress', stepIndex: 2 }
+          },
           { id: 'bram_bye', label: 'Thanks, Bram.', close: true }
         ]
       },
@@ -1166,6 +1264,20 @@ export const NPCS_DATA: readonly NpcDef[] = [
         speaker: 'Innkeeper Bram',
         text: 'Much obliged! The crew will carry this timber straight up the lighthouse. Now clear coast smugglers and report back to Selene.',
         choices: [{ id: 'close_b_done', label: 'Will do.', close: true }]
+      },
+      bram_reliquary_ledger: {
+        id: 'bram_reliquary_ledger',
+        speaker: 'Innkeeper Bram',
+        text:
+          'Aye, I remember an entry. The reliquary seal answers only to the old order spoken aloud: iron before oak, seal before storm. Say it in that order, or the door stays shut. And bring a steel bar — the reliquary hungers for forged steel.',
+        choices: [{ id: 'close_b_rel', label: 'Iron before oak.', close: true }]
+      },
+      bram_reliquary_remind: {
+        id: 'bram_reliquary_remind',
+        speaker: 'Innkeeper Bram',
+        text:
+          'The ledger is clear: iron before oak, seal before storm. Speak it in that order at the sealed door, with a steel bar in hand.',
+        choices: [{ id: 'close_b_rel2', label: 'Got it.', close: true }]
       }
     }
   },
