@@ -138,14 +138,14 @@ export const MUSIC_TEST_CHORD_FREQS = [523.25, 659.25, 783.99, 1046.5]; // C5 E5
  *
  * World layout (from SceneShell terrain):
  *  - Oakhaven Keep:  x ∈ [-23, 23], z ∈ [-18, 17]
- *  - Dawnport:       x ≥ 80 (Far East harbor)
+ *  - Dawnport:       x ∈ [44, 160], z ∈ [-64, 76] (2x expanded harbor)
  *  - Elsewhere:      wilderness road / wildlands
  */
 export function detectMusicZone(state: GameState): MusicZone {
   if (state.combat) return 'combat';
   const x = state.playerX;
   const z = state.playerZ;
-  if (x >= 80) return 'dawnport';
+  if (x >= 44 && x <= 160 && z >= -64 && z <= 76) return 'dawnport';
   if (Math.abs(x) <= 23 && z >= -18 && z <= 17) return 'oakhaven';
   return 'wilderness';
 }

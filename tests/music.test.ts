@@ -46,12 +46,15 @@ describe('MusicPlayer: procedural background music (no external audio assets)', 
       detectMusicZone(base({ playerX: -22, playerZ: 16 }))
     ).toBe('oakhaven');
 
-    // Dawnport Harbor (far east).
+    // Dawnport Harbor (far east, 2x expanded footprint).
     expect(detectMusicZone(base({ playerX: 80, playerZ: 0 }))).toBe('dawnport');
     expect(detectMusicZone(base({ playerX: 130, playerZ: 30 }))).toBe('dawnport');
+    expect(detectMusicZone(base({ playerX: 44, playerZ: 0 }))).toBe('dawnport');
+    expect(detectMusicZone(base({ playerX: 160, playerZ: 50 }))).toBe('dawnport');
 
-    // Wilderness road / wildlands everywhere else.
-    expect(detectMusicZone(base({ playerX: 50, playerZ: -5 }))).toBe('wilderness');
+    // Wilderness road / wildlands everywhere else (including just west of the new ward edge).
+    expect(detectMusicZone(base({ playerX: 43, playerZ: 0 }))).toBe('wilderness');
+    expect(detectMusicZone(base({ playerX: 30, playerZ: -5 }))).toBe('wilderness');
     expect(detectMusicZone(base({ playerX: -60, playerZ: 30 }))).toBe('wilderness');
     expect(detectMusicZone(base({ playerX: 0, playerZ: -40 }))).toBe('wilderness');
   });

@@ -47,10 +47,10 @@ export const DEFAULT_CAMERA_PITCH_DEG = 28;
 export const DEFAULT_CAMERA_PITCH = THREE.MathUtils.degToRad(DEFAULT_CAMERA_PITCH_DEG);
 export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
 
-export const WORLD_MIN_X = -140;
-export const WORLD_MAX_X = 140;
-export const WORLD_MIN_Z = -140;
-export const WORLD_MAX_Z = 140;
+export const WORLD_MIN_X = -170;
+export const WORLD_MAX_X = 170;
+export const WORLD_MIN_Z = -170;
+export const WORLD_MAX_Z = 170;
 
 export const KEEP_HALF_X = 21.5;
 export const NORTH_WALL_Z = -16.0;
@@ -61,8 +61,10 @@ export const EAST_ARCH_HALF_W = 3.2;
 export const SILVERBROOK_RIVER_X = 54.0;
 export const DAWNPORT_CENTER_X = 102.0;
 export const DAWNPORT_CENTER_Z = 6.0;
-export const DAWNPORT_MIN_X = 82.0;
-export const DAWNPORT_MAX_X = 136.0;
+// 2x Dawnport footprint: land x ∈ [44, 160], z ∈ [-64, 76] (kept in sync with
+// dawnportExpansion.ts and getTerrainHeight / the harbor water mesh).
+export const DAWNPORT_MIN_X = 44.0;
+export const DAWNPORT_MAX_X = 160.0;
 export const POND_CENTER_X = -13.2;
 export const POND_CENTER_Z = 7.6;
 export const POND_WATER_Y = 0.02;
@@ -196,14 +198,9 @@ export function isOnRiverBridge(x: number, z: number): boolean {
 }
 
 export function isOnDawnportDock(x: number, z: number): boolean {
-  // Main East Harbor Pier extending over Eastern Harbor Sea (x in [119, 135], z in [2.6, 9.4])
-  if (x >= 119.0 && x <= 135.0 && z >= 2.6 && z <= 9.4) return true;
-  // North finger dock (x in [121, 133], z in [-5.8, -1.8])
-  if (x >= 121.0 && x <= 133.0 && z >= -5.8 && z <= -1.8) return true;
-  // South finger dock (x in [121, 133], z in [13.8, 17.8])
-  if (x >= 121.0 && x <= 133.0 && z >= 13.8 && z <= 17.8) return true;
-  // East Quay / Shipyard Pier extending into Eastern Harbor Sea (x in [124, 136], z in [0, 12])
-  if (x >= 124.0 && x <= 136.0 && z >= 0.0 && z <= 12.0) return true;
+  // East waterfront pier over the expanded harbor sea (x in [150, 169], z in [0, 12]).
+  // The old inner docks (x in [119, 136]) were pushed out to the new 2x waterfront.
+  if (x >= 150.0 && x <= 169.0 && z >= 0.0 && z <= 12.0) return true;
   return false;
 }
 
@@ -220,12 +217,12 @@ export function isOnCoastalDock(x: number, z: number): boolean {
 /**
  * Deterministic sculpted terrain height shared across terrain vertices,
  * grounded props, NPCs, monsters, loot, and moving actors.
- * Covers the full 280x280 explorable world (x, z ∈ [-140, +140]):
+ * Covers the full 340x340 explorable world (x, z ∈ [-170, +170]):
  *  - Center (x ∈ [-21.5, 21.5], z ∈ [-16, 15]): Oakhaven Keep
  *  - South (z ∈ [+19, +64], x ∈ [-68, +68]): Saltmere Cove beach & ocean bay
  *  - North (z < -18): Whisperwood & Ironcrag Ridge
- *  - East Wilderness (x ∈ [22, 82]): Silverbrook Valley & Silverbrook River (x ≈ 54)
- *  - Far East (x ∈ [82, 136], z ∈ [-18, +32]): Dawnport Harbor & Eastern Harbor Sea
+ *  - East Wilderness (x ∈ [22, 84]): Silverbrook Valley & Silverbrook River (x ≈ 54)
+ *  - Far East (x ∈ [44, 160], z ∈ [-64, +76]): 2x Dawnport Harbor & Eastern Harbor Sea
  */
 export function getTerrainHeight(x: number, z: number): number {
   let y = 0;
@@ -314,7 +311,19 @@ export function getTerrainHeight(x: number, z: number): number {
     y += valleyHills * (1 - Math.max(onTradeRoad, onFootPath) * 0.9);
   }
 
-  // 8. Silverbrook River carved north-south channel (x ≈ 54, z in [-110, +70])
+  // 9. Dawnport Harbor level town terrace (2x footprint: x in [44, 160], z in [-64, +76])
+  if (x >= 44 && x <= 160 && z >= -68 && z <= 80) {
+    const townMask =
+      smoothstep(44, 49, x) *
+      (1 - smoothstep(155, 160, x)) *
+      smoothstep(-64, -58, z) *
+      (1 - smoothstep(70, 76, z));
+    y *= 1 - townMask;
+  }
+
+  // 10. Silverbrook River carved north-south channel (x ≈ 54, z in [-110, +70]).
+  // Applied after the Dawnport flatten so the river keeps cutting through the
+  // western edge of the expanded ward instead of being filled in.
   if (x > 46 && x < 63 && z > -115 && z < 75) {
     const riverX = getSilverbrookRiverCenterX(z);
     const rd = Math.abs(x - riverX);
@@ -325,26 +334,16 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // 9. Dawnport Harbor level town terrace (x in [72, 130], z in [-30, +40])
-  if (x >= 72 && x <= 130 && z >= -34 && z <= 44) {
-    const townMask =
-      smoothstep(72, 77, x) *
-      (1 - smoothstep(124, 130, x)) *
-      smoothstep(-30, -24, z) *
-      (1 - smoothstep(34, 40, z));
-    y *= 1 - townMask;
-  }
-
-  // 10. Eastern Harbor Sea basin (x > 130.5, z in [-26, +38])
-  if (x > 130.5 && z >= -30 && z <= 42) {
-    const seaZFade = smoothstep(-30, -22, z) * (1 - smoothstep(34, 42, z));
-    const harborDrop = smoothstep(130.5, 136.0, x) * seaZFade;
+  // 11. Eastern Harbor Sea basin (x > 160.5, z in [-64, +76])
+  if (x > 160.5 && z >= -68 && z <= 80) {
+    const seaZFade = smoothstep(-68, -58, z) * (1 - smoothstep(72, 80, z));
+    const harborDrop = smoothstep(160.5, 166.0, x) * seaZFade;
     y -= harborDrop * 1.15;
   }
 
-  // 11. Encircling outer horizon ridges rising outside the 280x280 explorable world (|x|, |z| > 137)
-  const edgeX = Math.max(0, Math.abs(x) - 137);
-  const edgeZ = Math.max(0, Math.abs(z) - 137);
+  // 12. Encircling outer horizon ridges rising outside the 340x340 explorable world (|x|, |z| > 167)
+  const edgeX = Math.max(0, Math.abs(x) - 167);
+  const edgeZ = Math.max(0, Math.abs(z) - 167);
   const edge = Math.hypot(edgeX, edgeZ);
   if (edge > 0) {
     const ramp = smoothstep(0, 14, edge);
@@ -354,7 +353,7 @@ export function getTerrainHeight(x: number, z: number): number {
       0.18 * Math.cos(x * 0.25 - z * 0.21);
     // Keep south ocean and east harbor sea open toward horizon
     const southOpen = z > 130 && Math.abs(x) < 70 ? 0.08 : 1.0;
-    const eastOpen = x > 130 && z > -26 && z < 38 ? 0.06 : 1.0;
+    const eastOpen = x > 160 && z > -64 && z < 76 ? 0.06 : 1.0;
     y += ramp * (5.2 + ridge * 6.4) * Math.min(southOpen, eastOpen);
   }
 
@@ -872,8 +871,8 @@ export class SceneShell {
         if (Math.abs(x) <= 68 && z > 31.2 && y <= -0.13) return true;
         // Silverbrook River channel (x ≈ 54) — off-bridge wading blocked
         if (x > 46 && x < 63 && z > -115 && z < 75 && y <= -0.22) return true;
-        // Eastern Harbor Sea east of Dawnport Harbor (x > 130.5)
-        if (x > 130.5 && z >= -26 && z <= 38 && y <= -0.13) return true;
+        // Eastern Harbor Sea east of the 2x Dawnport waterfront (x > 160.5)
+        if (x > 160.5 && z >= -64 && z <= 76 && y <= -0.13) return true;
         // Courtyard SW mill pond water plane sits at y = 0.02
         const pd = Math.hypot((x - POND_CENTER_X) / 4.2, (z - POND_CENTER_Z) / 3.0);
         if (pd < 1.18 && y <= 0.01) return true;
@@ -1756,11 +1755,21 @@ export class SceneShell {
       const tradeRoadZ = x < 50 ? -4.0 * smoothstep(22, 46, x) : -4.0 + 10.0 * smoothstep(58, 82, x);
       const onTradeRoad = x >= 2.0 && x <= 84.0 && Math.abs(z - tradeRoadZ) < 2.25;
       const onFootPath = x >= 42.0 && x <= 68.0 && Math.abs(z - 15.8) < 1.85;
+      // 2x Dawnport plaza + avenue corridors (cobblestone coloring under the road overlays)
+      const onDawnportAvenue =
+        x >= 64 && x <= 160 && z >= -64 && z <= 76 &&
+        (Math.abs(x - DAWNPORT_CENTER_X) < 6.0 ||
+          Math.abs(z - DAWNPORT_CENTER_Z) < 6.0 ||
+          Math.abs(z + 30.0) < 5.0 ||
+          Math.abs(z - 42.0) < 5.0 ||
+          Math.abs(x - 70.0) < 5.0 ||
+          Math.abs(x - 140.0) < 5.0);
       const onDawnportPlaza =
-        x >= 82.0 && x <= 119.5 && z >= -14.0 && z <= 28.0 &&
-        (Math.hypot(x - DAWNPORT_CENTER_X, z - DAWNPORT_CENTER_Z) < 10.5 ||
-          Math.abs(z - DAWNPORT_CENTER_Z) < 3.4 ||
-          Math.abs(x - DAWNPORT_CENTER_X) < 3.2);
+        onDawnportAvenue ||
+        (x >= 82.0 && x <= 119.5 && z >= -14.0 && z <= 28.0 &&
+          (Math.hypot(x - DAWNPORT_CENTER_X, z - DAWNPORT_CENTER_Z) < 10.5 ||
+            Math.abs(z - DAWNPORT_CENTER_Z) < 3.4 ||
+            Math.abs(x - DAWNPORT_CENTER_X) < 3.2));
       const onPath =
         plazaDist < 3.2 ||
         (Math.abs(x) < 1.8 && z > -14 && z < 32.5) ||
@@ -1772,7 +1781,7 @@ export class SceneShell {
 
       const riverX = getSilverbrookRiverCenterX(z);
       const inRiver = x > 46 && x < 63 && z > -115 && z < 75 && Math.abs(x - riverX) < 4.2 && y < -0.15;
-      const inEastSea = x > 119.5 && z >= -26 && z <= 38 && y < -0.1;
+      const inEastSea = x > 160.5 && z >= -64 && z <= 76 && y < -0.1;
 
       const noise = (Math.sin(x * 0.9 + z * 0.7) + Math.cos(x * 0.45 - z * 1.1)) * 0.25 + 0.5;
 
@@ -4299,7 +4308,8 @@ export class SceneShell {
     this.worldCollision.addBox(66.0, -2.0, 0.9, 0.9, 'station', 0, 'sealed_reliquary');
     this.registerInteractive(reliquaryChest, { type: 'inspect', id: 'sealed_reliquary', name: 'Sealed Reliquary' });
 
-    // 6. Dawnport Harbor Town (center = (102, 6), spanning x in [82, 136], z in [-18, +32])
+    // 6. Dawnport Harbor Town (center = (102, 6); core town x in [82, 136], z in [-18, +32],
+    //    with the 2x expansion builder extending the footprint to x [44, 160], z [-64, 76])
     const townY = getTerrainHeight(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z);
 
     // West Stone & Timber Town Archway at x = 82, z = 6
@@ -4531,10 +4541,11 @@ export class SceneShell {
     this.worldCollision.addBox(105.0, 9.0, 0.7, 0.5, 'prop', 0, 'dawnport_ledger');
     this.registerInteractive(ledgerGroup, { type: 'inspect', id: 'dawnport_ledger', name: 'Dusty Ledger' });
 
-    // 7. Eastern Harbor Sea & Wooden Harbor Docks (x in [119, 135])
+    // 7. Eastern Harbor Sea & Wooden Harbor Docks (2x waterfront: water starts at x = 160.5;
+    //    the pier deck x in [150, 169], z in [0, 12] is registered by the expansion builder).
     this.eastHarborWaterMesh = createWaterMesh({
       width: 96,
-      depth: 74,
+      depth: 160,
       segments: 36,
       deepColor: '#0e4163',
       shallowColor: '#2587a6',
@@ -4547,93 +4558,9 @@ export class SceneShell {
       normalMap: this.textures.getWaterNormal(1, 1),
       isOcean: true
     });
-    this.eastHarborWaterMesh.position.set(167.0, OCEAN_WATER_Y, 6.0);
+    // Start the water plane at the new shoreline (x = 160.5); width 96 centers it at 208.5.
+    this.eastHarborWaterMesh.position.set(208.5, OCEAN_WATER_Y, 6.0);
     this.scene.add(this.eastHarborWaterMesh);
-
-    const makeHarborDock = (
-      id: string,
-      minX: number,
-      maxX: number,
-      minZ: number,
-      maxZ: number,
-      withTipRail: boolean
-    ) => {
-      const cx = (minX + maxX) * 0.5;
-      const cz = (minZ + maxZ) * 0.5;
-      const w = maxX - minX;
-      const d = maxZ - minZ;
-      const deckY = 0.24;
-
-      const planks = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.22, d), deckWoodMat));
-      planks.position.set(cx, deckY - 0.11, cz);
-      this.scene.add(planks);
-
-      // Underwater support pilings
-      for (let px = minX + 1.0; px <= maxX - 0.5; px += 3.5) {
-        for (const pz of [minZ + 0.35, maxZ - 0.35]) {
-          const piling = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 1.8, 7), railWoodMat));
-          piling.position.set(px, deckY - 0.9, pz);
-          this.scene.add(piling);
-        }
-      }
-
-      // North & South railings with vertical posts connecting cleanly down to the deck
-      for (const side of [-1, 1]) {
-        const rz = side < 0 ? minZ + 0.12 : maxZ - 0.12;
-        const rail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, 0.15), railWoodMat));
-        rail.position.set(cx, deckY + 0.82, rz);
-        const midRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.12), railWoodMat));
-        midRail.position.set(cx, deckY + 0.44, rz);
-        this.scene.add(rail, midRail);
-
-        for (let px = minX + 0.25; px <= maxX - 0.15; px += 2.2) {
-          const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.94, 0.15), railWoodMat));
-          post.position.set(px, deckY + 0.42, rz);
-          this.scene.add(post);
-        }
-
-        this.worldCollision.addBox(cx, rz, w * 0.5, 0.18, 'dock_rail', 0, `${id}_rail_${side < 0 ? 'n' : 's'}`);
-      }
-      if (withTipRail) {
-        const tx = maxX - 0.12;
-        const tipRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, d), railWoodMat));
-        tipRail.position.set(tx, deckY + 0.82, cz);
-        const tipMidRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, d), railWoodMat));
-        tipMidRail.position.set(tx, deckY + 0.44, cz);
-        this.scene.add(tipRail, tipMidRail);
-
-        for (let pz = minZ + 0.2; pz <= maxZ - 0.15; pz += 1.9) {
-          const tPost = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.94, 0.15), railWoodMat));
-          tPost.position.set(tx, deckY + 0.42, pz);
-          this.scene.add(tPost);
-        }
-
-        this.worldCollision.addBox(tx, cz, 0.18, d * 0.5, 'dock_rail', 0, `${id}_tip_rail`);
-      }
-
-      this.worldCollision.addWalkableDeck({
-        id,
-        minX,
-        maxX,
-        minZ,
-        maxZ,
-        deckY,
-        entryZones: [{ minX: minX - 1.2, maxX: minX + 1.0, minZ: minZ + 0.3, maxZ: maxZ - 0.3 }]
-      });
-    };
-
-    makeHarborDock('dawnport_main_dock', 119.0, 135.0, 2.6, 9.4, true);
-    makeHarborDock('dawnport_north_dock', 121.0, 133.0, -5.8, -1.8, true);
-    makeHarborDock('dawnport_south_dock', 121.0, 133.0, 13.8, 17.8, true);
-
-    // Moored Merchant Ship hull off main harbor pier
-    const hull = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 12.2), railWoodMat));
-    hull.position.set(139.2, 0.65, 6.0);
-    const mast = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 11.5, 8), timberMat));
-    mast.position.set(139.2, 6.4, 6.0);
-    const sail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.18, 5.8, 6.2), plasterMat));
-    sail.position.set(139.0, 7.2, 6.0);
-    this.scene.add(hull, mast, sail);
 
     // Harbor Fishing Spots
     const addFishingMarker = (x: number, z: number, nodeId: string, name: string) => {
@@ -4646,10 +4573,10 @@ export class SceneShell {
       this.scene.add(marker);
       this.registerInteractive(marker, { type: 'gathering', id: nodeId, name });
     };
-    addFishingMarker(137.0, 6.0, 'shrimp_spot', 'Harbor Shrimp Shallows');
-    addFishingMarker(135.5, 13.5, 'trout_spot', 'Harbor Trout Run');
-    addFishingMarker(134.5, -3.8, 'salmon_spot', 'Dawnport Salmon Shoal');
-    addFishingMarker(134.5, 15.8, 'lobster_spot', 'Dawnport Lobster Pots');
+    addFishingMarker(165.0, -30.0, 'shrimp_spot', 'Harbor Shrimp Shallows');
+    addFishingMarker(165.0, 30.0, 'trout_spot', 'Harbor Trout Run');
+    addFishingMarker(165.0, -50.0, 'salmon_spot', 'Dawnport Salmon Shoal');
+    addFishingMarker(165.0, 50.0, 'lobster_spot', 'Dawnport Lobster Pots');
 
     // 8. 3 New Dawnport NPCs (Harbormaster Selene, Innkeeper Bram, Master Artisan Corin)
     const dawnportNpcSpecs: Array<{
@@ -5777,8 +5704,8 @@ export class SceneShell {
       isOnRiverBridge(clampedX, clampedZ) ||
       isOnDawnportDock(clampedX, clampedZ);
     if (!destOnDock && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
-      if (clampedX > 119.5 && clampedZ >= -26 && clampedZ <= 38) {
-        clampedX = 118.8;
+      if (clampedX > 160.0 && clampedZ >= -70 && clampedZ <= 80) {
+        clampedX = 159.0;
       } else if (clampedZ > 24 && Math.abs(clampedX) <= 68) {
         if (Math.abs(clampedX) <= 3.0) {
           clampedZ = Math.min(clampedZ, 51.8);

@@ -156,7 +156,7 @@ def run_verification():
             page.screenshot(path=p5)
             print(f"Saved {p5}")
 
-            teleport_player(page, 126.0, 6.0, 13.5)
+            teleport_player(page, 156.0, 6.0, 13.5)
             p6 = os.path.join(OUT_DIR, '06_dawnport_docks.png')
             page.screenshot(path=p6)
             print(f"Saved {p6}")
