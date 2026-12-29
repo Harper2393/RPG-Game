@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/engine/game';
 import { addItem, countItem, findItemSlot } from '../src/engine/items';
 import { SAVE_KEY, createMemoryStorage } from '../src/engine/persistence';
@@ -430,6 +430,140 @@ describe('Backpack slot short-tap (OSRS primary actions)', () => {
     tapSlot(root, idx);
     expect(engine.state.inventory[idx]).not.toBeNull(); // not consumed while on cooldown
     expect(root.querySelector('[data-role="inv-detail"]')).not.toBeNull();
+    hud.dispose();
+  });
+});
+
+describe('Bank modal: click-to-deposit / click-to-withdraw', () => {
+  function pointerEvent(type: string, clientX: number, clientY: number): PointerEvent {
+    const evt = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+    Object.defineProperty(evt, 'clientX', { value: clientX, configurable: true, writable: true });
+    Object.defineProperty(evt, 'clientY', { value: clientY, configurable: true, writable: true });
+    Object.defineProperty(evt, 'pointerId', { value: 1, configurable: true, writable: true });
+    Object.defineProperty(evt, 'button', { value: 0, configurable: true, writable: true });
+    return evt;
+  }
+
+  function tapSlot(root: HTMLElement, selector: string): void {
+    const slot = root.querySelector(selector) as HTMLElement;
+    slot.dispatchEvent(pointerEvent('pointerdown', 100, 100));
+    slot.dispatchEvent(pointerEvent('pointerup', 100, 100));
+  }
+
+  const roots: HTMLElement[] = [];
+  const bankHuds: HudController[] = [];
+
+  function openBankHud() {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    addItem(engine.state.inventory, 'cooked_shrimp', 6); // cooked_shrimp slot 6 becomes x10
+    addItem(engine.state.inventory, 'coins', 100);
+    engine.state.bank.push({ itemId: 'bronze_sword', quantity: 1 });
+    engine.state.bank.push({ itemId: 'coins', quantity: 100 });
+    const hud = new HudController({ root, engine, storage });
+    hud.openBank();
+    roots.push(root);
+    bankHuds.push(hud);
+    return { root, engine, hud };
+  }
+
+  afterEach(() => {
+    for (const hud of bankHuds) hud.dispose();
+    bankHuds.length = 0;
+    for (const root of roots) root.remove();
+    roots.length = 0;
+    for (const el of document.querySelectorAll('.inv-drag-icon')) el.remove();
+  });
+
+  it('withdraws a tapped bank slot immediately using the default qty of 1', () => {
+    const { root, engine, hud } = openBankHud();
+    tapSlot(root, '[data-role="bank-bank-grid"] .inv-slot[data-slot="0"]');
+    expect(document.querySelector('.inv-drag-icon')).toBeNull();
+    expect(root.querySelector('.bank-slot.selected')).toBeNull();
+    expect(engine.state.bank).toHaveLength(1); // bronze_sword withdrawn, coins x100 remains
+    expect(countItem(engine.state.bank, 'bronze_sword')).toBe(0);
+    expect(countItem(engine.state.inventory, 'bronze_sword')).toBe(1);
+    // Already equipped bronze sword is not re-equipped / duplicated by the tap
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_sword');
+    hud.dispose();
+  });
+
+  it('withdraws the active selector qty (5 / 10 / All) from a tapped bank slot', () => {
+    const { root, engine, hud } = openBankHud();
+
+    (root.querySelector('button[data-action="bank-qty"][data-qty="5"]') as HTMLButtonElement).click();
+    tapSlot(root, '[data-role="bank-bank-grid"] .inv-slot[data-slot="1"]'); // bank coins x100
+    expect(countItem(engine.state.bank, 'coins')).toBe(95);
+    expect(countItem(engine.state.inventory, 'coins')).toBe(155); // 50 + 100 + 5
+
+    (root.querySelector('button[data-action="bank-qty"][data-qty="all"]') as HTMLButtonElement).click();
+    tapSlot(root, '[data-role="bank-bank-grid"] .inv-slot[data-slot="1"]');
+    expect(countItem(engine.state.bank, 'coins')).toBe(0);
+    expect(countItem(engine.state.inventory, 'coins')).toBe(250);
+    hud.dispose();
+  });
+
+  it('deposits a tapped inventory slot inside the Bank modal immediately, never equips/eats/drinks', () => {
+    const { root, engine, hud } = openBankHud();
+    engine.state.currentHp = 4; // cooked_shrimp is food: tapping must NOT heal it
+
+    (root.querySelector('button[data-action="bank-qty"][data-qty="5"]') as HTMLButtonElement).click();
+    tapSlot(root, '[data-role="bank-inv-grid"] .inv-slot[data-slot="6"]'); // cooked_shrimp x10
+
+    expect(engine.state.currentHp).toBe(4); // not eaten
+    expect(countItem(engine.state.inventory, 'cooked_shrimp')).toBe(5);
+    expect(countItem(engine.state.bank, 'cooked_shrimp')).toBe(5);
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_sword'); // not equipped
+    hud.dispose();
+  });
+
+  it('deposits every stack of the item when All is selected', () => {
+    const { root, engine, hud } = openBankHud();
+
+    (root.querySelector('button[data-action="bank-qty"][data-qty="all"]') as HTMLButtonElement).click();
+    tapSlot(root, '[data-role="bank-inv-grid"] .inv-slot[data-slot="6"]'); // cooked_shrimp x10
+
+    expect(countItem(engine.state.inventory, 'cooked_shrimp')).toBe(0);
+    expect(countItem(engine.state.bank, 'cooked_shrimp')).toBe(10);
+    hud.dispose();
+  });
+
+  it('deposits from the Backpack side drawer while the Bank modal is open and never equips/eats/drinks/drops', () => {
+    const { root, engine, hud } = openBankHud();
+    engine.state.currentHp = 4;
+
+    // Open the Backpack drawer on top of the open Bank modal.
+    (root.querySelector('button[data-tab="inventory"]') as HTMLButtonElement).click();
+    expect(hud.isDrawerOpenState()).toBe(true);
+    expect(root.querySelector('.inventory-grid')).not.toBeNull();
+
+    tapSlot(root, '.inventory-grid .inv-slot[data-slot="6"]'); // cooked_shrimp x10 (food)
+
+    expect(engine.state.currentHp).toBe(4); // never eaten
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_sword'); // never equipped
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull(); // no action bar
+    expect(countItem(engine.state.inventory, 'cooked_shrimp')).toBe(9);
+    expect(countItem(engine.state.bank, 'cooked_shrimp')).toBe(1);
+    hud.dispose();
+  });
+
+  it('fires exactly once: the synthesized iOS-style click after a tap is swallowed', () => {
+    const { root, engine, hud } = openBankHud();
+    const bankSlot = root.querySelector(
+      '[data-role="bank-bank-grid"] .inv-slot[data-slot="0"]'
+    ) as HTMLButtonElement;
+
+    tapSlot(root, '[data-role="bank-bank-grid"] .inv-slot[data-slot="0"]'); // withdraw 1 via pointerup
+    expect(countItem(engine.state.bank, 'bronze_sword')).toBe(0);
+    expect(countItem(engine.state.inventory, 'bronze_sword')).toBe(1);
+
+    bankSlot.click(); // synthesized click must not withdraw again (nothing left, but must not error/re-select)
+    expect(countItem(engine.state.bank, 'bronze_sword')).toBe(0);
+    expect(countItem(engine.state.inventory, 'bronze_sword')).toBe(1);
+    expect(root.querySelector('.bank-slot.selected')).toBeNull();
     hud.dispose();
   });
 });
