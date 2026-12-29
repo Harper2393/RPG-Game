@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
  * Reusable terrain-edge blending for the Eldoria world.
@@ -176,54 +175,6 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Coarse value-noise texture used by the shader to perturb feather edges. */
-function createEdgeNoiseTexture(): THREE.DataTexture {
-  const size = 128;
-  const gridSize = 32;
-  const grid = new Float32Array(gridSize * gridSize);
-  let seed = 0x9e3779b9;
-  const rand = mulberry32(seed);
-  for (let i = 0; i < grid.length; i++) grid[i] = rand();
-
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const gx = (x / size) * gridSize;
-      const gy = (y / size) * gridSize;
-      const x0 = Math.floor(gx);
-      const y0 = Math.floor(gy);
-      const x1 = Math.min(gridSize - 1, x0 + 1);
-      const y1 = Math.min(gridSize - 1, y0 + 1);
-      const tx = smoothstep01(gx - x0);
-      const ty = smoothstep01(gy - y0);
-      const a = grid[y0 * gridSize + x0];
-      const b = grid[y0 * gridSize + x1];
-      const c = grid[y1 * gridSize + x0];
-      const d = grid[y1 * gridSize + x1];
-      const value = (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
-      const byte = Math.round(clamp01(value) * 255);
-      const idx = (y * size + x) * 4;
-      data[idx] = byte;
-      data[idx + 1] = byte;
-      data[idx + 2] = byte;
-      data[idx + 3] = 255;
-    }
-  }
-
-  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function smoothstep01(value: number): number {
-  const t = clamp01(value);
-  return t * t * (3 - 2 * t);
-}
-
 /**
  * Bilinear sample of a terrain grid's color attribute in world XZ.
  *
@@ -294,198 +245,6 @@ function pointInPatch(patch: ResolvedPatch, x: number, z: number, margin = 0): b
     z > patch.minZ - margin &&
     z < patch.maxZ + margin
   );
-}
-
-function buildPatchGeometry(
-  patch: ResolvedPatch,
-  terrain: TerrainSurfaceSource,
-  outerY: number
-): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const rects: number[] = [];
-  const centers: number[] = [];
-  const radii: number[] = [];
-  const modes: number[] = [];
-  const feathers: number[] = [];
-  const indices: number[] = [];
-
-  const innerY = patch.skirtAtOverlayTop
-    ? patch.y - 0.01
-    : Math.max(patch.y - 0.01, outerY);
-  const tmpColor = new THREE.Color();
-  const pushVertex = (x: number, z: number, isInner: boolean): void => {
-    const color = isInner ? patch.overlayColor : terrain.sampleColor(x, z, tmpColor);
-    positions.push(x, isInner ? innerY : outerY, z);
-    colors.push(color.r, color.g, color.b);
-    rects.push(patch.minX, patch.maxX, patch.minZ, patch.maxZ);
-    centers.push(patch.isDisc ? patch.centerX : 0, patch.isDisc ? patch.centerZ : 0);
-    radii.push(patch.isDisc ? patch.radius : 0);
-    modes.push(patch.isDisc ? 1 : 0);
-    feathers.push(patch.feather);
-  };
-
-  if (patch.isDisc) {
-    const innerRadius = Math.max(0.01, patch.radius - 0.02);
-    const geo = new THREE.RingGeometry(innerRadius, patch.radius + patch.feather, 48, 1);
-    geo.rotateX(-Math.PI / 2);
-    geo.translate(patch.centerX, 0, patch.centerZ);
-    const pos = geo.attributes.position;
-    const index = geo.index;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const distance = Math.hypot(x - patch.centerX, z - patch.centerZ);
-      pushVertex(x, z, distance < patch.radius - 0.005);
-    }
-    if (index) for (let i = 0; i < index.count; i++) indices.push(index.getX(i));
-  } else {
-    const eps = 0.02;
-    const hMinX = patch.minX + eps;
-    const hMaxX = patch.maxX - eps;
-    const hMinZ = patch.minZ + eps;
-    const hMaxZ = patch.maxZ - eps;
-
-    // ShapeGeometry is built in XY and mapped to XZ with z = -y after
-    // rotateX(-PI/2), so shapeY = -worldZ. The hole is inset by eps and sits
-    // under the opaque overlay; the outer ring is the feathered band.
-    const shape = new THREE.Shape();
-    shape.moveTo(patch.minX, -(patch.maxZ + patch.feather));
-    shape.lineTo(patch.maxX, -(patch.maxZ + patch.feather));
-    shape.lineTo(patch.maxX, -(patch.minZ - patch.feather));
-    shape.lineTo(patch.minX, -(patch.minZ - patch.feather));
-    shape.closePath();
-
-    const hole = new THREE.Path();
-    hole.moveTo(hMinX, -hMinZ);
-    hole.lineTo(hMaxX, -hMinZ);
-    hole.lineTo(hMaxX, -hMaxZ);
-    hole.lineTo(hMinX, -hMaxZ);
-    hole.closePath();
-    shape.holes.push(hole);
-
-    const geo = new THREE.ShapeGeometry(shape, 1);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
-    const index = geo.index;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const isInner =
-        x > hMinX - 0.001 && x < hMaxX + 0.001 && z > hMinZ - 0.001 && z < hMaxZ + 0.001;
-      pushVertex(x, z, isInner);
-    }
-    if (index) for (let i = 0; i < index.count; i++) indices.push(index.getX(i));
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.setAttribute('edgeRect', new THREE.Float32BufferAttribute(rects, 4));
-  geo.setAttribute('edgeCenter', new THREE.Float32BufferAttribute(centers, 2));
-  geo.setAttribute('edgeRadius', new THREE.Float32BufferAttribute(radii, 1));
-  geo.setAttribute('edgeMode', new THREE.Float32BufferAttribute(modes, 1));
-  geo.setAttribute('edgeFeather', new THREE.Float32BufferAttribute(feathers, 1));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createEdgeMaterial(
-  noiseTexture: THREE.Texture,
-  noiseScale: number,
-  noiseAmount: number
-): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.96,
-    metalness: 0,
-    transparent: true,
-    // Alpha-test the feathered edge so the outermost fragments do not leave a
-    // dark/black anti-aliased fringe where the alpha fades to zero.
-    alphaTest: 0.01,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-    side: THREE.FrontSide
-  });
-
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uEdgeNoise = { value: noiseTexture };
-    shader.uniforms.uEdgeNoiseScale = { value: noiseScale };
-    shader.uniforms.uEdgeNoiseAmount = { value: noiseAmount };
-
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <common>',
-      `#include <common>
-        attribute vec4 edgeRect;
-        attribute vec2 edgeCenter;
-        attribute float edgeRadius;
-        attribute float edgeMode;
-        attribute float edgeFeather;
-        varying vec2 vEdgeXZ;
-        varying vec4 vEdgeRect;
-        varying vec2 vEdgeCenter;
-        varying float vEdgeRadius;
-        varying float vEdgeMode;
-        varying float vEdgeFeather;`
-    );
-
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <project_vertex>',
-      `#include <project_vertex>
-        vec4 edgeWorld = modelMatrix * vec4(position, 1.0);
-        vEdgeXZ = edgeWorld.xz;
-        vEdgeRect = edgeRect;
-        vEdgeCenter = edgeCenter;
-        vEdgeRadius = edgeRadius;
-        vEdgeMode = edgeMode;
-        vEdgeFeather = edgeFeather;`
-    );
-
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <common>',
-      `#include <common>
-        uniform sampler2D uEdgeNoise;
-        uniform float uEdgeNoiseScale;
-        uniform float uEdgeNoiseAmount;
-        varying vec2 vEdgeXZ;
-        varying vec4 vEdgeRect;
-        varying vec2 vEdgeCenter;
-        varying float vEdgeRadius;
-        varying float vEdgeMode;
-        varying float vEdgeFeather;
-
-        float terrainEdgeAlpha(vec2 edgeXZ, vec4 edgeRect, vec2 edgeCenter, float edgeRadius, float edgeMode, float edgeFeather) {
-          float outside = edgeMode < 0.5
-            ? max(max(edgeRect.x - edgeXZ.x, edgeXZ.x - edgeRect.y), max(edgeRect.z - edgeXZ.y, edgeXZ.y - edgeRect.w))
-            : length(edgeXZ - edgeCenter) - edgeRadius;
-          float noise = texture2D(uEdgeNoise, edgeXZ * uEdgeNoiseScale).r;
-          outside += (noise - 0.5) * uEdgeNoiseAmount;
-          return 1.0 - smoothstep(0.0, max(edgeFeather, 0.001), outside);
-        }`
-    );
-
-    shader.fragmentShader = shader.fragmentShader.replace(
-      'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
-      `float edgeAlpha = terrainEdgeAlpha(
-        vEdgeXZ,
-        vEdgeRect,
-        vEdgeCenter,
-        vEdgeRadius,
-        vEdgeMode,
-        vEdgeFeather
-      );
-      // Mirror the feathered alpha into alphaTest so the outermost fragments
-      // are discarded instead of being blended with an undefined/black color.
-      if (edgeAlpha < alphaTest) discard;
-      gl_FragColor = vec4( outgoingLight, diffuseColor.a * edgeAlpha );`
-    );
-  };
-  material.customProgramCacheKey = () => `terrain-edge-blend-v1-${noiseScale}-${noiseAmount}`;
-
-  return material;
 }
 
 function splatTerrainColors(
@@ -731,7 +490,6 @@ function buildScatter(
 export class TerrainEdgeBlender {
   private readonly patches: ResolvedPatch[] = [];
   private readonly options: ResolvedOptions;
-  private readonly noiseTexture: THREE.DataTexture;
   private finalized = false;
 
   constructor(options: TerrainEdgeOptions = {}) {
@@ -748,7 +506,6 @@ export class TerrainEdgeBlender {
       tuftScale: options.tuftScale ?? [0.55, 1.15],
       pebbleScale: options.pebbleScale ?? [0.07, 0.2]
     };
-    this.noiseTexture = createEdgeNoiseTexture();
   }
 
   addPatch(patch: TerrainEdgePatch): void {
@@ -797,31 +554,6 @@ export class TerrainEdgeBlender {
     let featherMesh: THREE.Mesh | null = null;
     let tuftMesh: THREE.InstancedMesh | null = null;
     let pebbleMesh: THREE.InstancedMesh | null = null;
-
-    if (this.patches.length > 0) {
-      const geometries = this.patches.map((patch) => {
-        const outerY = patch.skirtAtOverlayTop
-          ? patch.y - 0.01
-          : terrain.getHeight((patch.minX + patch.maxX) * 0.5, (patch.minZ + patch.maxZ) * 0.5) + 0.006;
-        return buildPatchGeometry(patch, terrain, outerY);
-      });
-
-      const merged = mergeGeometries(geometries, false);
-      if (!merged) throw new Error('Failed to merge terrain edge feather geometries');
-      merged.computeBoundingSphere();
-      geometries.forEach((geometry) => geometry.dispose());
-
-      const material = createEdgeMaterial(
-        this.noiseTexture,
-        this.options.noiseScale,
-        this.options.noiseAmount
-      );
-      featherMesh = new THREE.Mesh(merged, material);
-      featherMesh.name = 'terrain-edge-feather';
-      featherMesh.renderOrder = 1;
-      featherMesh.receiveShadow = true;
-      scene.add(featherMesh);
-    }
 
     splatTerrainColors(terrain, this.patches, this.options);
 
