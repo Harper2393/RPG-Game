@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getEnemyDef } from '../src/data/enemiesData';
 import {
   dropEnemyAggro,
+  setAutoRetaliate,
   setEnemyPursuitState,
   startCombat,
   stopActiveTask
@@ -79,6 +80,10 @@ describe('Bugfix & Map Expansion Regression Tests', () => {
       const state = createInitialGameState();
       // Deterministic rng = 0.01 ensures hits land
       const engine = new GameEngine(state, () => 0.01);
+      // Auto-Retaliate is off here so this test isolates the
+      // "chasing enemy swings while the player flees" behavior; auto-re-engage
+      // is covered by tests/combat.test.ts.
+      setAutoRetaliate(engine.state, false);
       const startHp = engine.state.currentHp;
       const startEvents = engine.state.events.length;
 

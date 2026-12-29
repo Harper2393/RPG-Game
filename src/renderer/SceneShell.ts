@@ -6626,6 +6626,7 @@ export class SceneShell {
           this.lastDeadMonsterPos = { x: target.curX, z: target.curZ };
           if (this.targetedSpawnId === target.spawnId) {
             this.targetedSpawnId = null;
+            this.pendingTargetSpawnId = null;
             this.targetRing.visible = false;
           }
         }

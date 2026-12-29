@@ -701,7 +701,11 @@ function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
 
   if (state.combat) {
     state.combat.enemyHp = 0;
-    state.combat.respawnDelayTicks = ENEMY_RESPAWN_TICKS;
+    // Clear the player's active combat target and pending attack task. A slain
+    // enemy must not remain the player's combat target: when it respawns the
+    // player must manually re-target it instead of resuming auto-attacks on it.
+    disengagePlayerCombat(state);
+    state.activeTask = { kind: 'idle' };
   }
 }
 
@@ -1072,6 +1076,12 @@ export function stepChasingEnemiesTick(state: GameState, rng: RngFn = Math.rando
 
     if (we.inAttackRange !== false && nextCd <= 0) {
       we.attackCooldownTicks = Math.max(1, enemy.attackSpeedTicks);
+      // Auto-retaliate: an enemy that strikes an idle player with Auto-Retaliate
+      // enabled is immediately engaged in return — the player targets and
+      // attacks back instead of only taking the hit.
+      if (state.autoRetaliate && state.activeTask.kind === 'idle' && state.currentHp > 0) {
+        triggerEnemyAggro(state, we.enemyId, rng);
+      }
       performEnemyAttack(state, enemy, rng);
       if (state.currentHp <= 0 || !we.aggroed) {
         return;

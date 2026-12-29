@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   EAT_COOLDOWN_TICKS,
-  ENEMY_RESPAWN_TICKS,
   TICK_MS,
   calculateAttackRoll,
   calculateDefenceRoll,
@@ -14,8 +13,9 @@ import {
   setCombatStyle,
   setSelectedSpell,
   startCombat,
-  stopActiveTask,
+  stepChasingEnemiesTick,
   stepCombatTick,
+  stopActiveTask,
   triggerEnemyAggro
 } from '../src/engine/combat';
 import { equipItem } from '../src/engine/equipment';
@@ -219,7 +219,14 @@ describe('Tick-Based Combat', () => {
     expect(state.killCounts.field_rat).toBe(1);
     expect(state.groundLoot.length).toBeGreaterThan(0);
     expect(countItem(state.inventory, 'coins')).toBe(coinsBefore);
-    expect(state.combat?.respawnDelayTicks).toBe(ENEMY_RESPAWN_TICKS);
+    // The slain enemy is no longer the player's combat target and the combat
+    // task is cleared: it must be manually re-targeted when it respawns instead
+    // of the player resuming auto-attacks on it.
+    expect(state.combat).toBeNull();
+    expect(state.activeTask.kind).toBe('idle');
+    // The world enemy stays dead (HP 0) until the player re-engages.
+    expect(state.worldEnemies['field_rat']?.currentHp).toBe(0);
+    expect(state.worldEnemies['field_rat']?.inCombat).toBe(false);
 
     // Full inventory rejects picking up non-stackable loot safely
     const fullState = createInitialGameState();
@@ -237,10 +244,15 @@ describe('Tick-Based Combat', () => {
     expect(state.groundLoot.length).toBe(0);
     expect(countItem(state.inventory, 'coins')).toBeGreaterThan(coinsBefore);
 
-    for (let i = 0; i < ENEMY_RESPAWN_TICKS; i++) {
-      stepCombatTick(state, seqRng([0.5]));
-    }
+    // Stepping ticks no longer auto-resumes combat on the dead enemy.
+    stepCombatTick(state, seqRng([0.5]));
+    expect(state.combat).toBeNull();
+    expect(state.activeTask.kind).toBe('idle');
+
+    // Re-engaging the enemy restores it to full HP (engine-side respawn on re-target).
+    startCombat(state, 'field_rat');
     expect(state.combat?.enemyHp).toBe(5);
+    stopActiveTask(state);
   });
 
   it('defaults autoRetaliate to true and honors triggerEnemyAggro toggle', () => {
@@ -258,6 +270,42 @@ describe('Tick-Based Combat', () => {
     expect(ignored.retaliated).toBe(false);
     expect(calm.activeTask.kind).toBe('idle');
     expect(calm.events.some((e) => e.message.includes('attacks you'))).toBe(true);
+  });
+
+  it('auto-retaliates when an aggroed enemy attacks an idle player', () => {
+    const state = createInitialGameState();
+    expect(state.autoRetaliate).toBe(true);
+    state.worldEnemies['field_rat'] = {
+      enemyId: 'field_rat',
+      currentHp: 5,
+      maxHp: 5,
+      inCombat: true,
+      aggroed: true,
+      inAttackRange: true,
+      attackCooldownTicks: 1
+    };
+
+    // Enemy's cooldown is ready and it is in attack range: it strikes the idle
+    // player, and Auto-Retaliate makes the player strike back.
+    stepChasingEnemiesTick(state, seqRng([0.0]));
+    expect(state.activeTask.kind).toBe('combat');
+    expect(state.combat?.enemyId).toBe('field_rat');
+
+    // With Auto-Retaliate off the player takes the hit but does not fight back.
+    const calm = createInitialGameState();
+    setAutoRetaliate(calm, false);
+    calm.worldEnemies['field_rat'] = {
+      enemyId: 'field_rat',
+      currentHp: 5,
+      maxHp: 5,
+      inCombat: true,
+      aggroed: true,
+      inAttackRange: true,
+      attackCooldownTicks: 1
+    };
+    stepChasingEnemiesTick(calm, seqRng([0.0]));
+    expect(calm.activeTask.kind).toBe('idle');
+    expect(calm.combat).toBeNull();
   });
 
   it('respawns player safely at Oakhaven Keep at full HP on death', () => {
