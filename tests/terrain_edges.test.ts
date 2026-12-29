@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { TerrainEdgeBlender } from '../src/renderer/terrainEdges';
+import { TerrainEdgeBlender, sampleTerrainColorGrid } from '../src/renderer/terrainEdges';
 
 function makeTerrain(segments = 20): THREE.PlaneGeometry {
   const geo = new THREE.PlaneGeometry(40, 40, segments, segments);
@@ -67,6 +67,7 @@ describe('TerrainEdgeBlender', () => {
     const mesh = effects.featherMesh!;
     const material = mesh.material as THREE.MeshStandardMaterial;
     expect(material.transparent).toBe(true);
+    expect(material.alphaTest).toBe(0.01);
     expect(material.depthWrite).toBe(false);
     expect(material.polygonOffset).toBe(true);
     expect(material.vertexColors).toBe(true);
@@ -215,6 +216,8 @@ void main() {
     expect(shader.fragmentShader).toContain('uniform sampler2D uEdgeNoise');
     expect(shader.fragmentShader).toContain('terrainEdgeAlpha');
     expect(shader.fragmentShader).toContain('texture2D(uEdgeNoise, edgeXZ * uEdgeNoiseScale)');
+    expect(shader.fragmentShader).toContain('edgeAlpha < alphaTest');
+    expect(shader.fragmentShader).toContain('discard');
     expect(shader.fragmentShader).toContain('diffuseColor.a * edgeAlpha');
     expect(shader.uniforms.uEdgeNoise?.value).toBeDefined();
     expect(shader.uniforms.uEdgeNoiseScale?.value).toBe(0.25);
@@ -261,5 +264,49 @@ void main() {
         feather: 1
       })
     ).toThrow(/after finalize/);
+  });
+});
+
+describe('terrain color sampling', () => {
+  function makeColoredPlane(segments = 180, size = 320): THREE.PlaneGeometry {
+    const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+    geo.rotateX(-Math.PI / 2);
+    const colors = new Float32Array(geo.attributes.position!.count * 3);
+    for (let i = 0; i < colors.length; i += 3) {
+      colors[i] = (i * 37 % 1000) / 1000;
+      colors[i + 1] = (i * 71 % 1000) / 1000;
+      colors[i + 2] = (i * 13 % 1000) / 1000;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return geo;
+  }
+
+  it('samples grid vertices without NaN or wrong-component reads', () => {
+    const geo = makeColoredPlane();
+    const pos = geo.attributes.position;
+    const color = geo.attributes.color;
+    if (!(pos instanceof THREE.BufferAttribute) || !(color instanceof THREE.BufferAttribute)) {
+      throw new Error('expected buffer attributes');
+    }
+
+    // Sampling exactly at a real grid vertex must return that vertex's color.
+    // The old implementation scaled the vertex index by the color itemSize (3),
+    // which read the wrong component (or out of range) and produced NaN colors.
+    const ix = 40;
+    const iz = 120;
+    const idx = iz * (180 + 1) + ix;
+    const out = new THREE.Color();
+    sampleTerrainColorGrid(pos, color, pos.getX(idx), pos.getZ(idx), out);
+    expect(out.r).toBeCloseTo(color.getX(idx), 4);
+    expect(out.g).toBeCloseTo(color.getY(idx), 4);
+    expect(out.b).toBeCloseTo(color.getZ(idx), 4);
+
+    // Patch-boundary coordinates from the live scene must stay finite.
+    for (const [x, z] of [[64, 14], [160, -2], [0, 0], [96, -68], [160, 78]]) {
+      sampleTerrainColorGrid(pos, color, x, z, out);
+      expect(Number.isFinite(out.r)).toBe(true);
+      expect(Number.isFinite(out.g)).toBe(true);
+      expect(Number.isFinite(out.b)).toBe(true);
+    }
   });
 });
