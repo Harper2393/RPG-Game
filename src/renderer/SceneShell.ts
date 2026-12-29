@@ -9,7 +9,7 @@ import { soundEffects } from '../audio/SoundEffects';
 import { getEnemyDef } from '../data/enemiesData';
 import { QUESTS_DATA } from '../data/questsData';
 import { getCraftingRecipeDef, getGatheringNodeDef } from '../data/skillsData';
-import { getItemDef } from '../engine/items';
+import { getItemDef, getItemExamineLine } from '../engine/items';
 import { CombatStyle, GameEvent, GameState, GroundLootItem } from '../engine/types';
 import { calculateCombatLevel } from '../engine/xp';
 import {
@@ -34,6 +34,7 @@ import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
 import { TerrainEdgeBlender } from './terrainEdges';
 import { buildDawnportExpansion } from '../world/dawnportExpansion';
+import { ContactShadowManager } from './ContactShadows';
 
 export const DEFAULT_STAGE_WIDTH = 844;
 export const DEFAULT_STAGE_HEIGHT = 390;
@@ -47,6 +48,15 @@ export const DEFAULT_CAMERA_DISTANCE = 9.4;
 export const DEFAULT_CAMERA_PITCH_DEG = 28;
 export const DEFAULT_CAMERA_PITCH = THREE.MathUtils.degToRad(DEFAULT_CAMERA_PITCH_DEG);
 export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export const WORLD_MIN_X = -170;
 export const WORLD_MAX_X = 170;
@@ -591,6 +601,18 @@ interface WorldMonsterInstance {
   leashRadius: number;
 }
 
+interface AmbientNpcInstance {
+  id: string;
+  rig: ArticulatedNpcRig;
+  homeX: number;
+  homeZ: number;
+  curX: number;
+  curZ: number;
+  speed: number;
+  radius: number;
+  phase: number;
+}
+
 interface GroundLootVisual {
   lootId: number;
   itemId: string;
@@ -666,6 +688,7 @@ export class SceneShell {
   private playerRig!: ArticulatedPlayerRig;
   private playerGroup!: THREE.Group;
   private npcRigs: ArticulatedNpcRig[] = [];
+  private ambientNpcs: AmbientNpcInstance[] = [];
   private monsters: WorldMonsterInstance[] = [];
   private monsterMap = new Map<string, WorldMonsterInstance>();
   private lastPursuitSync = new Map<string, string>();
@@ -675,6 +698,13 @@ export class SceneShell {
   private grassMesh: THREE.InstancedMesh | null = null;
   private lootVisuals = new Map<number, GroundLootVisual>();
   private lastDeadMonsterPos: { x: number; z: number } | null = null;
+
+  // Lightweight grounded contact shadows (shared radial-gradient disc, no shadow maps)
+  private contactShadows!: ContactShadowManager;
+
+  public get contactShadowCount(): number {
+    return this.contactShadows.count();
+  }
 
   // Target & Hover state
   private targetedSpawnId: string | null = null;
@@ -886,6 +916,7 @@ export class SceneShell {
     });
 
     this.particleTexture = createSoftParticleTexture();
+    this.contactShadows = new ContactShadowManager();
     this.hitsplatMgr = new HitsplatManager(this.scene);
     this.initOverheadTagSprite();
 
@@ -1230,6 +1261,7 @@ export class SceneShell {
     cap.position.x = 0.38;
     group.add(base, post, arm, cage, cap);
     this.scene.add(group);
+    this.addContactShadow(() => x, () => z, 0.25);
     this.lanternGroups.push(group);
     this.lanternPositions.push(new THREE.Vector3(x + 0.38, y + 1.72, z));
 
@@ -2759,6 +2791,7 @@ export class SceneShell {
     this.worldCollision.addBox(ghX, ghZ, 2.35, 1.65, 'building', 0, 'guildhall_bank');
     this.worldCollision.addBox(ghX + 2.9, ghZ + 1.05, 0.95, 0.48, 'bank_counter', 0, 'bank_teller');
     this.registerInteractive(tellerCounter, { type: 'bank', id: 'oakhaven_bank', name: 'Bank Booth' });
+    this.addContactShadow(() => ghX + 2.9, () => ghZ + 1.05, 0.6);
 
     // Warm lantern light above the Oakhaven bank booth (diegetic signage, not a shader change)
     const bankLight = new THREE.PointLight('#fde047', 3.4, 13);
@@ -3332,12 +3365,14 @@ export class SceneShell {
       crate.position.set(x, getTerrainHeight(x, z) + 0.31 * s, z);
       crate.rotation.y = rot;
       this.scene.add(crate);
+      this.addContactShadow(() => x, () => z, 0.4 * s);
       this.worldCollision.addCircle(x, z, 0.44 * s, 'crate');
     };
     const addBarrel = (x: number, z: number) => {
       const barrel = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.72, 8), woodMat));
       barrel.position.set(x, getTerrainHeight(x, z) + 0.34, z);
       this.scene.add(barrel);
+      this.addContactShadow(() => x, () => z, 0.32);
       this.worldCollision.addCircle(x, z, 0.32, 'barrel');
     };
     // Coal bins, crates & barrels around SE Smithy Plaza
@@ -3631,6 +3666,7 @@ export class SceneShell {
       }
       sg.add(counter, makeHitBox(2.6, 2.3, 1.6, 1.15));
       this.scene.add(sg);
+      this.addContactShadow(() => x, () => z, 1.1);
       this.worldCollision.addBox(x, z, 1.25, 0.65, 'market_stall', rotY, colId);
       return sg;
     };
@@ -3669,6 +3705,7 @@ export class SceneShell {
       const rig = createArticulatedNpc(spec, this.textures);
       rig.root.position.set(spec.x, getTerrainHeight(spec.x, spec.z), spec.z);
       this.scene.add(rig.root);
+      this.addContactShadow(() => rig.root.position.x, () => rig.root.position.z, 0.5);
       this.npcRigs.push(rig);
       this.registerInteractive(rig.root, { type: 'npc', id: spec.id, name: spec.name });
 
@@ -3752,6 +3789,11 @@ export class SceneShell {
     this.playerGroup.position.set(px, getTerrainHeight(px, pz), pz);
     this.playerGroup.rotation.y = Math.PI;
     this.scene.add(this.playerGroup);
+    this.addContactShadow(
+      () => this.playerGroup.position.x,
+      () => this.playerGroup.position.z,
+      0.55
+    );
 
     // 14. Grand South Gatehouse & Enriched Saltmere Cove (South Zone, z ∈ [+16, +62])
     const southRoad = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.06, 20.5), roadMat);
@@ -4750,6 +4792,7 @@ export class SceneShell {
       canopy.position.y = 2.6;
       grp.add(counter, canopy);
       this.scene.add(grp);
+      this.addContactShadow(() => x, () => z, 1.1);
       this.worldCollision.addBox(x, z, 1.5, 0.85, 'prop', 0, shopId);
       this.registerInteractive(grp, { type: 'shop', id: shopId, name });
     };
@@ -4772,6 +4815,7 @@ export class SceneShell {
     chestEmblem.position.set(0, 1.18, 0);
     bankChest.add(chestBase, chestLid, chestTrim, chestEmblem);
     this.scene.add(bankChest);
+    this.addContactShadow(() => 102.0, () => 12.0, 0.6);
     this.worldCollision.addBox(102.0, 12.0, 0.9, 0.9, 'station', 0, 'dawnport_bank');
     this.registerInteractive(bankChest, { type: 'bank', id: 'dawnport_bank', name: 'Bank Chest' });
 
@@ -4848,6 +4892,7 @@ export class SceneShell {
       const rig = createArticulatedNpc(spec, this.textures);
       rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
       this.scene.add(rig.root);
+      this.addContactShadow(() => rig.root.position.x, () => rig.root.position.z, 0.5);
       this.npcRigs.push(rig);
       this.registerInteractive(rig.root, { type: 'npc', id: spec.id, name: spec.name });
 
@@ -4869,6 +4914,8 @@ export class SceneShell {
     // 9. Dawnport Expansion — multi-district harbor city (src/world/dawnportExpansion.ts).
     // SceneShell stays lean: all district geometry, streets, walls, docks and collision
     // registration live in the dedicated module.
+    const contactShadows = (x: number, z: number, scale: number): THREE.Mesh | null =>
+      this.addContactShadow(() => x, () => z, scale);
     buildDawnportExpansion({
       scene: this.scene,
       worldCollision: this.worldCollision,
@@ -4878,6 +4925,7 @@ export class SceneShell {
         this.registerInteractive(object, interaction),
       addGlowHalo: (pos: THREE.Vector3, colorHex: string, baseScale?: number, phase?: number) =>
         this.addGlowHalo(pos, colorHex, baseScale, phase),
+      addContactShadow: contactShadows,
       getTerrainHeight,
       terrainEdges: this.terrainEdges,
       materials: {
@@ -4891,7 +4939,24 @@ export class SceneShell {
         darkMetal: darkMetalMat,
         lanternGlow: lanternGlowMat
       },
-      townY
+      townY,
+      spawnAmbientNpc: (spec) => {
+        const rig = createArticulatedNpc(spec, this.textures);
+        rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
+        this.scene.add(rig.root);
+        this.npcRigs.push(rig);
+        this.ambientNpcs.push({
+          id: spec.id,
+          rig,
+          homeX: spec.x,
+          homeZ: spec.z,
+          curX: spec.x,
+          curZ: spec.z,
+          speed: spec.speed,
+          radius: spec.radius,
+          phase: spec.phase
+        });
+      }
     });
   }
 
@@ -4903,6 +4968,20 @@ export class SceneShell {
       const y = getTerrainHeight(spawn.x, spawn.z);
       rig.root.position.set(spawn.x, y, spawn.z);
       this.scene.add(rig.root);
+      const enemyScale =
+        spawn.enemyId === 'adamant_golem'
+          ? 0.75
+          : spawn.enemyId === 'meadow_cow'
+            ? 0.55
+            : spawn.enemyId === 'chicken' || spawn.enemyId === 'field_rat' || spawn.enemyId === 'coastal_crab'
+              ? 0.35
+              : 0.5;
+      this.addContactShadow(
+        () => rig.root.position.x,
+        () => rig.root.position.z,
+        enemyScale,
+        () => rig.root.visible
+      );
 
       const inst: WorldMonsterInstance = {
         spawnId: spawn.spawnId,
@@ -5593,7 +5672,23 @@ export class SceneShell {
 
     const header = document.createElement('div');
     header.className = 'context-menu-header';
-    header.textContent = 'Choose Option';
+
+    // When an item (loot) is long-pressed, show its full untruncated name plus
+    // a compact stat/examine subtitle instead of the generic "Choose Option".
+    let title = 'Choose Option';
+    let subtitle: string | null = null;
+    const lootAction = actions.find((act) => act.interaction?.type === 'loot');
+    if (lootAction?.interaction?.id) {
+      const def = getItemDef(lootAction.interaction.id);
+      if (def) {
+        title = def.name;
+        subtitle = getItemExamineLine(def);
+      }
+    }
+
+    header.innerHTML =
+      `<span class="context-menu-title">${escapeHtml(title)}</span>` +
+      (subtitle ? `<span class="context-menu-subtitle">${escapeHtml(subtitle)}</span>` : '');
     this.contextMenuEl.appendChild(header);
 
     for (const act of actions) {
@@ -5945,6 +6040,25 @@ export class SceneShell {
     const deck = this.worldCollision.findWalkableDeck(x, z);
     if (deck) return deck.deckY;
     return isOnCoastalDock(x, z) ? Math.max(0.24, getTerrainHeight(x, z)) : getTerrainHeight(x, z);
+  }
+
+  /**
+   * Attaches a shared contact-shadow disc just above ground level (y + 0.02)
+   * beneath an entity or static prop. The shadow is synced to the owner's
+   * X/Z and ground height every frame via ContactShadowManager.
+   */
+  private addContactShadow(
+    getX: () => number,
+    getZ: () => number,
+    scale: number,
+    getVisible?: () => boolean
+  ): THREE.Mesh | null {
+    const mesh = this.contactShadows.add(
+      { getX, getZ, getGroundY: (x: number, z: number) => this.getSurfaceY(x, z), getVisible },
+      scale
+    );
+    if (mesh) this.scene.add(mesh);
+    return mesh;
   }
 
   private buildRouteWaypoints(destX: number, destZ: number): THREE.Vector3[] {
@@ -6947,6 +7061,19 @@ export class SceneShell {
     });
 
     // NPC breathing animations
+    // Ambient NPC patrol wander (constrained by water, rails, boulders, and walls)
+    for (const npc of this.ambientNpcs) {
+      const ang = this.animTime * npc.speed + npc.phase;
+      const wantX = npc.homeX + Math.cos(ang) * npc.radius;
+      const wantZ = npc.homeZ + Math.sin(ang * 0.9) * (npc.radius * 0.72);
+      const lookX = npc.homeX + Math.cos(ang + 0.08) * npc.radius;
+      const lookZ = npc.homeZ + Math.sin((ang + 0.08) * 0.9) * (npc.radius * 0.72);
+      const res = this.worldCollision.resolveMovement(npc.curX, npc.curZ, wantX, wantZ, ACTOR_RADIUS);
+      npc.curX = res.x;
+      npc.curZ = res.z;
+      npc.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
+      npc.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
+    }
     for (const npc of this.npcRigs) {
       animateNpc(npc, this.animTime);
     }
@@ -7095,6 +7222,9 @@ export class SceneShell {
         this.targetRing.rotation.y += dt * 1.1;
       }
     }
+
+    // Keep every contact shadow synced to its owner's X/Z and ground height.
+    this.contactShadows.update();
 
     // Update Overhead Hover/Target Monster Tag Sprite
     this.updateOverheadMonsterTag();
@@ -7335,6 +7465,7 @@ export class SceneShell {
     this.hitsplatMgr.dispose();
     this.waterMesh?.disposeWater();
     this.textures.dispose();
+    this.contactShadows.dispose();
     this.particleTexture?.dispose();
     this.particleTexture = null;
     if (this.tagSprite) {

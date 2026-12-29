@@ -58,7 +58,9 @@ describe('Dawnport terrain-edge integration', () => {
       getTerrainHeight: () => 0,
       materials: makeMaterials(),
       townY: 0,
-      terrainEdges
+      terrainEdges,
+      addContactShadow: () => null,
+      spawnAmbientNpc: () => undefined
     };
 
     buildDawnportExpansion(ctx);
