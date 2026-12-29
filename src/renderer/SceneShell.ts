@@ -11,6 +11,11 @@ import { QUESTS_DATA } from '../data/questsData';
 import { getCraftingRecipeDef, getGatheringNodeDef } from '../data/skillsData';
 import { getItemDef, getItemExamineLine } from '../engine/items';
 import { CombatStyle, GameEvent, GameState, GroundLootItem } from '../engine/types';
+import {
+  DEFAULT_PLAYER_X,
+  DEFAULT_PLAYER_Z,
+  DEFAULT_PLAYER_ROT_Y
+} from '../engine/state';
 import { calculateCombatLevel } from '../engine/xp';
 import {
   ArticulatedMonsterRig,
@@ -6346,6 +6351,19 @@ export class SceneShell {
       z: this.playerGroup.position.z,
       rotY: this.playerGroup.rotation.y
     };
+  }
+
+  /**
+   * Teleport the player back to the original default spawn coordinates (the same
+   * origin used by resolvePlayerSpawn in persistence.ts) and snap the camera
+   * immediately. Clears active movement/pathing and the player's combat target.
+   * Does not touch stats, gold, inventory, bank, or quests. Returns the new pose
+   * so the caller can persist it to the save slot.
+   */
+  public respawnToDefaultSpawn(): { x: number; y: number; z: number; rotY: number } {
+    this.setPlayerPosition(DEFAULT_PLAYER_X, DEFAULT_PLAYER_Z, DEFAULT_PLAYER_ROT_Y);
+    this.targetedSpawnId = null;
+    return this.getPlayerPose();
   }
 
   private triggerInteraction(interaction: SceneInteraction, hitPoint: THREE.Vector3): void {
