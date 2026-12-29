@@ -372,20 +372,21 @@ function addSculptedFaceFeatures(
   return { browMat };
 }
 
-function createSculptedHand(mat: THREE.Material): THREE.Group {
+function createSculptedHand(mat: THREE.Material, mirror = false): THREE.Group {
+  const s = mirror ? -1 : 1;
   const hand = new THREE.Group();
   const palm = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), mat);
   palm.scale.set(0.92, 1.05, 0.68);
   hand.add(palm);
 
   const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.035, 5, 8), mat);
-  thumb.position.set(-0.044, -0.01, 0.025);
-  thumb.rotation.z = 0.65;
+  thumb.position.set(s * -0.044, -0.01, 0.025);
+  thumb.rotation.z = s * 0.65;
   thumb.rotation.x = 0.45;
   hand.add(thumb);
 
   for (let f = 0; f < 4; f++) {
-    const fx = -0.028 + f * 0.019;
+    const fx = s * (-0.028 + f * 0.019);
     const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.042, 4, 7), mat);
     finger.position.set(fx, -0.042, 0.022);
     finger.rotation.x = 0.95;
@@ -1751,13 +1752,13 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const rTrim = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.011, 8, 16), goldMat);
   rTrim.rotation.x = Math.PI / 2 - 0.42;
   rTrim.position.set(0, -0.38, 0.13);
-  const rHand = createSculptedHand(skinMat);
+  const rHand = createSculptedHand(skinMat, true);
   rHand.position.set(0, -0.46, 0.165);
   rightArmPivot.add(rUpper, rElbow, rBracer, rTrim, rHand);
 
   const weaponMount = new THREE.Group();
-  weaponMount.position.set(0.06, -0.44, 0.18);
-  weaponMount.rotation.set(0.68, 0.18, -0.32);
+  weaponMount.position.set(0, -0.46, 0.2);
+  weaponMount.rotation.set(0.55, 0, 0);
   const rightHandSocket = new THREE.Group();
   rightHandSocket.name = 'rightHandSocket';
   const swordGroup = new THREE.Group();
