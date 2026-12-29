@@ -15,7 +15,7 @@ import {
 import { getSkillGuide } from '../data/skillGuidesData';
 import { getEquipmentBonuses } from '../engine/equipment';
 import { GameEngine } from '../engine/game';
-import { countItem, getItemDef } from '../engine/items';
+import { countItem, getItemDef, getPrimaryItemAction } from '../engine/items';
 import { loadGame, resetSave, saveGame } from '../engine/persistence';
 import { DialogueView } from '../engine/quests';
 import { getShopBuyPrice, getShopSellPrice } from '../engine/shop';
@@ -1069,18 +1069,41 @@ export class HudController {
     const side = this.slotSide(slotEl);
     if (side === 'inventory') {
       const slot = this.engine.state.inventory[index];
-      if (slot) {
+      if (!slot) return;
+      const action = getPrimaryItemAction(slot.itemId);
+      if (action === 'eat' || action === 'drink' || action === 'equip') {
+        // One tap executes the item's primary usable action (OSRS-style):
+        // Eat for food, Drink for potions, Equip/Wield for gear. Bury (bones)
+        // and Read (quest notes/clues) have no engine verb in this build, so
+        // they fall through to select + action bar below.
+        const res =
+          action === 'eat'
+            ? this.engine.eat(index)
+            : action === 'drink'
+              ? this.engine.drink(index)
+              : this.engine.equip(index);
+        if (res.ok) this.handleSave(true);
+        // Keep the selection highlight only while the tapped item still
+        // occupies the slot (a displaced/stacked replacement is a different
+        // item and can be tapped on its own).
+        const remaining = this.engine.state.inventory[index];
+        this.selectedInventorySlot = remaining && remaining.itemId === slot.itemId ? index : null;
+        this.renderRightPanel();
+      } else {
+        // No usable primary action (Drop only, e.g. Thread, Water Rune,
+        // Iron Bar): select the item and reveal the action bar. A single tap
+        // never drops the item, so materials can't be lost by accident.
         this.selectedInventorySlot = index;
         this.renderRightPanel();
       }
       return;
     }
-    const action = slotEl.getAttribute('data-action');
-    if (action === 'bank-select-inventory') {
+    const bankAction = slotEl.getAttribute('data-action');
+    if (bankAction === 'bank-select-inventory') {
       this.bankSource = 'inventory';
       this.bankSlot = index;
       this.renderModal();
-    } else if (action === 'bank-select-bank') {
+    } else if (bankAction === 'bank-select-bank') {
       this.bankSource = 'bank';
       this.bankSlot = index;
       this.renderModal();

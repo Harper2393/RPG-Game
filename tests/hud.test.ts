@@ -318,3 +318,118 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     root.remove();
   });
 });
+
+describe('Backpack slot short-tap (OSRS primary actions)', () => {
+  function openInventoryWith(items: { itemId: string; quantity: number }[]) {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    for (const item of items) addItem(engine.state.inventory, item.itemId, item.quantity);
+    const hud = new HudController({ root, engine, storage });
+    (root.querySelector('button[data-tab="inventory"]') as HTMLButtonElement).click();
+    return { root, engine, hud };
+  }
+
+  function pointerEvent(type: string, clientX: number, clientY: number): PointerEvent {
+    const evt = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+    Object.defineProperty(evt, 'clientX', { value: clientX, configurable: true, writable: true });
+    Object.defineProperty(evt, 'clientY', { value: clientY, configurable: true, writable: true });
+    Object.defineProperty(evt, 'pointerId', { value: 1, configurable: true, writable: true });
+    Object.defineProperty(evt, 'button', { value: 0, configurable: true, writable: true });
+    return evt;
+  }
+
+  // Short tap on a filled inventory slot: pointerdown then pointerup at the
+  // same point, no lift (hold-to-lift drag never starts).
+  function tapSlot(root: HTMLElement, index: number): void {
+    const slot = root.querySelector(`.inventory-grid .inv-slot[data-slot="${index}"]`) as HTMLElement;
+    slot.dispatchEvent(pointerEvent('pointerdown', 100, 100));
+    slot.dispatchEvent(pointerEvent('pointerup', 100, 100));
+  }
+
+  it('executes Eat in one tap for food: HP restored up to max, item consumed, nothing selected', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'cooked_lobster', quantity: 1 }]);
+    engine.state.currentHp = 4;
+    const idx = findItemSlot(engine.state.inventory, 'cooked_lobster');
+    tapSlot(root, idx);
+    expect(engine.state.currentHp).toBe(10); // 4 + 12, capped at hitpoints level 10
+    expect(engine.state.inventory[idx]).toBeNull();
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it('consumes only the tapped food slot when several are present', () => {
+    const { root, engine, hud } = openInventoryWith([]);
+    // Initial state carries cooked_shrimp x4 across four single-item slots.
+    const shrimpSlots = engine.state.inventory
+      .map((s, i) => (s?.itemId === 'cooked_shrimp' ? i : -1))
+      .filter((i) => i >= 0);
+    expect(shrimpSlots.length).toBe(4);
+    engine.state.currentHp = 1;
+    tapSlot(root, shrimpSlots[0]);
+    expect(engine.state.currentHp).toBe(4); // 1 + 3
+    expect(engine.state.inventory[shrimpSlots[0]]).toBeNull();
+    expect(countItem(engine.state.inventory, 'cooked_shrimp')).toBe(3);
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it('executes Drink in one tap for a potion: boost applied, potion consumed', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'attack_potion', quantity: 1 }]);
+    const idx = findItemSlot(engine.state.inventory, 'attack_potion');
+    tapSlot(root, idx);
+    expect(engine.state.skillBoosts.attack).toBe(4);
+    expect(engine.state.inventory[idx]).toBeNull();
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it('executes Equip/Wield in one tap for gear: equipped and removed from the backpack', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'bronze_dagger', quantity: 1 }]);
+    const idx = findItemSlot(engine.state.inventory, 'bronze_dagger');
+    tapSlot(root, idx);
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_dagger');
+    // The previously equipped bronze sword is displaced into the vacated slot.
+    expect(engine.state.inventory[idx]?.itemId).toBe('bronze_sword');
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it.each([
+    ['thread', 'Thread'],
+    ['water_rune', 'Water Rune'],
+    ['iron_bar', 'Iron Bar']
+  ])('tapping %s selects it and reveals the action bar instead of dropping it', (itemId, name) => {
+    const { root, engine, hud } = openInventoryWith([{ itemId, quantity: 1 }]);
+    const idx = findItemSlot(engine.state.inventory, itemId);
+    tapSlot(root, idx);
+    const detail = root.querySelector('[data-role="inv-detail"]');
+    expect(detail).not.toBeNull();
+    expect(detail?.textContent).toContain(name);
+    expect(engine.state.inventory[idx]).not.toBeNull(); // never dropped on a single tap
+    hud.dispose();
+  });
+
+  it('still allows manual Drop after selecting a drop-only item', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'thread', quantity: 3 }]);
+    const idx = findItemSlot(engine.state.inventory, 'thread');
+    tapSlot(root, idx);
+    expect(root.querySelector('[data-role="inv-detail"]')).not.toBeNull();
+    (root.querySelector('button[data-action="drop-slot"]') as HTMLButtonElement).click();
+    expect(engine.state.inventory[idx]).toBeNull();
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it('falls back to select + action bar when the primary action cannot run', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'cooked_shrimp', quantity: 1 }]);
+    engine.state.eatCooldownTicks = 5;
+    const idx = findItemSlot(engine.state.inventory, 'cooked_shrimp');
+    tapSlot(root, idx);
+    expect(engine.state.inventory[idx]).not.toBeNull(); // not consumed while on cooldown
+    expect(root.querySelector('[data-role="inv-detail"]')).not.toBeNull();
+    hud.dispose();
+  });
+});
