@@ -14,7 +14,12 @@ import {
 import { getSkillGuide } from '../data/skillGuidesData';
 import { getEquipmentBonuses } from '../engine/equipment';
 import { GameEngine } from '../engine/game';
-import { countItem, getItemDef, getPrimaryItemAction } from '../engine/items';
+import {
+  countItem,
+  getItemDef,
+  getItemExamineLine,
+  getPrimaryItemAction
+} from '../engine/items';
 import { loadGame, resetSave, saveGame } from '../engine/persistence';
 import { DialogueView } from '../engine/quests';
 import { getShopBuyPrice, getShopSellPrice } from '../engine/shop';
@@ -1861,11 +1866,15 @@ export class HudController {
       const slot = state.inventory[this.selectedInventorySlot];
       const def = slot ? getItemDef(slot.itemId) : undefined;
       if (slot && def) {
+        const examine = getItemExamineLine(def);
         detailHtml = `
           <div class="inv-detail-bar" data-role="inv-detail">
             <div class="inv-detail-title">
               <span class="inv-detail-icon" data-role="item-detail-icon">${getItemIconSvg(slot.itemId, slot.quantity)}</span>
-              <span>${escapeHtml(def.name)} ${slot.quantity > 1 ? `×${slot.quantity}` : ''}</span>
+              <div class="inv-detail-text">
+                <span class="inv-detail-name">${escapeHtml(def.name)}${slot.quantity > 1 ? ` ×${slot.quantity}` : ''}</span>
+                ${examine ? `<span class="inv-detail-subtitle">${escapeHtml(examine)}</span>` : ''}
+              </div>
             </div>
             <div class="inv-detail-actions">
               <button type="button" class="btn-primary" data-action="equip-slot" ${def.slot ? '' : 'disabled'}>Equip</button>
