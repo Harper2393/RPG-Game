@@ -10,18 +10,18 @@ import type { NavGrid } from './NavGrid';
  *
  * This module is the single place that owns Phase 2 ecosystem placement:
  *   - Oakhaven Keep starter alcove: Copper + Tin only (no Iron/Coal in the keep).
- *   - Dawnport outskirts coastal quarry: a grouped Copper/Tin/Iron/Coal crag.
+ *   - Dawnport outskirts coastal quarry: Copper + Tin only.
+ *   - Ironcrag Ridge rocky quarry: Iron + Coal, strictly outside Dawnport.
  *   - Silverbrook river + Dawnport coastal Willow groves.
  *   - King's Road / Dawnport approach Maple groves.
  *
- * Iron/Coal are never placed in the keep or the King's Road corridor; the
- * grouped higher-tier crag is Dawnport coastal. Ironcrag Ridge keeps its
- * historical scattered iron/coal outcrops outside those starter areas.
- *
- * Ore veins are standardized on the four OSRS-tier ores only, with distinct
- * vein materials, Mining level/XP data matching src/data/skillsData.ts, a
- * grounded contact shadow, a rotated-free WorldCollision AABB, and registration
- * through the normal gathering interaction path.
+ * Iron/Coal are never placed in the Keep, the King's Road corridor, or
+ * Whisperwood; they exist only in the Ironcrag Ridge rocky quarry north of the
+ * Dawnport footprint. Copper/Tin are the only ores in the starter and King's
+ * Road areas. All ore veins use the four standardized OSRS-tier ores with
+ * distinct unmistakable vein materials, Mining level/XP data matching
+ * src/data/skillsData.ts, a grounded contact shadow, an axis-aligned
+ * WorldCollision AABB, and registration through the normal gathering path.
  *
  * SceneShell calls buildEcosystemClusters() before its final NavGrid bake, then
  * rebakes the grid with rebakeNavigationGrid() so every new collider is baked
@@ -30,6 +30,69 @@ import type { NavGrid } from './NavGrid';
 
 export type OreVeinType = 'copper' | 'tin' | 'iron' | 'coal';
 export type TreeKind = 'oak' | 'willow' | 'maple' | 'pine' | 'yew';
+
+/**
+ * Canonical vein palette. The four colors are deliberately far apart in hue,
+ * value and saturation so Copper, Tin, Iron and Coal read as different rocks
+ * even in silhouette or at a distance.
+ */
+export const ORE_VEIN_COLORS: Readonly<Record<OreVeinType, string>> = {
+  copper: '#b45309', // warm orange-brown
+  tin: '#f8fafc', // bright silvery-white
+  iron: '#9a3412', // dark rusty red-brown
+  coal: '#0b0b0f' // deep jet-black
+};
+
+export interface OreVeinMaterialStyle {
+  readonly color: string;
+  readonly emissive: string;
+  readonly emissiveIntensity: number;
+  readonly roughness: number;
+  readonly metalness: number;
+}
+
+/** Per-ore material response layered on top of the canonical vein color. */
+export const ORE_VEIN_MATERIAL_STYLES: Readonly<Record<OreVeinType, OreVeinMaterialStyle>> = {
+  copper: {
+    color: ORE_VEIN_COLORS.copper,
+    emissive: '#7c2d12',
+    emissiveIntensity: 0.42,
+    roughness: 0.34,
+    metalness: 0.8
+  },
+  tin: {
+    color: ORE_VEIN_COLORS.tin,
+    emissive: '#cbd5e1',
+    emissiveIntensity: 0.16,
+    roughness: 0.18,
+    metalness: 0.9
+  },
+  iron: {
+    color: ORE_VEIN_COLORS.iron,
+    emissive: '#450a0a',
+    emissiveIntensity: 0.3,
+    roughness: 0.44,
+    metalness: 0.55
+  },
+  coal: {
+    color: ORE_VEIN_COLORS.coal,
+    emissive: '#1a1a1f',
+    emissiveIntensity: 0.12,
+    roughness: 0.94,
+    metalness: 0.02
+  }
+};
+
+export function createOreVeinMaterial(type: OreVeinType): THREE.MeshStandardMaterial {
+  const style = ORE_VEIN_MATERIAL_STYLES[type];
+  return new THREE.MeshStandardMaterial({
+    color: style.color,
+    emissive: style.emissive,
+    emissiveIntensity: style.emissiveIntensity,
+    roughness: style.roughness,
+    metalness: style.metalness
+  });
+}
 
 export interface OreVeinDef {
   readonly type: OreVeinType;
@@ -55,7 +118,7 @@ export const ORE_VEIN_DEFS: Readonly<Record<OreVeinType, OreVeinDef>> = {
     type: 'copper',
     nodeId: 'copper_rock',
     name: 'Copper Vein',
-    color: '#f59e0b',
+    color: ORE_VEIN_COLORS.copper,
     levelReq: 1,
     xp: 17.5,
     itemId: 'copper_ore',
@@ -68,7 +131,7 @@ export const ORE_VEIN_DEFS: Readonly<Record<OreVeinType, OreVeinDef>> = {
     type: 'tin',
     nodeId: 'tin_rock',
     name: 'Tin Vein',
-    color: '#e2e8f0',
+    color: ORE_VEIN_COLORS.tin,
     levelReq: 1,
     xp: 17.5,
     itemId: 'tin_ore',
@@ -81,27 +144,27 @@ export const ORE_VEIN_DEFS: Readonly<Record<OreVeinType, OreVeinDef>> = {
     type: 'iron',
     nodeId: 'iron_rock',
     name: 'Iron Vein',
-    color: '#38bdf8',
+    color: ORE_VEIN_COLORS.iron,
     levelReq: 15,
     xp: 35,
     itemId: 'iron_ore',
     requiredTool: 'pickaxe',
     baseTicks: 5,
     successChanceBase: 0.6,
-    location: 'Ironcrag Shaft'
+    location: 'Ironcrag Quarry'
   },
   coal: {
     type: 'coal',
     nodeId: 'coal_rock',
-    name: 'Coal Seam',
-    color: '#334155',
+    name: 'Coal Vein',
+    color: ORE_VEIN_COLORS.coal,
     levelReq: 30,
     xp: 50,
     itemId: 'coal',
     requiredTool: 'pickaxe',
     baseTicks: 5,
     successChanceBase: 0.52,
-    location: 'Ironcrag Shaft'
+    location: 'Ironcrag Quarry'
   }
 };
 
@@ -164,11 +227,11 @@ export const ECOSYSTEM_ZONES: readonly EcosystemZoneSpec[] = [
     id: 'oakhaven_starter_grove',
     name: 'Oakhaven Keep — Starter Rocky Mining Alcove',
     region: 'oakhaven',
-    // Starter rule: Copper and Tin only. The old Iron/Coal pair in this
-    // alcove was removed from SceneShell so the keep has zero higher-tier ore.
+    // Starter rule: Copper and Tin only. Higher-tier ore is confined to the
+    // Ironcrag Ridge rocky quarry, outside Dawnport.
     oreVeins: [
-      { type: 'copper', x: 16.2, z: 9.6, halfW: 1.05, halfD: 1.05, name: 'Starter Deep Copper Vein' },
-      { type: 'tin', x: 18.2, z: 11.8, halfW: 1.05, halfD: 1.05, name: 'Starter Deep Tin Vein' }
+      { type: 'copper', x: 16.2, z: 9.6, halfW: 1.05, halfD: 1.05, name: 'Copper Vein' },
+      { type: 'tin', x: 18.2, z: 11.8, halfW: 1.05, halfD: 1.05, name: 'Tin Vein' }
     ],
     trees: [
       // Regular mixed tree cluster (oak/willow/pine) plus a nearby Oak grove
@@ -192,13 +255,11 @@ export const ECOSYSTEM_ZONES: readonly EcosystemZoneSpec[] = [
     id: 'dawnport_coastal_quarry',
     name: 'Dawnport Outskirts — Coastal Quarry',
     region: 'dawnport-outskirts',
-    // Grouped higher-tier crag: all four standardized ore veins in one rocky
-    // coastal outcrop on the Dawnport south-east outskirts.
+    // Copper/Tin coastal crag. Iron/Coal live only in the Ironcrag Ridge
+    // rocky quarry north of the Dawnport footprint.
     oreVeins: [
-      { type: 'copper', x: 149.5, z: 53.5, halfW: 1.15, halfD: 1.15, name: 'Dawnport Coastal Copper Vein' },
-      { type: 'tin', x: 154.0, z: 54.0, halfW: 1.15, halfD: 1.15, name: 'Dawnport Coastal Tin Vein' },
-      { type: 'iron', x: 152.0, z: 56.5, halfW: 1.15, halfD: 1.15, name: 'Dawnport Coastal Iron Vein' },
-      { type: 'coal', x: 152.0, z: 51.0, halfW: 1.15, halfD: 1.15, name: 'Dawnport Coastal Coal Seam' }
+      { type: 'copper', x: 149.5, z: 53.5, halfW: 1.15, halfD: 1.15, name: 'Copper Vein' },
+      { type: 'tin', x: 154.0, z: 54.0, halfW: 1.15, halfD: 1.15, name: 'Tin Vein' }
     ],
     trees: [],
     boulders: [
@@ -206,6 +267,25 @@ export const ECOSYSTEM_ZONES: readonly EcosystemZoneSpec[] = [
       { x: 157.0, z: 57.5, radius: 1.5, name: 'Quarry Crag East' },
       { x: 149.0, z: 61.0, radius: 1.4, name: 'Quarry Crag North' },
       { x: 157.0, z: 50.5, radius: 1.4, name: 'Quarry Crag South' }
+    ]
+  },
+  {
+    id: 'ironcrag_iron_coal_quarry',
+    name: 'Ironcrag Ridge — Iron & Coal Rocky Quarry',
+    region: 'oakhaven',
+    // Strictly outside the Dawnport 2x footprint (x ∈ [44,160], z ∈ [-64,76]):
+    // this is the only place in the world where Iron or Coal can be mined.
+    oreVeins: [
+      { type: 'iron', x: -3.5, z: -66.0, halfW: 1.25, halfD: 1.25, name: 'Iron Vein' },
+      { type: 'coal', x: 3.5, z: -66.0, halfW: 1.25, halfD: 1.25, name: 'Coal Vein' }
+    ],
+    trees: [],
+    boulders: [
+      { x: -8.5, z: -63.0, radius: 1.8, name: 'Quarry Crag West' },
+      { x: 8.5, z: -63.0, radius: 1.8, name: 'Quarry Crag East' },
+      { x: -7.5, z: -70.0, radius: 1.6, name: 'Quarry Crag North' },
+      { x: 7.5, z: -70.0, radius: 1.6, name: 'Quarry Crag South' },
+      { x: 0.0, z: -73.0, radius: 1.7, name: 'Quarry Crag Far' }
     ]
   },
   {
@@ -433,34 +513,10 @@ function createTreeMaterials(ctx: EcosystemClusterContext): BuilderContext['foli
 
 function createOreMaterials(): BuilderContext['ore'] {
   const ore: Record<OreVeinType, THREE.MeshStandardMaterial> = {
-    copper: new THREE.MeshStandardMaterial({
-      color: ORE_VEIN_DEFS.copper.color,
-      emissive: '#b45309',
-      emissiveIntensity: 0.38,
-      roughness: 0.3,
-      metalness: 0.72
-    }),
-    tin: new THREE.MeshStandardMaterial({
-      color: ORE_VEIN_DEFS.tin.color,
-      emissive: '#94a3b8',
-      emissiveIntensity: 0.22,
-      roughness: 0.28,
-      metalness: 0.78
-    }),
-    iron: new THREE.MeshStandardMaterial({
-      color: ORE_VEIN_DEFS.iron.color,
-      emissive: '#0369a1',
-      emissiveIntensity: 0.42,
-      roughness: 0.32,
-      metalness: 0.68
-    }),
-    coal: new THREE.MeshStandardMaterial({
-      color: ORE_VEIN_DEFS.coal.color,
-      emissive: '#0f172a',
-      emissiveIntensity: 0.12,
-      roughness: 0.88,
-      metalness: 0.18
-    })
+    copper: createOreVeinMaterial('copper'),
+    tin: createOreVeinMaterial('tin'),
+    iron: createOreVeinMaterial('iron'),
+    coal: createOreVeinMaterial('coal')
   };
   for (const m of Object.values(ore)) {
     applyTwilightShader(m, { rimStrength: 0.55, shadowStrength: 0.3 });
@@ -899,11 +955,13 @@ function createBoulder(
 }
 
 /**
- * The starter keep is Copper/Tin only. Filtering keeps that invariant even if
- * a higher-tier vein is ever added to an oakhaven zone by data drift.
+ * The Oakhaven Keep starter alcove is Copper/Tin only. Filtering by zone id
+ * keeps that invariant even if a higher-tier vein is ever added to the keep by
+ * data drift, while the Ironcrag Ridge quarry (also in the oakhaven region)
+ * is allowed its Iron/Coal veins.
  */
-function safeStarterOreVeins(zone: EcosystemZoneSpec): readonly OreVeinPlacement[] {
-  if (zone.region !== 'oakhaven') return zone.oreVeins;
+function safeKeepOreVeins(zone: EcosystemZoneSpec): readonly OreVeinPlacement[] {
+  if (zone.id !== 'oakhaven_starter_grove') return zone.oreVeins;
   return zone.oreVeins.filter((vein) => vein.type === 'copper' || vein.type === 'tin');
 }
 
@@ -1013,7 +1071,7 @@ export function buildEcosystemClusters(ctx: EcosystemClusterContext): EcosystemB
   };
 
   for (const zone of ECOSYSTEM_ZONES) {
-    const oreVeins = safeStarterOreVeins(zone);
+    const oreVeins = safeKeepOreVeins(zone);
     buildZone(builderCtx, zone, oreVeins, manifest);
     manifest.zones.push({
       id: zone.id,
