@@ -13,7 +13,7 @@ import {
 } from '../src/engine/gathering';
 import { addItem, countItem, getFreeSlots, removeItem } from '../src/engine/items';
 import { createInitialGameState } from '../src/engine/state';
-import { getGatheringNodeDef } from '../src/data/skillsData';
+import { GATHERING_NODES_DATA, getGatheringNodeDef } from '../src/data/skillsData';
 import { xpForLevel } from '../src/engine/xp';
 
 describe('Gathering & Artisan Skills', () => {
@@ -119,5 +119,34 @@ describe('Gathering & Artisan Skills', () => {
 
     // Mithril smelting requires Smithing Lv 45
     expect(smeltOne(state, 'smelt_mithril_bar').ok).toBe(false);
+  });
+
+  it('standardizes every mining ore node to Copper, Tin, Iron, or Coal', () => {
+    const validNodes = new Set(['copper_rock', 'tin_rock', 'iron_rock', 'coal_rock']);
+    const validOres = new Set(['copper_ore', 'tin_ore', 'iron_ore', 'coal']);
+    const miningNodes = GATHERING_NODES_DATA.filter((n) => n.skill === 'mining');
+
+    expect(miningNodes.length).toBeGreaterThan(0);
+
+    for (const node of miningNodes) {
+      expect(validNodes.has(node.id), `Unexpected mining node: ${node.id}`).toBe(true);
+      expect(validOres.has(node.itemId), `Unexpected ore item for ${node.id}: ${node.itemId}`).toBe(true);
+      expect(node.requiredTool).toBe('pickaxe');
+      expect(node.levelReq).toBeGreaterThanOrEqual(1);
+      expect(node.xp).toBeGreaterThan(0);
+    }
+
+    // All four standardized ores are defined
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'copper_rock')).toBe(true);
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'tin_rock')).toBe(true);
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'iron_rock')).toBe(true);
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'coal_rock')).toBe(true);
+
+    // No non-standard rock types remain defined
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'silver_rock')).toBe(false);
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'gold_rock')).toBe(false);
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'mithril_rock')).toBe(false);
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'adamantite_rock')).toBe(false);
+    expect(GATHERING_NODES_DATA.some((n) => n.id === 'runite_rock')).toBe(false);
   });
 });

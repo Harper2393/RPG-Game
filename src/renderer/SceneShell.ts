@@ -4481,18 +4481,18 @@ export class SceneShell {
       this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', nodeId);
       this.registerInteractive(node, { type: 'gathering', id: nodeId, name });
     };
-    makeNorthOreNode(14.5, -36.0, 'iron_rock', 'Ironcrag Iron Vein', '#a8a29e');
-    makeNorthOreNode(18.0, -43.5, 'coal_rock', 'Ironcrag Coal Seam', '#27272a');
-    makeNorthOreNode(-15.5, -49.0, 'mithril_rock', 'Mithril Outcrop', '#3b82f6');
-    makeNorthOreNode(15.5, -53.0, 'adamantite_rock', 'Adamantite Ridge', '#22c55e');
-    makeNorthOreNode(-10.8, -50.2, 'coal_rock', 'Deep Coal Seam', '#27272a');
-    makeNorthOreNode(-18.2, -41.0, 'iron_rock', 'Whisperwood Iron Vein', '#a8a29e');
-    makeNorthOreNode(12.2, -56.2, 'mithril_rock', 'High Ridge Mithril', '#3b82f6');
-    makeNorthOreNode(-8.2, -56.8, 'gold_rock', 'Gilded Vein', '#f59e0b');
-    makeNorthOreNode(10.8, -33.2, 'silver_rock', 'Silver Outcrop', '#e2e8f0');
-    makeNorthOreNode(-17.8, -32.2, 'silver_rock', 'Twilight Silver Vein', '#e2e8f0');
-    makeNorthOreNode(18.6, -49.8, 'gold_rock', 'Crag Gold Vein', '#f59e0b');
-    makeNorthOreNode(-12.4, -56.0, 'adamantite_rock', 'North Adamantite Vein', '#22c55e');
+    makeNorthOreNode(14.5, -36.0, 'iron_rock', 'Ironcrag Iron Vein', '#38bdf8');
+    makeNorthOreNode(18.0, -43.5, 'coal_rock', 'Ironcrag Coal Seam', '#334155');
+    makeNorthOreNode(-15.5, -49.0, 'copper_rock', 'Ironcrag Copper Vein', '#f59e0b');
+    makeNorthOreNode(15.5, -53.0, 'iron_rock', 'Ironcrag Ridge Iron Vein', '#38bdf8');
+    makeNorthOreNode(-10.8, -50.2, 'coal_rock', 'Deep Coal Seam', '#334155');
+    makeNorthOreNode(-18.2, -41.0, 'iron_rock', 'Whisperwood Iron Vein', '#38bdf8');
+    makeNorthOreNode(12.2, -56.2, 'tin_rock', 'High Ridge Tin Vein', '#e2e8f0');
+    makeNorthOreNode(-8.2, -56.8, 'copper_rock', 'Crag Copper Vein', '#f59e0b');
+    makeNorthOreNode(10.8, -33.2, 'tin_rock', 'Silver Tin Vein', '#e2e8f0');
+    makeNorthOreNode(-17.8, -32.2, 'coal_rock', 'Twilight Coal Seam', '#334155');
+    makeNorthOreNode(18.6, -49.8, 'iron_rock', 'Crag Iron Vein', '#38bdf8');
+    makeNorthOreNode(-12.4, -56.0, 'coal_rock', 'North Coal Seam', '#334155');
 
     // Ambient rugged crag boulders flanking Ironcrag Ridge (with colliders)
     for (const [bx, bz, bs] of [
@@ -4713,11 +4713,11 @@ export class SceneShell {
       this.registerInteractive(grp, { type: 'gathering', id: nodeId, name: label });
     };
 
-    addEastRock(35.0, -9.2, 'iron_rock', 'Valley Iron Vein', '#9ca3af');
-    addEastRock(41.8, 13.5, 'silver_rock', 'Silverbrook Silver Vein', '#e2e8f0');
-    addEastRock(62.8, 11.2, 'coal_rock', 'Eastbank Coal Seam', '#1f2937');
-    addEastRock(75.5, 11.0, 'gold_rock', 'Dawnport Gold Vein', '#f59e0b');
-    addEastRock(68.2, -16.8, 'mithril_rock', 'Silverbrook Mithril Vein', '#3b82f6');
+    addEastRock(35.0, -9.2, 'iron_rock', 'Valley Iron Vein', '#38bdf8');
+    addEastRock(41.8, 13.5, 'tin_rock', 'Silverbrook Tin Vein', '#e2e8f0');
+    addEastRock(62.8, 11.2, 'coal_rock', 'Eastbank Coal Seam', '#334155');
+    addEastRock(75.5, 11.0, 'copper_rock', 'Dawnport Copper Vein', '#f59e0b');
+    addEastRock(68.2, -16.8, 'iron_rock', 'Silverbrook Iron Vein', '#38bdf8');
 
     // Mossy Wayfarer Ruins in Silverbrook Valley
     for (const [rx, rz] of [
