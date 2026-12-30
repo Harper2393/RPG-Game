@@ -14,13 +14,22 @@ import {
 import { getSkillGuide } from '../data/skillGuidesData';
 import { getEquipmentBonuses } from '../engine/equipment';
 import { GameEngine } from '../engine/game';
+import { createInitialGameState } from '../engine/state';
 import {
   countItem,
   getItemDef,
   getItemExamineLine,
   getPrimaryItemAction
 } from '../engine/items';
-import { loadGame, resetSave, saveGame } from '../engine/persistence';
+import {
+  deleteCharacterSlot,
+  loadCharacterSlot,
+  loadGame,
+  resetSave,
+  saveCharacterSlot,
+  saveGame,
+  type LoadResult
+} from '../engine/persistence';
 import { DialogueView, getQuestStartHintById, type QuestJournalEntry } from '../engine/quests';
 import { getShopBuyPrice, getShopSellPrice } from '../engine/shop';
 import {
@@ -57,6 +66,8 @@ export interface HudOptions {
   root: HTMLElement;
   engine: GameEngine;
   storage: StorageLike;
+  /** Active character save slot id. When set, all saves go to that slot instead of the legacy single save key. */
+  characterSlotId?: string;
   onStateSync?: (state: GameState) => void;
   stageMount?: (stageEl: HTMLElement) => void;
   onRunToggle?: (enabled: boolean) => void;
@@ -244,6 +255,7 @@ export class HudController {
   ) => void;
   private readonly onZoomChange?: (distance: number) => void;
   private readonly onRespawn?: () => { x: number; y: number; z: number; rotY: number } | null;
+  private readonly characterSlotId: string | null;
 
   public static readonly AUDIO_SETTINGS_KEY = 'eldoria_audio_settings_v1';
   private readonly musicPlayer = new MusicPlayer();
@@ -355,6 +367,7 @@ export class HudController {
     this.onCameraFocusChange = options.onCameraFocusChange;
     this.onZoomChange = options.onZoomChange;
     this.onRespawn = options.onRespawn;
+    this.characterSlotId = options.characterSlotId ?? null;
     this.currentZoomDistance = Math.max(
       ZOOM_MIN,
       Math.min(ZOOM_MAX, options.initialZoomDistance ?? ZOOM_DEFAULT)
@@ -1533,7 +1546,9 @@ export class HudController {
     }, 2200);
   }
   public handleSave(silent = false): boolean {
-    const res = saveGame(this.engine.state, this.storage);
+    const res = this.characterSlotId
+      ? saveCharacterSlot(this.storage, this.characterSlotId, this.engine.state)
+      : saveGame(this.engine.state, this.storage);
     this.lastAutoSaveTick = this.engine.state.tickCount;
     this.statusMessage = res.ok ? (silent ? 'Auto-saved' : 'Saved') : 'Save failed';
     this.saveBadgeEl.textContent = this.statusMessage;
@@ -1541,7 +1556,9 @@ export class HudController {
   }
 
   public handleLoad(): boolean {
-    const res = loadGame(this.storage);
+    const res: LoadResult = this.characterSlotId
+      ? loadCharacterSlot(this.storage, this.characterSlotId)
+      : loadGame(this.storage);
     this.engine.replaceState(res.state);
     this.selectedInventorySlot = null;
     const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
@@ -1565,7 +1582,12 @@ export class HudController {
   }
 
   public handleReset(): void {
-    const fresh = resetSave(this.storage);
+    if (this.characterSlotId) {
+      deleteCharacterSlot(this.storage, this.characterSlotId);
+    } else {
+      resetSave(this.storage);
+    }
+    const fresh = createInitialGameState();
     this.engine.replaceState(fresh);
     this.selectedInventorySlot = null;
     this.activeDialogue = null;

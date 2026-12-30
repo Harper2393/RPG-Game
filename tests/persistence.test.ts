@@ -3,11 +3,18 @@ import { addItem, countItem } from '../src/engine/items';
 import {
   SAVE_KEY,
   SAVE_VERSION,
+  CHARACTERS_KEY,
   createMemoryStorage,
   DEFAULT_PLAYER_SPAWN,
+  deleteCharacterSlot,
+  listCharacterSlots,
+  loadCharacterSlot,
   loadGame,
+  MAX_CHARACTER_SLOTS,
+  migrateLegacySaveToSlot,
   resolvePlayerSpawn,
   resetSave,
+  saveCharacterSlot,
   saveGame,
   validateSaveData
 } from '../src/engine/persistence';
@@ -285,7 +292,6 @@ describe('Versioned localStorage Persistence', () => {
     expect(coerced.state.playerZ).toBe(DEFAULT_PLAYER_SPAWN.z);
     expect(coerced.state.playerRotY).toBe(DEFAULT_PLAYER_SPAWN.rotY);
   });
-
   it('resolvePlayerSpawn restores a walkable saved position and falls back otherwise', () => {
     const open = () => true;
     const blocked = () => false;
@@ -309,5 +315,105 @@ describe('Versioned localStorage Persistence', () => {
 
     // Missing fields (legacy saves) -> default spawn
     expect(resolvePlayerSpawn({}, open)).toEqual(DEFAULT_PLAYER_SPAWN);
+  });
+});
+
+describe('Multi-character save slots', () => {
+  it('migrates a legacy eldoria_rpg_save_v1 save into Slot 1 and drops the legacy key', () => {
+    const storage = createMemoryStorage();
+    const state = createInitialGameState('Kaelen');
+    state.skills.attack = { level: 12, xp: xpForLevel(12) };
+    saveGame(state, storage);
+    expect(storage.getItem(SAVE_KEY)).not.toBeNull();
+    expect(storage.getItem(CHARACTERS_KEY)).toBeNull();
+
+    const migrated = migrateLegacySaveToSlot(storage);
+    expect(migrated).toBe(true);
+    expect(storage.getItem(SAVE_KEY)).toBeNull();
+    expect(storage.getItem(CHARACTERS_KEY)).not.toBeNull();
+
+    const listed = listCharacterSlots(storage);
+    expect(listed.migratedFromLegacy).toBe(false); // store already exists: no re-migration
+    expect(listed.slots).toHaveLength(1);
+    expect(listed.slots[0].slotId).toBe('1');
+    expect(listed.slots[0].name).toBe('Kaelen');
+    expect(listed.slots[0].location).toBe('Oakhaven Keep');
+    expect(listed.slots[0].combatLevel).toBeGreaterThan(0);
+    expect(typeof listed.slots[0].savedAt).toBe('number');
+  });
+
+  it('lists multiple saved slots with their metadata', () => {
+    const storage = createMemoryStorage();
+    saveCharacterSlot(storage, '1', createInitialGameState('Rowan'));
+    saveCharacterSlot(storage, '2', createInitialGameState('Seren'));
+
+    const listed = listCharacterSlots(storage);
+    expect(listed.slots.map((s) => s.slotId)).toEqual(['1', '2']);
+    expect(listed.slots.map((s) => s.name)).toEqual(['Rowan', 'Seren']);
+  });
+
+  it('saves and loads a character slot round-trip', () => {
+    const storage = createMemoryStorage();
+    const state = createInitialGameState('Mira');
+    addItem(state.inventory, 'coins', 300);
+    const saved = saveCharacterSlot(storage, '3', state);
+    expect(saved.ok).toBe(true);
+    expect(saved.savedAt).toBeGreaterThan(0);
+
+    const listed = listCharacterSlots(storage);
+    expect(listed.slots.map((s) => s.slotId)).toContain('3');
+
+    const loaded = loadCharacterSlot(storage, '3');
+    expect(loaded.ok).toBe(true);
+    expect(loaded.state.playerName).toBe('Mira');
+    expect(countItem(loaded.state.inventory, 'coins')).toBe(350);
+    expect(loaded.state.location).toBe('Oakhaven Keep');
+  });
+
+  it('loadCharacterSlot falls back to fresh state for a missing slot', () => {
+    const storage = createMemoryStorage();
+    saveCharacterSlot(storage, '1', createInitialGameState('Rowan'));
+
+    const loaded = loadCharacterSlot(storage, '9');
+    expect(loaded.ok).toBe(false);
+    expect(loaded.state.playerName).toBe('Alden');
+  });
+
+  it('deletes a character slot and removes the store when empty', () => {
+    const storage = createMemoryStorage();
+    saveCharacterSlot(storage, '1', createInitialGameState('Rowan'));
+    saveCharacterSlot(storage, '2', createInitialGameState('Seren'));
+
+    deleteCharacterSlot(storage, '1');
+    const listed = listCharacterSlots(storage);
+    expect(listed.slots.map((s) => s.slotId)).toEqual(['2']);
+    expect(storage.getItem(CHARACTERS_KEY)).not.toBeNull();
+
+    deleteCharacterSlot(storage, '2');
+    expect(listCharacterSlots(storage).slots).toEqual([]);
+    expect(storage.getItem(CHARACTERS_KEY)).toBeNull();
+  });
+
+  it('caps the number of character slots at MAX_CHARACTER_SLOTS', () => {
+    const storage = createMemoryStorage();
+    for (let i = 1; i <= MAX_CHARACTER_SLOTS; i++) {
+      const res = saveCharacterSlot(storage, String(i), createInitialGameState(`Hero${i}`));
+      expect(res.ok).toBe(true);
+    }
+    const full = saveCharacterSlot(storage, '6', createInitialGameState('Extra'));
+    expect(full.ok).toBe(false);
+    expect(listCharacterSlots(storage).slots).toHaveLength(MAX_CHARACTER_SLOTS);
+  });
+
+  it('is idempotent: listing does not duplicate a migrated legacy save', () => {
+    const storage = createMemoryStorage();
+    saveGame(createInitialGameState('Lys'), storage);
+
+    const first = listCharacterSlots(storage);
+    const second = listCharacterSlots(storage);
+    expect(first.slots).toHaveLength(1);
+    expect(second.slots).toHaveLength(1);
+    expect(first.slots[0].slotId).toBe('1');
+    expect(second.slots[0].slotId).toBe('1');
   });
 });
