@@ -256,6 +256,27 @@ export class WorldCollisionSystem {
     return true;
   }
 
+  /**
+   * True if the line segment from (x1, z1) to (x2, z2) stays walkable for an
+   * actor of the given radius, sampled at regular intervals. Used by A* path
+   * smoothing / corner-cutting checks so a smoothed path never cuts through a
+   * wall, fence, rock, tree, or building corner.
+   */
+  public isSegmentWalkable(x1: number, z1: number, x2: number, z2: number, radius = 0.35): boolean {
+    if (!this.isPointWalkable(x1, z1, radius) || !this.isPointWalkable(x2, z2, radius)) return false;
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) return true;
+    const step = Math.min(0.25, Math.max(0.05, radius * 0.5));
+    const steps = Math.max(1, Math.ceil(len / step));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (!this.isPointWalkable(x1 + dx * t, z1 + dz * t, radius)) return false;
+    }
+    return true;
+  }
+
   private pushOutOfColliders(
     x: number,
     z: number,
