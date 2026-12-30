@@ -941,6 +941,9 @@ export class SceneShell {
   private lastEventId = 0;
   private resizeObserver: ResizeObserver | null = null;
   private windowResizeHandler: (() => void) | null = null;
+  private visibilityHandler: (() => void) | null = null;
+  private pageshowHandler: (() => void) | null = null;
+  private focusHandler: (() => void) | null = null;
 
   constructor(
     container: HTMLElement,
@@ -1102,18 +1105,31 @@ export class SceneShell {
       this.resizeObserver.observe(this.container);
     }
 
-    // Log WebGL context loss/restoration so a blank scene is diagnosable rather
-    // than silent. Context loss produces blank frames without throwing.
+    // WebGL context loss/restoration handling. Calling preventDefault() on
+    // 'webglcontextlost' asks the browser to restore the context automatically.
     if (this.renderer?.domElement) {
       const onContextLost = (event: Event) => {
         this.webglContextLost = true;
         console.warn('[SceneShell] WebGL context lost:', event.type);
-        event.preventDefault();
+        try {
+          event.preventDefault();
+        } catch {
+          /* noop */
+        }
       };
       const onContextRestored = () => {
         this.webglContextLost = false;
-        console.info('[SceneShell] WebGL context restored; resizing renderer.');
-        this.resize();
+        console.info('[SceneShell] WebGL context restored; re-initializing renderer state.');
+        try {
+          this.resize();
+        } catch {
+          /* noop */
+        }
+        try {
+          this.renderer?.render(this.scene, this.camera);
+        } catch {
+          /* noop */
+        }
       };
       this.renderer.domElement.addEventListener('webglcontextlost', onContextLost);
       this.renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
@@ -1126,6 +1142,42 @@ export class SceneShell {
       this.windowResizeHandler = () => this.resize();
       window.addEventListener('resize', this.windowResizeHandler);
       window.addEventListener('orientationchange', this.windowResizeHandler);
+
+      // Resume rendering when returning to the tab/app. Browsers may pause
+      // requestAnimationFrame and drop the WebGL context while backgrounded.
+      const resume = () => {
+        try {
+          this.resize();
+        } catch {
+          /* noop */
+        }
+        if (this.webglContextLost) {
+          // Attempt to recreate the renderer on the existing canvas if the
+          // context is unrecoverable, preserving game state (scene/camera).
+          try {
+            this.recreateRenderer();
+          } catch (err) {
+            console.error('[SceneShell] renderer recreate failed:', err);
+          }
+        }
+        try {
+          if (this.renderer) {
+            this.renderer.render(this.scene, this.camera);
+          } else if (this.composer) {
+            this.composer.render();
+          }
+        } catch (err) {
+          console.error('[SceneShell] resume render failed:', err);
+        }
+      };
+      this.visibilityHandler = () => {
+        if (document.visibilityState === 'visible') resume();
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+      this.pageshowHandler = () => resume();
+      window.addEventListener('pageshow', this.pageshowHandler);
+      this.focusHandler = () => resume();
+      window.addEventListener('focus', this.focusHandler);
     }
 
     this.initContextMenu();
@@ -7930,11 +7982,84 @@ export class SceneShell {
     }
   }
 
+  private recreateRenderer(): void {
+    if (!this.hasWebGL) return;
+    const container = this.container;
+    const old = this.renderer;
+    const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
+    const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
+    try {
+      old?.domElement?.remove();
+      old?.dispose?.();
+    } catch {
+      /* noop */
+    }
+    this.renderer = null;
+    this.composer = null;
+    this.bloomPass = null;
+    try {
+      const r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
+      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      r.setSize(width, height, false);
+      try {
+        r.toneMapping = THREE.ACESFilmicToneMapping;
+        r.toneMappingExposure = 1.24;
+        r.shadowMap.enabled = true;
+        const rev = Number.parseInt(THREE.REVISION, 10) || 174;
+        r.shadowMap.type = rev >= 182 ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      } catch {
+        /* noop */
+      }
+      this.renderer = r;
+      this.initPostProcessing(width, height);
+      r.domElement.className = 'scene-canvas';
+      r.domElement.style.cursor = 'grab';
+      container.appendChild(r.domElement);
+      this.bindPointerEvents(r.domElement);
+      this.webglContextLost = false;
+      // rebind context listeners
+      const onContextLost = (event: Event) => {
+        this.webglContextLost = true;
+        try {
+          event.preventDefault();
+        } catch {
+          /* noop */
+        }
+      };
+      const onContextRestored = () => {
+        this.webglContextLost = false;
+        this.resize();
+        try {
+          this.renderer?.render(this.scene, this.camera);
+        } catch {
+          /* noop */
+        }
+      };
+      r.domElement.addEventListener('webglcontextlost', onContextLost);
+      r.domElement.addEventListener('webglcontextrestored', onContextRestored);
+    } catch (err) {
+      console.error('[SceneShell] recreateRenderer failed:', err);
+      this.renderer = null;
+    }
+  }
+
   public dispose(): void {
     if (this.windowResizeHandler && typeof window !== 'undefined') {
       window.removeEventListener('resize', this.windowResizeHandler);
       window.removeEventListener('orientationchange', this.windowResizeHandler);
       this.windowResizeHandler = null;
+    }
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
+    if (this.pageshowHandler && typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', this.pageshowHandler);
+      this.pageshowHandler = null;
+    }
+    if (this.focusHandler && typeof window !== 'undefined') {
+      window.removeEventListener('focus', this.focusHandler);
+      this.focusHandler = null;
     }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
