@@ -38,6 +38,12 @@ import { addItem, canFitItems, countItem, dropItemFromSlot, getItemDef, logEvent
 import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests';
 import { buyFromShop, sellToShop } from './shop';
 import { createInitialGameState } from './state';
+import {
+  fullRestorePlayer,
+  setSkillLevelExact,
+  spawnItemInInventory,
+  teleportPlayerTo
+} from './devSandbox';
 import { stepRunEnergy } from './runEnergy';
 import {
   CharacterAppearance,
@@ -48,6 +54,7 @@ import {
   HairStyle,
   HeadgearStyle,
   RngFn,
+  SkillId,
   SpellId
 } from './types';
 
@@ -626,6 +633,35 @@ export class GameEngine {
 
   openDialogue(npcId: string, nodeId?: string) {
     return getDialogueView(this.state, npcId, nodeId);
+  }
+
+  // --- Tester Sandbox helpers (unlocked via ?dev=eldoria2393) ---
+
+  /** Adds an item (and quantity) to the inventory. */
+  spawnItem(itemId: string, quantity = 1) {
+    const res = spawnItemInInventory(this.state, itemId, quantity);
+    if (res.ok) this.emit();
+    return res;
+  }
+
+  /** Sets a combat/gathering/artisan skill to an exact level 1–99. */
+  setSkillLevel(skillId: SkillId, level: number) {
+    const res = setSkillLevelExact(this.state, skillId, level);
+    if (res.ok) this.emit();
+    return res;
+  }
+
+  /** Teleports the player to a Tester Sandbox destination (Oakhaven / Road / Dawnport). */
+  teleportTo(teleportId: string) {
+    const res = teleportPlayerTo(this.state, teleportId);
+    if (res.ok) this.emit();
+    return res;
+  }
+
+  /** Full restore: HP to max, Run Energy to full, cooldowns cleared. */
+  restoreFull() {
+    fullRestorePlayer(this.state);
+    this.emit();
   }
 
   chooseDialogue(npcId: string, nodeId: string, choiceId: string) {
