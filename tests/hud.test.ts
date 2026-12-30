@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/engine/game';
 import { addItem, countItem, findItemSlot } from '../src/engine/items';
-import { SAVE_KEY, createMemoryStorage } from '../src/engine/persistence';
+import { createMemoryStorage } from '../src/engine/persistence';
 import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/orientation';
 import { HudController } from '../src/ui/HudController';
 
