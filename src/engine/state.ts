@@ -83,6 +83,7 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
     skills,
     skillBoosts: createEmptySkillBoosts(),
     currentHp: skills.hitpoints.level,
+    runEnergy: 100,
     eatCooldownTicks: 0,
     potionCooldownTicks: 0,
     combatStyle: 'accurate',

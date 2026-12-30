@@ -38,6 +38,7 @@ import { addItem, canFitItems, countItem, dropItemFromSlot, getItemDef, logEvent
 import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests';
 import { buyFromShop, sellToShop } from './shop';
 import { createInitialGameState } from './state';
+import { stepRunEnergy } from './runEnergy';
 import {
   CharacterAppearance,
   CombatStyle,
@@ -88,6 +89,15 @@ export class GameEngine {
    * position-blind callers see no behaviour change.
    */
   private enemyPositions = new Map<string, { x: number; y: number; z: number }>();
+
+  /**
+   * Last tracked player position (x/z) used to detect locomotion per tick so
+   * Run Energy can drain while running and regenerate while walking/standing.
+   * Initialized on the first tick; teleports are detected by a large distance
+   * jump and skip the economy change.
+   */
+  private lastTrackedPlayerX = Number.NaN;
+  private lastTrackedPlayerZ = Number.NaN;
 
   constructor(initialState?: GameState, rng: RngFn = Math.random) {
     this.state = initialState ?? createInitialGameState();
@@ -153,6 +163,7 @@ export class GameEngine {
       }
       // Aggroed/chasing enemies keep attacking on their own tick timer even while player flees
       stepChasingEnemiesTick(this.state, this.rng);
+      this.stepRunEnergyForTick();
       if (this.state.groundLoot.length > 0) {
         this.state.groundLoot = this.state.groundLoot.filter(
           (item) => this.state.tickCount - item.spawnedAtTick < GROUND_LOOT_DESPAWN_TICKS
@@ -186,6 +197,23 @@ export class GameEngine {
     if (task.kind === 'idle') return 0;
     if (task.ticksRequired <= 0) return 0;
     return Math.max(0, Math.min(1, task.ticksElapsed / task.ticksRequired));
+  }
+
+  private stepRunEnergyForTick(): void {
+    const state = this.state;
+    if (Number.isNaN(this.lastTrackedPlayerX)) {
+      // Prime on the first tick; no movement is assumed yet.
+      this.lastTrackedPlayerX = state.playerX;
+      this.lastTrackedPlayerZ = state.playerZ;
+      return;
+    }
+    const movedDistance = Math.hypot(
+      state.playerX - this.lastTrackedPlayerX,
+      state.playerZ - this.lastTrackedPlayerZ
+    );
+    this.lastTrackedPlayerX = state.playerX;
+    this.lastTrackedPlayerZ = state.playerZ;
+    stepRunEnergy(state, movedDistance);
   }
 
   startCombat(enemyId: string, spawnId?: string) {

@@ -94,6 +94,7 @@ export interface SavePayloadV1 {
   skills: GameState['skills'];
   skillBoosts?: SkillBoostsMap;
   currentHp: number;
+  runEnergy?: number;
   combatStyle: CombatStyle;
   selectedSpell: SpellId;
   autoRetaliate?: boolean;
@@ -196,6 +197,7 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     skills: structuredClone(state.skills),
     skillBoosts: structuredClone(state.skillBoosts),
     currentHp: state.currentHp,
+    runEnergy: state.runEnergy,
     combatStyle: state.combatStyle,
     selectedSpell: state.selectedSpell,
     autoRetaliate: state.autoRetaliate,
@@ -608,6 +610,10 @@ function buildStateFromPayload(p: SavePayloadV1): GameState {
   fresh.skills = p.skills;
   fresh.skillBoosts = p.skillBoosts ?? createEmptySkillBoosts();
   fresh.currentHp = p.currentHp;
+  fresh.runEnergy =
+    typeof p.runEnergy === 'number' && Number.isFinite(p.runEnergy)
+      ? Math.min(100, Math.max(0, p.runEnergy))
+      : 100;
   fresh.combatStyle = p.combatStyle;
   fresh.selectedSpell = p.selectedSpell;
   fresh.autoRetaliate = p.autoRetaliate ?? true;
