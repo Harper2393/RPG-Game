@@ -331,7 +331,10 @@ export function validateSaveData(raw: unknown):
       ) {
         return { ok: false, error: `Invalid bank slot at index ${i}.` };
       }
-      bank.push({ itemId: slot.itemId, quantity: Math.floor(slot.quantity) });
+      const q = Math.floor(slot.quantity);
+      const existing = bank.find((b) => b.itemId === slot.itemId);
+      if (existing) existing.quantity += q;
+      else bank.push({ itemId: slot.itemId, quantity: q });
     }
   }
 

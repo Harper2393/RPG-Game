@@ -281,27 +281,22 @@ export class GameEngine {
     if (!def) {
       return { ok: false, reason: `Unknown item: ${itemId}` };
     }
-    const qty = Math.floor(quantity);
-    if (!Number.isFinite(qty) || qty <= 0) {
+    const requested = Math.floor(quantity);
+    if (!Number.isFinite(requested) || requested <= 0) {
       return { ok: false, reason: 'Quantity must be a positive integer.' };
     }
     const have = countItem(state.inventory, itemId);
-    if (have < qty) {
+    const qty = Math.min(requested, have);
+    if (qty <= 0) {
       return { ok: false, reason: `Not enough ${def.name} in inventory.` };
     }
 
     removeItem(state.inventory, itemId, qty);
-    if (def.stackable) {
-      const idx = state.bank.findIndex((slot) => slot.itemId === itemId);
-      if (idx !== -1) {
-        state.bank[idx].quantity += qty;
-      } else {
-        state.bank.push({ itemId, quantity: qty });
-      }
+    const idx = state.bank.findIndex((slot) => slot.itemId === itemId);
+    if (idx !== -1) {
+      state.bank[idx].quantity += qty;
     } else {
-      for (let i = 0; i < qty; i++) {
-        state.bank.push({ itemId, quantity: 1 });
-      }
+      state.bank.push({ itemId, quantity: qty });
     }
     logEvent(state, 'bank', `Deposited ${qty}x ${def.name}.`);
     this.emit();
@@ -314,12 +309,16 @@ export class GameEngine {
     if (!def) {
       return { ok: false, reason: `Unknown item: ${itemId}` };
     }
-    const qty = Math.floor(quantity);
-    if (!Number.isFinite(qty) || qty <= 0) {
+    const requested = Math.floor(quantity);
+    if (!Number.isFinite(requested) || requested <= 0) {
       return { ok: false, reason: 'Quantity must be a positive integer.' };
     }
     const idx = state.bank.findIndex((slot) => slot.itemId === itemId);
-    if (idx === -1 || state.bank[idx].quantity < qty) {
+    if (idx === -1) {
+      return { ok: false, reason: `Not enough ${def.name} in bank.` };
+    }
+    const qty = Math.min(requested, state.bank[idx].quantity);
+    if (qty <= 0) {
       return { ok: false, reason: `Not enough ${def.name} in bank.` };
     }
     if (!canFitItems(state.inventory, [{ itemId, quantity: qty }])) {
@@ -346,19 +345,12 @@ export class GameEngine {
     for (const itemId of itemIds) {
       const qty = countItem(state.inventory, itemId);
       if (qty <= 0) continue;
-      const def = getItemDef(itemId);
       removeItem(state.inventory, itemId, qty);
-      if (def?.stackable) {
-        const idx = state.bank.findIndex((slot) => slot.itemId === itemId);
-        if (idx !== -1) {
-          state.bank[idx].quantity += qty;
-        } else {
-          state.bank.push({ itemId, quantity: qty });
-        }
+      const idx = state.bank.findIndex((slot) => slot.itemId === itemId);
+      if (idx !== -1) {
+        state.bank[idx].quantity += qty;
       } else {
-        for (let i = 0; i < qty; i++) {
-          state.bank.push({ itemId, quantity: 1 });
-        }
+        state.bank.push({ itemId, quantity: qty });
       }
       deposited += qty;
     }
