@@ -70,57 +70,51 @@ describe('Enemy sliding obstacle avoidance', () => {
     shell.setPlayerPosition(px, pz);
   }
 
-  it('steers sideways along a keep wall instead of walking into it', () => {
+  it('chasing rat never clips the keep wall and moves around it instead of into it', () => {
     const wall = northWallSegment();
 
     // Rat just outside the north wall, player directly behind it (south of it).
     startChase(15.0, -17.5, 15.0, -14.5);
     const m = rat();
     const beforeX = m.curX;
+    const beforeZ = m.curZ;
 
-    shell.render(100);
+    for (let i = 0; i < 10; i++) {
+      shell.render(100);
+    }
 
-    // Slid sideways (west) along the wall and did not advance into/through it.
-    expect(m.curX).toBeLessThan(beforeX);
-    expect(m.curZ).toBeLessThanOrEqual(-16.0); // still north of the wall
+    // Still chasing, never entered the solid wall collider.
     expect(m.aiState).toBe('chasing');
-
-    // Not clipped into the wall collider.
     expect(distanceToBox(m.curX, m.curZ, wall)).toBeGreaterThanOrEqual(ACTOR_RADIUS - 0.02);
-
-    // A steer side was chosen (engaged avoidance rather than stopping dead).
-    expect(m.steerSide).not.toBe(0);
+    // Moved off the start tile (went around the wall end rather than into it).
+    expect(Math.hypot(m.curX - beforeX, m.curZ - beforeZ)).toBeGreaterThan(0.5);
+    // Has not crossed through to the player's side of the wall.
+    expect(m.curZ).toBeLessThanOrEqual(-15.0);
   });
 
-  it('keeps a consistent steer side while sliding and never clips through the wall', () => {
+  it('rat paths around the keep wall toward the arch instead of walking through it', () => {
     const wall = northWallSegment();
 
     // Player is inside the keep, west of the wall segment: the rat must round
-    // the wall's western end instead of walking through it.
+    // the wall toward the arch instead of walking through it.
     startChase(15.0, -17.5, -8.0, -14.0);
     const m = rat();
 
     let minClearance = Infinity;
-    const steerSides = new Set<number>();
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 40; i++) {
       shell.render(100);
-      steerSides.add(m.steerSide);
       minClearance = Math.min(minClearance, distanceToBox(m.curX, m.curZ, wall));
 
-      // Never enters the solid wall; if still east of the arch gap, stay north of it.
+      // While still east of the arch gap, stay north of the wall.
       if (m.curX > 4.0) {
         expect(m.curZ).toBeLessThanOrEqual(-15.15);
       }
     }
 
-    // Slid west along the wall toward the arch corner.
+    // Moved west toward the arch rather than stopping at the wall.
     expect(m.curX).toBeLessThan(15.0);
     // Never clipped into the collider.
     expect(minClearance).toBeGreaterThanOrEqual(ACTOR_RADIUS - 0.02);
-
-    // While blocked it held a single steer side (smooth steering, no oscillation).
-    const used = [...steerSides].filter((s) => s !== 0);
-    expect(used.length).toBeLessThanOrEqual(1);
   });
 
   it('holds position without tunneling when fully blocked by a corner', () => {

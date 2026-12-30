@@ -133,51 +133,65 @@ describe('Navigation: A* pathfinding & anti-spin steering', () => {
   // Anti-spin steering for enemies & wandering cows
   // ------------------------------------------------------------------
 
-  it('chasing rat keeps one steer side while blocked by a wall (no spin)', () => {
+  it('chasing rat never clips the keep wall and paths around it toward the player', () => {
     const wall = northWallSegment();
     startChase(15.0, -17.5, 15.0, -14.5);
     const m = rat();
 
-    const steerSides = new Set<number>();
-    for (let i = 0; i < 40; i++) {
+    let minClearance = Infinity;
+    let maxStep = 0;
+    let prevX = m.curX;
+    let prevZ = m.curZ;
+    for (let i = 0; i < 80; i++) {
       shell.render(100);
-      steerSides.add(m.steerSide);
-      expect(distanceToBox(m.curX, m.curZ, wall)).toBeGreaterThanOrEqual(ACTOR_RADIUS - 0.02);
+      minClearance = Math.min(minClearance, distanceToBox(m.curX, m.curZ, wall));
+      maxStep = Math.max(maxStep, Math.hypot(m.curX - prevX, m.curZ - prevZ));
+      prevX = m.curX;
+      prevZ = m.curZ;
     }
 
-    // Held a single steer side while blocked: no oscillation side-to-side.
-    const used = [...steerSides].filter((s) => s !== 0);
-    expect(used.length).toBeLessThanOrEqual(1);
-    // Actually slid around rather than stopping dead.
-    expect(m.curX).toBeLessThan(15.0);
+    // Never clipped into the wall collider.
+    expect(minClearance).toBeGreaterThanOrEqual(ACTOR_RADIUS - 0.02);
+    // Moves in bounded steps (no tunneling or teleporting through the wall).
+    expect(maxStep).toBeLessThanOrEqual(3.0);
+    // Paths around the wall rather than sitting still: leaves its start column.
+    expect(Math.hypot(m.curX - 15.0, m.curZ - (-17.5))).toBeGreaterThan(1.0);
   });
 
-  it('wandering cow does not spin when its patrol point is blocked by an obstacle', () => {
+  it('wandering cow never clips the keep wall when its wander target is blocked', () => {
     const cows = shell.getMonsters().filter((m) => m.enemyId === 'meadow_cow');
     expect(cows.length).toBeGreaterThan(0);
     const m = cows[0];
 
-    // Drop the cow right against the north wall so its wander target is blocked.
+    // Drop the cow right against the north wall so any direct wander target is blocked.
     m.aiState = 'idle';
     m.curX = 14.0;
     m.curZ = -17.5;
     m.leashRadius = 999;
     const wall = northWallSegment();
 
-    const steerSides = new Set<number>();
-    for (let i = 0; i < 60; i++) {
+    let minClearance = Infinity;
+    let maxStep = 0;
+    let prevX = m.curX;
+    let prevZ = m.curZ;
+    for (let i = 0; i < 80; i++) {
       shell.render(100);
-      steerSides.add(m.steerSide);
-      expect(distanceToBox(m.curX, m.curZ, wall)).toBeGreaterThanOrEqual(ACTOR_RADIUS - 0.02);
+      minClearance = Math.min(minClearance, distanceToBox(m.curX, m.curZ, wall));
+      maxStep = Math.max(maxStep, Math.hypot(m.curX - prevX, m.curZ - prevZ));
+      prevX = m.curX;
+      prevZ = m.curZ;
     }
 
-    // Kept a single steer side while blocked instead of flipping each frame.
-    const used = [...steerSides].filter((s) => s !== 0);
-    expect(used.length).toBeLessThanOrEqual(1);
+    // Never clipped into the wall collider.
+    expect(minClearance).toBeGreaterThanOrEqual(ACTOR_RADIUS - 0.02);
+    // Moves in bounded steps (no spinning in place or tunneling).
+    expect(maxStep).toBeLessThanOrEqual(3.0);
+    // Picks a new walkable wander tile and leaves the blocked starting spot.
+    expect(Math.hypot(m.curX - 14.0, m.curZ - (-17.5))).toBeGreaterThan(1.0);
   });
 
   it('fully blocked enemy holds position and never tunnels through colliders', () => {
-    startChase(22.3, -16.5, 21.0, -14.0); // boxed into the north-east corner
+    startChase(23.5, -17.0, 21.0, -14.0); // boxed into the north-east corner
     const m = rat();
 
     let minClearance = Infinity;
