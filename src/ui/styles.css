@@ -2318,3 +2318,13 @@ button.btn-block {
   }
 }
 
+
+/* Loading screen */
+.loading-screen { position: fixed; inset: 0; width: 100dvw; height: 100dvh; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, #2c2219 0%, #120d09 100%); color: #f3e7c9; font-family: Georgia, 'Times New Roman', serif; z-index: 99999; transition: opacity 400ms ease; }
+.loading-screen.is-hidden { opacity: 0; pointer-events: none; }
+.loading-inner { text-align: center; width: min(80vw, 420px); }
+.loading-title { margin: 0 0 24px; font-size: clamp(1.4rem, 4vw, 2.2rem); letter-spacing: 0.08em; color: #fde047; text-shadow: 0 2px 12px rgba(0,0,0,0.6); }
+.loading-bar { height: 8px; border-radius: 999px; background: rgba(201,154,73,0.2); overflow: hidden; border: 1px solid rgba(201,154,73,0.4); }
+.loading-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #c99a49, #fde047); animation: loading-progress 2.4s ease-in-out infinite; }
+@keyframes loading-progress { 0% { width: 0%; } 50% { width: 70%; } 100% { width: 100%; } }
+.loading-tip { margin-top: 18px; font-size: 0.95rem; color: #d8c9b4; font-style: italic; min-height: 1.4em; }

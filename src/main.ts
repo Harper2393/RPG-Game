@@ -160,6 +160,7 @@ function bootstrap(): void {
     options: { recoveredFromError?: boolean } = {}
   ): void {
     removeCharacterOverlay();
+    document.getElementById('loading-screen')?.remove();
 
     const engine = new GameEngine(initialState);
 
@@ -444,6 +445,33 @@ function bootstrap(): void {
   }
 
   renderCharacterSelect(slots, migratedFromLegacy);
+
+  // Rotate medieval loading tips while the overlay is visible.
+  const loadingTips = [
+    'Sharpening blades...',
+    'Charting the roads to Dawnport...',
+    'Stocking the Oakhaven Bank...',
+    'Polishing the Keep\'s armor...',
+    'Warming the tavern hearth...'
+  ];
+  const tipEl = document.getElementById('loading-tip');
+  let tipIndex = 0;
+  const tipTimer = window.setInterval(() => {
+    tipIndex = (tipIndex + 1) % loadingTips.length;
+    if (tipEl) tipEl.textContent = loadingTips[tipIndex];
+  }, 1600);
+
+  // Fade out and remove the loading overlay once initial state is ready.
+  const loadingScreen = document.getElementById('loading-screen');
+  if (loadingScreen) {
+    window.setTimeout(() => {
+      loadingScreen.classList.add('is-hidden');
+      window.setTimeout(() => {
+        loadingScreen.remove();
+        window.clearInterval(tipTimer);
+      }, 420);
+    }, 250);
+  }
 }
 
 bootstrap();

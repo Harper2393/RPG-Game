@@ -28,6 +28,15 @@
   </head>
   <body>
     <div id="app"></div>
+    <div id="loading-screen" class="loading-screen" role="status" aria-live="polite" aria-label="Loading Eldoria">
+      <div class="loading-inner">
+        <h1 class="loading-title">Eldoria: Keep of Oakhaven</h1>
+        <div class="loading-bar" aria-hidden="true">
+          <div class="loading-bar-fill"></div>
+        </div>
+        <p class="loading-tip" id="loading-tip">Sharpening blades...</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
