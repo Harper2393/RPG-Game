@@ -13,8 +13,12 @@ import type { ProceduralTextureLibrary } from '../src/renderer/ProceduralTexture
 import type { SceneInteraction } from '../src/renderer/SceneShell';
 import {
   buildEcosystemClusters,
+  createOreMaterial,
+  createOreMaterials,
   ECOSYSTEM_ZONES,
+  ORE_VEIN_COLORS,
   ORE_VEIN_DEFS,
+  ORE_VEIN_NAMES,
   ORE_VEIN_TYPES,
   type EcosystemClusterContext,
 } from '../src/world/ecosystemClusters';
@@ -98,7 +102,37 @@ describe('Phase 2 ecosystem clusters — data & placement', () => {
     expect(ORE_VEIN_DEFS.coal.xp).toBe(50);
   });
 
-  it('keeps Oakhaven starter ore to Copper/Tin and gives Dawnport a grouped four-ore crag', () => {
+  it('exposes the canonical ore colors, names and a distinct per-ore material factory', () => {
+    expect(ORE_VEIN_COLORS).toEqual({
+      copper: '#b45309',
+      tin: '#f8fafc',
+      iron: '#9a3412',
+      coal: '#0b0b0f'
+    });
+    expect(ORE_VEIN_NAMES).toEqual({
+      copper: 'Copper Vein',
+      tin: 'Tin Vein',
+      iron: 'Iron Vein',
+      coal: 'Coal Vein'
+    });
+    for (const type of ORE_VEIN_TYPES) {
+      expect(ORE_VEIN_DEFS[type].color).toBe(ORE_VEIN_COLORS[type]);
+      expect(ORE_VEIN_DEFS[type].name).toBe(ORE_VEIN_NAMES[type]);
+    }
+
+    const materials = ORE_VEIN_TYPES.map((type) => createOreMaterial(type));
+    const hexes = materials.map((material) => `#${material.color.getHexString()}`);
+    expect(hexes).toEqual(ORE_VEIN_TYPES.map((type) => ORE_VEIN_COLORS[type]));
+    expect(new Set(hexes).size).toBe(ORE_VEIN_TYPES.length);
+
+    const record = createOreMaterials();
+    for (const type of ORE_VEIN_TYPES) {
+      expect(record[type].color.getHexString()).toBe(ORE_VEIN_COLORS[type].slice(1));
+    }
+    expect(new Set(Object.values(record)).size).toBe(ORE_VEIN_TYPES.length);
+  });
+
+  it('keeps Oakhaven starter ore to Copper/Tin and moves Iron/Coal to a separate West quarry', () => {
     const oakhavenZones = ECOSYSTEM_ZONES.filter((zone) => zone.region === 'oakhaven');
     expect(oakhavenZones.length).toBeGreaterThan(0);
     for (const zone of oakhavenZones) {
@@ -107,9 +141,31 @@ describe('Phase 2 ecosystem clusters — data & placement', () => {
       }
     }
 
+    // The inner Dawnport coastal crag is Copper/Tin only.
     const quarry = ECOSYSTEM_ZONES.find((zone) => zone.id === 'dawnport_coastal_quarry');
     expect(quarry).toBeDefined();
-    expect(quarry!.oreVeins.map((vein) => vein.type).sort()).toEqual(['coal', 'copper', 'iron', 'tin']);
+    expect(quarry!.oreVeins.map((vein) => vein.type).sort()).toEqual(['copper', 'tin']);
+    expect(quarry!.oreVeins.some((vein) => vein.type === 'iron' || vein.type === 'coal')).toBe(false);
+
+    // The grouped higher-tier ore lives in a separate West quarry strictly
+    // outside Dawnport's 2x land box (x ∈ [44,160], z ∈ [-64,76]).
+    const westQuarry = ECOSYSTEM_ZONES.find((zone) => zone.id === 'west_rocky_quarry');
+    expect(westQuarry).toBeDefined();
+    expect(westQuarry!.oreVeins.map((vein) => vein.type).sort()).toEqual(['coal', 'iron']);
+    const ironVein = westQuarry!.oreVeins.find((vein) => vein.type === 'iron')!;
+    expect(ironVein.x).toBe(0);
+    expect(ironVein.z).toBe(-66);
+    for (const vein of westQuarry!.oreVeins) {
+      const outsideDawnport = vein.x < 44 || vein.x > 160 || vein.z < -64 || vein.z > 76;
+      expect(outsideDawnport, `${vein.type} must sit outside the Dawnport 2x footprint`).toBe(true);
+      expect(Math.hypot(vein.x, vein.z + 66)).toBeLessThan(12);
+    }
+
+    // Every higher-tier ecosystem ore is confined to that single West quarry.
+    const higherTierZones = ECOSYSTEM_ZONES.filter((zone) =>
+      zone.oreVeins.some((vein) => vein.type === 'iron' || vein.type === 'coal')
+    );
+    expect(higherTierZones.map((zone) => zone.id)).toEqual(['west_rocky_quarry']);
 
     // All six new ore veins use Axis-aligned WorldCollision boxes (no circles).
     const oreBoxes = ECOSYSTEM_ZONES.flatMap((zone) =>
@@ -148,9 +204,14 @@ describe('Phase 2 ecosystem clusters — data & placement', () => {
     expect(starter.boulderCount).toBe(0);
 
     const quarryManifest = manifest.zones.find((zone) => zone.id === 'dawnport_coastal_quarry')!;
-    expect(quarryManifest.oreVeinCount).toBe(4);
+    expect(quarryManifest.oreVeinCount).toBe(2);
     expect(quarryManifest.treeCount).toBe(0);
     expect(quarryManifest.boulderCount).toBe(4);
+
+    const westManifest = manifest.zones.find((zone) => zone.id === 'west_rocky_quarry')!;
+    expect(westManifest.oreVeinCount).toBe(2);
+    expect(westManifest.treeCount).toBe(0);
+    expect(westManifest.boulderCount).toBe(4);
 
     // Every ore vein is registered through the gathering interaction path.
     const oreInteractions = interactions.filter((entry) => /_rock$/.test(entry.id ?? ''));
@@ -176,6 +237,7 @@ describe('Phase 2 ecosystem clusters — data & placement', () => {
       expect(entry.levelReq).toBe(def.levelReq);
       expect(entry.xp).toBe(def.xp);
       expect(entry.color).toBe(def.color);
+      expect(entry.color).toBe(ORE_VEIN_COLORS[entry.type]);
       expect(entry.nodeId).toBe(def.nodeId);
     }
   });
@@ -219,12 +281,10 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
       expect(starterTin.halfD).toBeCloseTo(1.05);
     }
 
-    // Grouped Dawnport crag: one Copper, Tin, Iron and Coal vein in one crag.
+    // Inner Dawnport crag: Copper/Tin only (Iron/Coal moved to the West quarry).
     const expectedQuarry: Array<{ type: 'copper' | 'tin' | 'iron' | 'coal'; x: number; z: number }> = [
       { type: 'copper', x: 149.5, z: 53.5 },
-      { type: 'tin', x: 154.0, z: 54.0 },
-      { type: 'iron', x: 152.0, z: 56.5 },
-      { type: 'coal', x: 152.0, z: 51.0 }
+      { type: 'tin', x: 154.0, z: 54.0 }
     ];
     for (const expected of expectedQuarry) {
       const vein = colliders.find(
@@ -234,6 +294,27 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
           c.id === `dawnport_coastal_quarry_${expected.type}_rock`
       );
       expect(vein, `missing Dawnport ${expected.type} vein`).toBeDefined();
+      if (vein?.kind === 'box') {
+        expect(vein.cx).toBeCloseTo(expected.x);
+        expect(vein.cz).toBeCloseTo(expected.z);
+        expect(vein.halfW).toBeCloseTo(1.15);
+        expect(vein.halfD).toBeCloseTo(1.15);
+      }
+    }
+
+    // The West Outskirts Iron/Coal crag sits around (0, -66), outside Dawnport.
+    const expectedWestQuarry: Array<{ type: 'copper' | 'tin' | 'iron' | 'coal'; x: number; z: number }> = [
+      { type: 'iron', x: 0, z: -66 },
+      { type: 'coal', x: 0, z: -69.5 }
+    ];
+    for (const expected of expectedWestQuarry) {
+      const vein = colliders.find(
+        (c) =>
+          c.tag === 'ore_rock' &&
+          c.kind === 'box' &&
+          c.id === `west_rocky_quarry_${expected.type}_rock`
+      );
+      expect(vein, `missing West ${expected.type} vein`).toBeDefined();
       if (vein?.kind === 'box') {
         expect(vein.cx).toBeCloseTo(expected.x);
         expect(vein.cz).toBeCloseTo(expected.z);
@@ -256,7 +337,11 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     // All six new ore boxes are separated (no overlapping collision volumes).
     const newOreBoxes = colliders.filter(isBoxOre).filter((c) => {
       const id = c.id ?? '';
-      return id.startsWith('oakhaven_starter_grove_') || id.startsWith('dawnport_coastal_quarry_');
+      return (
+        id.startsWith('oakhaven_starter_grove_') ||
+        id.startsWith('dawnport_coastal_quarry_') ||
+        id.startsWith('west_rocky_quarry_')
+      );
     });
     expect(newOreBoxes).toHaveLength(6);
     for (let i = 0; i < newOreBoxes.length; i++) {
@@ -269,7 +354,7 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     }
   });
 
-  it('keeps Iron/Coal out of the keep and King\'s Road corridor while retaining the grouped quarry', () => {
+  it('keeps Iron/Coal out of the keep and King\'s Road corridor while retaining the West quarry', () => {
     const colliders = shell.getColliders();
     const ores = colliders.filter((c) => c.tag === 'ore_rock' || c.tag === 'ore');
     const center = (c: (typeof colliders)[number]) => ({
@@ -289,24 +374,44 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
       const { x, z } = center(c);
       return x > 24 && x < 82 && z > -20 && z < 26;
     };
+    // The expanded Dawnport land footprint (2x) plus its east pier deck.
+    const inDawnportFootprint = (c: (typeof colliders)[number]) => {
+      const { x, z } = center(c);
+      return (
+        (x >= 44 && x <= 160 && z >= -64 && z <= 76) ||
+        (x >= 150 && x <= 170 && z >= 0 && z <= 12)
+      );
+    };
+    const outsideDawnportFootprint = (c: (typeof colliders)[number]) => !inDawnportFootprint(c);
 
     expect(ores.filter((c) => inKeep(c) && isHighTier(c))).toHaveLength(0);
     expect(ores.filter((c) => onKingsRoad(c) && isHighTier(c))).toHaveLength(0);
+    expect(ores.filter((c) => inDawnportFootprint(c) && isHighTier(c))).toHaveLength(0);
 
-    // The grouped higher-tier quarry lives outside the corridor and keeps Iron/Coal.
+    // The inner Dawnport crag is Copper/Tin only.
+    const dawnportOres = ores.filter((c) => (c.id ?? '').startsWith('dawnport_coastal_quarry_'));
+    expect(dawnportOres).toHaveLength(2);
+    const dawnportIds = dawnportOres.map((c) => c.id ?? '');
+    expect(dawnportIds.some((id) => id.endsWith('_copper_rock'))).toBe(true);
+    expect(dawnportIds.some((id) => id.endsWith('_tin_rock'))).toBe(true);
+    expect(dawnportIds.some((id) => id.endsWith('_iron_rock') || id.endsWith('_coal_rock'))).toBe(false);
+
+    // The grouped Iron/Coal quarry lives outside Dawnport and the starter corridor.
     const quarryIron = colliders.find(
-      (c) => c.tag === 'ore_rock' && c.kind === 'box' && c.id === 'dawnport_coastal_quarry_iron_rock'
+      (c) => c.tag === 'ore_rock' && c.kind === 'box' && c.id === 'west_rocky_quarry_iron_rock'
     );
     const quarryCoal = colliders.find(
-      (c) => c.tag === 'ore_rock' && c.kind === 'box' && c.id === 'dawnport_coastal_quarry_coal_rock'
+      (c) => c.tag === 'ore_rock' && c.kind === 'box' && c.id === 'west_rocky_quarry_coal_rock'
     );
     expect(quarryIron).toBeDefined();
     expect(quarryCoal).toBeDefined();
+    expect(quarryIron && outsideDawnportFootprint(quarryIron)).toBe(true);
+    expect(quarryCoal && outsideDawnportFootprint(quarryCoal)).toBe(true);
     expect(quarryIron && onKingsRoad(quarryIron)).toBe(false);
     expect(quarryCoal && onKingsRoad(quarryCoal)).toBe(false);
   });
 
-  it('places starter tree clusters/oak grove and the Dawnport quarry crag boulders', () => {
+  it('places starter tree clusters/oak grove and the Dawnport/West quarry crag boulders', () => {
     const colliders = shell.getColliders();
     const starterTrees = colliders.filter(
       (c) => c.tag === 'tree' && (c.id ?? '').startsWith('oakhaven_starter_grove_')
@@ -323,6 +428,11 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
       (c) => c.tag === 'boulder' && (c.id ?? '').startsWith('dawnport_coastal_quarry_boulder_')
     );
     expect(quarryBoulders).toHaveLength(4);
+
+    const westBoulders = colliders.filter(
+      (c) => c.tag === 'boulder' && (c.id ?? '').startsWith('west_rocky_quarry_boulder_')
+    );
+    expect(westBoulders).toHaveLength(4);
   });
 
   it('rebakes the NavGrid after cluster registration so quarry veins block navigation', () => {
@@ -336,7 +446,9 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     expect(navGrid.isWalkable(16.2, 9.6)).toBe(false);
     expect(navGrid.isWalkable(18.2, 11.8)).toBe(false);
     expect(navGrid.isWalkable(149.5, 53.5)).toBe(false);
-    expect(navGrid.isWalkable(152.0, 56.5)).toBe(false);
+    expect(navGrid.isWalkable(154.0, 54.0)).toBe(false);
+    expect(navGrid.isWalkable(0, -66)).toBe(false);
+    expect(navGrid.isWalkable(0, -69.5)).toBe(false);
 
     // A short-world route survives the new groves and stays walkable.
     const path = navGrid.findPath(8, 8, 40, 20);
@@ -352,6 +464,15 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     expect(quarryApproach).not.toBeNull();
     expect(quarryApproach!.length).toBeGreaterThan(2);
     for (const waypoint of quarryApproach!) {
+      expect(navGrid.isWalkable(waypoint.x, waypoint.z)).toBe(true);
+    }
+
+    // The West Iron/Coal crag is baked into the same grid too: its approach
+    // route stays clear of both veins and the surrounding crag boulders.
+    const westApproach = navGrid.findPath(8, -58, -8, -74);
+    expect(westApproach).not.toBeNull();
+    expect(westApproach!.length).toBeGreaterThan(2);
+    for (const waypoint of westApproach!) {
       expect(navGrid.isWalkable(waypoint.x, waypoint.z)).toBe(true);
     }
 
