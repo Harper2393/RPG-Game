@@ -17,9 +17,11 @@ import { GameEngine } from '../engine/game';
 import { createInitialGameState } from '../engine/state';
 import {
   countItem,
+  formatWeightKg,
   getItemDef,
   getItemExamineLine,
-  getPrimaryItemAction
+  getPrimaryItemAction,
+  getWeightSummary
 } from '../engine/items';
 import {
   deleteCharacterSlot,
@@ -1684,7 +1686,24 @@ export class HudController {
     this.renderEventLog(true);
   }
 
+  private getRunOrbValue(): string {
+    if (!this.isRunEnabled) return 'WLK';
+    const energy = this.engine.state.runEnergy;
+    if (!Number.isFinite(energy) || energy <= 0) return 'WLK';
+    return `${Math.max(1, Math.round(energy))}%`;
+  }
+
+  /** Auto-drop to walking once Run Energy is exhausted so the player can regen. */
+  private syncRunEnergyState(): void {
+    const energy = this.engine.state.runEnergy;
+    if (this.isRunEnabled && Number.isFinite(energy) && energy <= 0) {
+      this.isRunEnabled = false;
+      this.onRunToggle?.(false);
+    }
+  }
+
   private renderTopLeftOrbs(force = false): void {
+    this.syncRunEnergyState();
     const state = this.engine.state;
     const combatLevel = calculateCombatLevel(state.skills);
     const maxHp = Math.max(1, state.skills.hitpoints.level);
@@ -1710,7 +1729,7 @@ export class HudController {
 
           <button type="button" class="osrs-orb run-orb ${this.isRunEnabled ? 'is-active' : ''}" data-role="run-orb" data-action="toggle-run" aria-pressed="${this.isRunEnabled}" title="Toggle Run / Walk">
             <div class="orb-liquid run-liquid" style="height:100%"></div>
-            <span class="orb-value" data-role="run-val">${this.isRunEnabled ? '100%' : 'WLK'}</span>
+            <span class="orb-value" data-role="run-val">${this.getRunOrbValue()}</span>
             <span class="orb-tag">RN</span>
           </button>
 
@@ -1740,7 +1759,7 @@ export class HudController {
       rOrb.setAttribute('aria-pressed', String(this.isRunEnabled));
     }
     const rVal = this.topLeftEl.querySelector('[data-role="run-val"]');
-    if (rVal) rVal.textContent = this.isRunEnabled ? '100%' : 'WLK';
+    if (rVal) rVal.textContent = this.getRunOrbValue();
     const heroNameEl = this.topLeftEl.querySelector('[data-role="hero-name-val"]');
     if (heroNameEl) heroNameEl.textContent = state.playerName;
     const cmbVal = this.topLeftEl.querySelector('[data-role="combat-level-val"]');
@@ -1877,7 +1896,10 @@ export class HudController {
       const e = s.equipment[sl];
       return e ? `${e.itemId}x${e.quantity}` : '';
     }).join(',');
-    return `${open}:equip:${eqSig}`;
+    // Include total carried weight so the Equipment tab summary refreshes
+    // whenever inventory contents change, not just equipment swaps.
+    const weightKg = getWeightSummary(s.inventory, s.equipment).totalKg;
+    return `${open}:equip:${eqSig}:${weightKg.toFixed(2)}`;
   }
 
   private renderRightPanel(force = true): void {
@@ -2165,6 +2187,7 @@ export class HudController {
   private renderEquipmentTab(): void {
     const state = this.engine.state;
     const bonuses = getEquipmentBonuses(state.equipment);
+    const weights = getWeightSummary(state.inventory, state.equipment);
     const slotCards = EQUIPMENT_SLOTS.map((slot) => {
       const entry = state.equipment[slot];
       const def = entry ? getItemDef(entry.itemId) : undefined;
@@ -2185,6 +2208,15 @@ export class HudController {
     this.rightBodyEl.innerHTML = `
       <div data-panel="equipment">
         <button type="button" class="btn-primary char-create-open-btn" data-action="open-char-create">Customize Hero</button>
+        <div class="equipment-weight-summary" data-role="equipment-weight-summary">
+          <div class="equipment-weight-total">
+            <span class="equipment-weight-label">Total weight</span>
+            <strong data-role="equipment-weight">${formatWeightKg(weights.totalKg)}</strong>
+          </div>
+          <div class="equipment-weight-breakdown">
+            Carried ${formatWeightKg(weights.carriedKg)} · Worn ${formatWeightKg(weights.equippedKg)}
+          </div>
+        </div>
         <div class="equipment-grid">${slotCards}</div>
         <div class="bonuses-box">
           <div class="bonuses-heading">Combat Bonuses</div>

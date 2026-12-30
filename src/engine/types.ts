@@ -450,6 +450,7 @@ export interface GameState {
   skills: SkillsMap;
   skillBoosts: SkillBoostsMap;
   currentHp: number;
+  runEnergy: number;
   eatCooldownTicks: number;
   potionCooldownTicks: number;
   combatStyle: CombatStyle;
