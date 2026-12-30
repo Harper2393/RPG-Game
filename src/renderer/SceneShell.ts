@@ -40,6 +40,10 @@ import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
 import { TerrainEdgeBlender, sampleTerrainColorGrid, type TerrainEdgePatch } from './terrainEdges';
 import { buildDawnportExpansion, type GrassKeepout } from '../world/dawnportExpansion';
 import {
+  buildEcosystemClusters,
+  rebakeNavigationGrid
+} from '../world/ecosystemClusters';
+import {
   NavGrid,
   normalizeYawAngle,
   pickWanderTarget,
@@ -3609,8 +3613,9 @@ export class SceneShell {
     // Generously spaced starter Mining Outcrop along east side of Smithy Plaza (SE district)
     makeOreRock(16.2, 4.4, '#f59e0b', 'copper_rock', 'Copper Vein');
     makeOreRock(18.2, 6.8, '#e2e8f0', 'tin_rock', 'Tin Vein');
-    makeOreRock(16.2, 9.6, '#38bdf8', 'iron_rock', 'Iron Vein');
-    makeOreRock(18.2, 11.8, '#334155', 'coal_rock', 'Coal Seam');
+    // Oakhaven Keep is a starter area: no Iron or Coal veins here. The
+    // ecosystem populator places the starter Copper/Tin pair at the deeper
+    // alcove positions and all higher-tier ore in the Dawnport coastal quarry.
 
     // 7. Blacksmith Forge Pavilion (`smelt_bronze_bar`) + Torin's Armory Rack (`torins_armory`)
     const smithX = 11.6;
@@ -5297,9 +5302,8 @@ export class SceneShell {
       }
     });
 
-    // Bake the unified NavGrid once every building, fence, tree, rock, water
-    // probe and Dawnport expansion prop has registered its collision. This runs
-    // after buildDawnportExpansion so the grid covers the full world.
+    // Unified NavGrid: instantiate before the Phase 2 ecosystem clusters so
+    // the single final bake includes every ore/tree/boulder collider they add.
     this.navGrid = new NavGrid({
       minX: WORLD_MIN_X,
       maxX: WORLD_MAX_X,
@@ -5308,7 +5312,29 @@ export class SceneShell {
       cellSize: 0.5,
       colliderClearance: 0.65,
       worldCollision: this.worldCollision
-    }).bake();
+    });
+
+    // Phase 2 — grouped skilling groves & mining quarries. The starter zone
+    // keeps Oakhaven Keep to Copper/Tin only; the Dawnport crag carries the
+    // grouped Iron/Coal (plus Copper/Tin) quarry. All veins use AABB colliders,
+    // distinct ore materials, gathering interactions and contact shadows.
+    buildEcosystemClusters({
+      scene: this.scene,
+      worldCollision: this.worldCollision,
+      textures: this.textures,
+      castShadowMesh,
+      registerInteractive: (object: THREE.Object3D, interaction: SceneInteraction) =>
+        this.registerInteractive(object, interaction),
+      addContactShadow: (x: number, z: number, scale: number) =>
+        this.addContactShadow(() => x, () => z, scale),
+      getTerrainHeight,
+      windTimeUniform: this.windTimeUniform
+    });
+
+    // Explicitly rebake the unified NavGrid after cluster registration so the
+    // A*/wander navigation data covers the new groves and quarry (bake is
+    // idempotent and safe to call after the full world collision is known).
+    rebakeNavigationGrid(this.navGrid);
   }
 
   private buildRoamingMonsters(): void {
