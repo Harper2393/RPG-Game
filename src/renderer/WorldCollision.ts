@@ -249,7 +249,7 @@ export class WorldCollisionSystem {
     return null;
   }
 
-  public isPointWalkable(x: number, z: number, radius = 0.35): boolean {
+  public isPointWalkable(x: number, z: number, radius = 0.55): boolean {
     if (x < this.minX || x > this.maxX || z < this.minZ || z > this.maxZ) return false;
     if (this.isWaterBlocked(x, z, radius)) return false;
     if (this.isPointBlockedByCollider(x, z, radius) !== null) return false;
@@ -262,7 +262,7 @@ export class WorldCollisionSystem {
    * smoothing / corner-cutting checks so a smoothed path never cuts through a
    * wall, fence, rock, tree, or building corner.
    */
-  public isSegmentWalkable(x1: number, z1: number, x2: number, z2: number, radius = 0.35): boolean {
+  public isSegmentWalkable(x1: number, z1: number, x2: number, z2: number, radius = 0.55): boolean {
     if (!this.isPointWalkable(x1, z1, radius) || !this.isPointWalkable(x2, z2, radius)) return false;
     const dx = x2 - x1;
     const dz = z2 - z1;
