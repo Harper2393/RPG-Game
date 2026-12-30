@@ -1,14 +1,6 @@
 import './ui/styles.css';
 import { soundEffects } from './audio/SoundEffects';
-import {
-  COOKING_RECIPES_DATA,
-  CRAFTING_RECIPES_DATA,
-  SMITHING_RECIPES_DATA
-} from './data/skillsData';
-import { findBestTool } from './engine/equipment';
 import { GameEngine } from './engine/game';
-import { addItem, canFitItems, countItem, hasItems, logEvent, removeItems } from './engine/items';
-import { completeQuest } from './engine/quests';
 import { createMemoryStorage, loadGame, resolvePlayerSpawn, saveGame } from './engine/persistence';
 import { GameState, StorageLike } from './engine/types';
 import { lockLandscapeOrientation, watchOrientation } from './platform/orientation';
@@ -20,6 +12,7 @@ import {
   SceneShell
 } from './renderer/SceneShell';
 import { HudController } from './ui/HudController';
+import { handleWorldInteraction } from './ui/worldInteraction';
 
 declare global {
   interface Window {
@@ -61,42 +54,6 @@ function resolveBrowserStorage(): StorageLike {
     // Fall back to in-memory storage if localStorage is blocked.
   }
   return createMemoryStorage();
-}
-
-function pickBestCookingRecipe(state: GameState, fallbackId: string): string {
-  const level = state.skills.cooking.level;
-  const available = COOKING_RECIPES_DATA.filter(
-    (r) => level >= r.levelReq && countItem(state.inventory, r.rawItemId) > 0
-  );
-  if (available.length > 0) {
-    return available[available.length - 1].id;
-  }
-  return fallbackId;
-}
-
-function pickBestSmithingRecipe(state: GameState, fallbackId: string): string {
-  const level = state.skills.smithing.level;
-  const available = SMITHING_RECIPES_DATA.filter(
-    (r) => level >= r.levelReq && hasItems(state.inventory, r.ingredients)
-  );
-  if (available.length > 0) {
-    return available[available.length - 1].id;
-  }
-  return fallbackId;
-}
-
-function pickBestCraftingRecipe(state: GameState, fallbackId: string): string {
-  const level = state.skills.crafting.level;
-  const available = CRAFTING_RECIPES_DATA.filter(
-    (r) =>
-      level >= r.levelReq &&
-      (!r.requiredTool || findBestTool(state, r.requiredTool) !== null) &&
-      hasItems(state.inventory, r.ingredients)
-  );
-  if (available.length > 0) {
-    return available[available.length - 1].id;
-  }
-  return fallbackId;
 }
 
 function bootstrap(): void {
@@ -145,104 +102,11 @@ function bootstrap(): void {
   const engine = new GameEngine(loaded.state);
 
   let sceneShell: SceneShell | null = null;
-
-  const handleInteraction = (interaction: SceneInteraction) => {
-    switch (interaction.type) {
-      case 'gathering':
-        if (interaction.id) {
-          engine.startGathering(interaction.id);
-        }
-        break;
-      case 'combat':
-        engine.startCombat(interaction.id ?? 'field_rat', interaction.spawnId);
-        break;
-      case 'loot':
-        if (interaction.lootId !== undefined) {
-          engine.pickupLoot(interaction.lootId);
-        }
-        break;
-      case 'cooking': {
-        hud?.openStationModal('cooking');
-        const recipeId = pickBestCookingRecipe(engine.state, interaction.id ?? 'cook_shrimp');
-        engine.startCooking(recipeId);
-        break;
-      }
-      case 'smithing': {
-        hud?.openStationModal('smithing');
-        const recipeId = pickBestSmithingRecipe(engine.state, interaction.id ?? 'smelt_bronze_bar');
-        engine.startSmithing(recipeId);
-        break;
-      }
-      case 'crafting': {
-        hud?.openStationModal('crafting');
-        const recipeId = pickBestCraftingRecipe(engine.state, interaction.id ?? 'craft_arrow_shafts');
-        engine.startCrafting(recipeId);
-        break;
-      }
-      case 'shop':
-        if (interaction.id) hud?.openTownShop(interaction.id);
-        break;
-      case 'bank':
-        hud?.openBank();
-        break;
-      case 'inspect': {
-        switch (interaction.id) {
-          case 'oakhaven_plaque':
-            hud?.setStageHint(
-              'Weathered Stone Plaque: “The reliquary hungers for forged steel — a bar tempered at the keep’s anvil — and rests where the King’s Road kneels to the Silverbrook, beside the mossy ruin.”'
-            );
-            break;
-          case 'dawnport_ledger':
-            hud?.setStageHint(
-              'Dusty Ledger: “The reliquary seal answers only to the old order spoken aloud: iron before oak, seal before storm. Say it in that order at the sealed door, with a steel bar in hand.”'
-            );
-            break;
-          case 'sealed_reliquary': {
-            const quest = engine.state.quests.the_sealed_reliquary;
-            const hasOffering = hasItems(engine.state.inventory, [{ itemId: 'steel_bar', quantity: 1 }]);
-            if (quest && quest.status === 'in_progress' && quest.stepIndex >= 2 && hasOffering) {
-              const rewardEntries = [
-                { itemId: 'coins', quantity: 500 },
-                { itemId: 'sealed_reliquary_relic', quantity: 1 }
-              ];
-              if (canFitItems(engine.state.inventory, rewardEntries)) {
-                removeItems(engine.state.inventory, [{ itemId: 'steel_bar', quantity: 1 }]);
-                addItem(engine.state.inventory, 'coins', 500);
-                addItem(engine.state.inventory, 'sealed_reliquary_relic', 1);
-                completeQuest(engine.state, 'the_sealed_reliquary');
-                logEvent(
-                  engine.state,
-                  'quest',
-                  'The Sealed Reliquary yields its relic and a royal reward.'
-                );
-                hud?.setStageHint('The seal breaks. You claim the Sealed Reliquary Relic and 500 Gold.');
-              } else {
-                hud?.setStageHint('Free inventory space to claim the relic and reward.');
-              }
-            } else {
-              hud?.setStageHint(
-                'The seal holds. Learn the old order and bring a steel bar offering to the reliquary.'
-              );
-            }
-            break;
-          }
-        }
-        break;
-      }
-      case 'npc':
-        if (interaction.id) {
-          hud?.openNpcDialogue(interaction.id);
-        }
-        break;
-      case 'move':
-        if (engine.state.activeTask.kind !== 'idle') {
-          engine.stopTask();
-        }
-        break;
-    }
-  };
-
   let hud: HudController | undefined;
+
+  const handleInteraction = (interaction: SceneInteraction) =>
+    handleWorldInteraction(engine, hud, interaction);
+
   hud = new HudController({
     root,
     engine,
