@@ -96,9 +96,12 @@ const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
 
 /** Seconds a monster/companion commits to one steer side before re-electing. */
-const STEER_HYSTERESIS_SECONDS = 1.5;
-/** Consecutive blocked frames before an idle wanderer picks a new wander target. */
-const IDLE_RETARGET_TICKS = 40;
+const STEER_HYSTERESIS_SECONDS = 1.2;
+/** Look-ahead probe distance (~1.8 tiles) used for predictive steering. */
+const PREDICTIVE_PROBE_DISTANCE = 1.8;
+/** Half-angle (deg) of the side look-ahead probes. */
+const PREDICTIVE_PROBE_ANGLE_DEG = 35;
+/** Consecutive blocked frames before an idle wanderer picks a new wander target. */const IDLE_RETARGET_TICKS = 40;
 const SUN_DIR = TWILIGHT_SUN_DIR;
 const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
 
