@@ -23,9 +23,11 @@ describe('Bug report URL builder', () => {
 
   it('builds github url with encoded title and body', () => {
     const url = buildBugReportUrl({ description: 'hi there' });
-    expect(url).toContain('github.com');
-    expect(url).toContain('title=');
-    expect(url).toContain('body=');
-    expect(url).toContain(encodeURIComponent('hi there'));
+    expect(url).toBe(
+      `https://github.com/Harper2393/RPG-Game/issues/new?title=${encodeURIComponent('Bug Report')}&body=${encodeURIComponent(
+        buildBugReport({ description: 'hi there' })
+      )}`
+    );
+    expect(url).not.toContain('template=');
   });
 });
