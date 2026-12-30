@@ -193,6 +193,44 @@ const TAB_LABELS: Record<RightPanelTab, string> = {
   settings: 'Settings'
 };
 
+export interface BugReportContext {
+  areaName?: string | null;
+  player?: { x: number; y: number; z: number };
+  combatLevel?: number;
+  totalLevel?: number;
+  activeQuests?: string[];
+  viewport?: { width: number; height: number };
+  userAgent?: string;
+  chronicle?: string[];
+  description?: string;
+}
+
+export function buildBugReport(ctx: BugReportContext): string {
+  const lines: string[] = [];
+  lines.push('## Bug Report');
+  lines.push('');
+  lines.push(`**What happened?** ${ctx.description ?? ''}`);
+  lines.push('');
+  lines.push('### Diagnostics');
+  lines.push(`- Area/Zone: ${ctx.areaName ?? 'Unknown'}`);
+  if (ctx.player) lines.push(`- Player (x, y, z): ${ctx.player.x}, ${ctx.player.y}, ${ctx.player.z}`);
+  lines.push(`- Combat Level: ${ctx.combatLevel ?? 0}`);
+  lines.push(`- Total Level: ${ctx.totalLevel ?? 0}`);
+  lines.push(`- Active Quests: ${(ctx.activeQuests ?? []).join(', ') || 'None'}`);
+  if (ctx.viewport) lines.push(`- Viewport: ${ctx.viewport.width}x${ctx.viewport.height}`);
+  lines.push(`- User Agent: ${ctx.userAgent ?? ''}`);
+  lines.push('');
+  lines.push('### Last 10 Chronicle entries');
+  for (const e of (ctx.chronicle ?? []).slice(-10)) lines.push(`- ${e}`);
+  return lines.join('\\n');
+}
+
+export function buildBugReportUrl(ctx: BugReportContext): string {
+  const title = encodeURIComponent('Bug Report');
+  const body = encodeURIComponent(buildBugReport(ctx));
+  return `https://github.com/Harper2393/eldoria-rpg-game/issues/new?title=${title}&body=${body}`;
+}
+
 export class HudController {
   private readonly root: HTMLElement;
   private readonly engine: GameEngine;
@@ -559,6 +597,22 @@ export class HudController {
         case 'reset':
           this.handleReset();
           break;
+        case 'report-bug':
+          this.openBugReportModal();
+          break;
+        case 'report-bug-github': {
+          const desc = (this.root.querySelector('[data-role="bug-desc"]') as HTMLTextAreaElement | null)?.value ?? '';
+          const url = buildBugReportUrl(this.collectBugContext(desc));
+          window.open(url, '_blank');
+          break;
+        }
+        case 'report-bug-copy': {
+          const desc = (this.root.querySelector('[data-role="bug-desc"]') as HTMLTextAreaElement | null)?.value ?? '';
+          const text = buildBugReport(this.collectBugContext(desc));
+          navigator.clipboard?.writeText(text);
+          this.showToast('Report copied to clipboard');
+          break;
+        }
         case 'respawn': {
           const pose = this.onRespawn?.();
           if (pose) {
@@ -1829,8 +1883,62 @@ export class HudController {
           <button type="button" class="btn-util btn-danger" data-action="reset">Reset</button>
           <button type="button" class="btn-util" data-action="respawn">Respawn / Unstuck</button>
         </div>
+        <div class="section-cap">Playtest</div>
+        <div class="settings-row">
+          <button type="button" class="btn-util" data-action="report-bug" data-role="report-bug-btn">Report Bug</button>
+        </div>
       </div>
     `;
+  }
+
+  private openBugReportModal(): void {
+    this.modalHostEl.innerHTML = `
+      <div class="modal-backdrop" data-role="bug-modal">
+        <div class="modal-card" style="max-width:420px;">
+          <h3>Report Bug</h3>
+          <textarea data-role="bug-desc" placeholder="What happened?" style="width:100%;min-height:80px;"></textarea>
+          <div class="settings-row" style="margin-top:8px;">
+            <button type="button" class="btn-util btn-primary" data-action="report-bug-github">Open GitHub Issue</button>
+            <button type="button" class="btn-util" data-action="report-bug-copy">Copy Report</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private collectBugContext(desc: string): BugReportContext {
+    const state = this.engine.state;
+    const combatLevel = calculateCombatLevel(state.skills);
+    const totalLevel = Object.values(state.skills).reduce((s, sk) => s + sk.level, 0);
+    const activeQuests = Object.entries(state.quests).filter(([, q]) => q.status === 'in_progress').map(([id]) => id);
+    const lastChronicle = state.events.slice(-10).map((e) => e.message);
+    return {
+      areaName: this.currentAreaName,
+      player: { x: state.playerX, y: state.playerY, z: state.playerZ },
+      combatLevel,
+      totalLevel,
+      activeQuests,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      userAgent: navigator.userAgent,
+      chronicle: lastChronicle,
+      description: desc
+    };
+  }
+
+  private showToast(msg: string): void {
+    const el = document.createElement('div');
+    el.textContent = msg;
+    el.style.position = 'fixed';
+    el.style.bottom = '12px';
+    el.style.left = '50%';
+    el.style.transform = 'translateX(-50%)';
+    el.style.background = '#222';
+    el.style.color = '#fff';
+    el.style.padding = '8px 12px';
+    el.style.borderRadius = '6px';
+    el.style.zIndex = '9999';
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1500);
   }
 
   private renderCombatTab(): void {
