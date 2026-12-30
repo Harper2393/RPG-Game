@@ -269,6 +269,43 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     }
   });
 
+  it('keeps Iron/Coal out of the keep and King\'s Road corridor while retaining the grouped quarry', () => {
+    const colliders = shell.getColliders();
+    const ores = colliders.filter((c) => c.tag === 'ore_rock' || c.tag === 'ore');
+    const center = (c: (typeof colliders)[number]) => ({
+      x: c.kind === 'box' ? c.cx : c.x,
+      z: c.kind === 'box' ? c.cz : c.z
+    });
+    const isHighTier = (c: (typeof colliders)[number]) => {
+      const type = oreTypeFromId(c.id ?? '');
+      return type === 'iron' || type === 'coal';
+    };
+    const inKeep = (c: (typeof colliders)[number]) => {
+      const { x, z } = center(c);
+      return x > -21.5 && x < 21.5 && z > -16 && z < 15;
+    };
+    // The full Oakhaven -> Silverbrook -> Dawnport approach corridor.
+    const onKingsRoad = (c: (typeof colliders)[number]) => {
+      const { x, z } = center(c);
+      return x > 24 && x < 82 && z > -20 && z < 26;
+    };
+
+    expect(ores.filter((c) => inKeep(c) && isHighTier(c))).toHaveLength(0);
+    expect(ores.filter((c) => onKingsRoad(c) && isHighTier(c))).toHaveLength(0);
+
+    // The grouped higher-tier quarry lives outside the corridor and keeps Iron/Coal.
+    const quarryIron = colliders.find(
+      (c) => c.tag === 'ore_rock' && c.kind === 'box' && c.id === 'dawnport_coastal_quarry_iron_rock'
+    );
+    const quarryCoal = colliders.find(
+      (c) => c.tag === 'ore_rock' && c.kind === 'box' && c.id === 'dawnport_coastal_quarry_coal_rock'
+    );
+    expect(quarryIron).toBeDefined();
+    expect(quarryCoal).toBeDefined();
+    expect(quarryIron && onKingsRoad(quarryIron)).toBe(false);
+    expect(quarryCoal && onKingsRoad(quarryCoal)).toBe(false);
+  });
+
   it('places starter tree clusters/oak grove and the Dawnport quarry crag boulders', () => {
     const colliders = shell.getColliders();
     const starterTrees = colliders.filter(
@@ -292,6 +329,7 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     const navGrid = (shell as unknown as { navGrid: NavGrid | null }).navGrid;
     expect(navGrid).not.toBeNull();
     if (!navGrid) return;
+    const colliders = shell.getColliders();
 
     // If the grid had been baked before the ecosystem clusters, these ore
     // centres would still read as walkable. The explicit rebake blocks them.
@@ -324,5 +362,33 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     // The final waypoint is snapped to the walkable rim of the vein box.
     const last = starterPath![starterPath!.length - 1];
     expect(navGrid.isWalkable(last.x, last.z)).toBe(true);
+
+    const centerOf = (c: (typeof colliders)[number]) =>
+      c.kind === 'box' ? { x: c.cx, z: c.cz } : { x: c.x, z: c.z };
+
+    // Willow and Maple grove trunks and the quarry crag boulders are baked in.
+    const groveZoneIds = [
+      'silverbrook_river_willows',
+      'dawnport_coastal_willows',
+      'kings_road_maple_groves'
+    ];
+    for (const zoneId of groveZoneIds) {
+      const groveTrees = colliders.filter(
+        (c) => c.tag === 'tree' && (c.id ?? '').startsWith(`${zoneId}_`)
+      );
+      expect(groveTrees.length).toBeGreaterThan(0);
+      for (const tree of groveTrees) {
+        const { x, z } = centerOf(tree);
+        expect(navGrid.isWalkable(x, z)).toBe(false);
+      }
+    }
+    const quarryBoulders = colliders.filter((c) =>
+      (c.id ?? '').startsWith('dawnport_coastal_quarry_boulder_')
+    );
+    expect(quarryBoulders).toHaveLength(4);
+    for (const boulder of quarryBoulders) {
+      const { x, z } = centerOf(boulder);
+      expect(navGrid.isWalkable(x, z)).toBe(false);
+    }
   });
 });
