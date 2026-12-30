@@ -1085,6 +1085,9 @@ export class SceneShell {
         this.initPostProcessing(width, height);
         this.renderer.domElement.className = 'scene-canvas';
         this.renderer.domElement.style.cursor = 'grab';
+        this.renderer.domElement.style.position = 'absolute';
+        this.renderer.domElement.style.inset = '0';
+        this.renderer.domElement.style.zIndex = '0';
         this.container.appendChild(this.renderer.domElement);
         this.bindPointerEvents(this.renderer.domElement);
       } catch {
@@ -1151,24 +1154,45 @@ export class SceneShell {
         } catch {
           /* noop */
         }
-        if (this.webglContextLost) {
-          // Attempt to recreate the renderer on the existing canvas if the
-          // context is unrecoverable, preserving game state (scene/camera).
+        const tryRecover = () => {
+          let lost = this.webglContextLost;
           try {
-            this.recreateRenderer();
+            const ctx = this.renderer?.getContext?.();
+            if (ctx && typeof ctx.isContextLost === 'function' && ctx.isContextLost()) lost = true;
+          } catch {
+            /* noop */
+          }
+          if (lost) {
+            try {
+              this.recreateRenderer();
+            } catch (err) {
+              console.error('[SceneShell] renderer recreate failed:', err);
+            }
+          }
+          try {
+            if (this.tagTexture) this.tagTexture.needsUpdate = true;
+            if (this.particleTexture) this.particleTexture.needsUpdate = true;
+          } catch {
+            /* noop */
+          }
+          try {
+            this.resize();
+          } catch {
+            /* noop */
+          }
+          try {
+            if (this.composer) {
+              this.composer.render();
+            } else if (this.renderer) {
+              this.renderer.render(this.scene, this.camera);
+            }
           } catch (err) {
-            console.error('[SceneShell] renderer recreate failed:', err);
+            console.error('[SceneShell] resume render failed:', err);
           }
-        }
-        try {
-          if (this.renderer) {
-            this.renderer.render(this.scene, this.camera);
-          } else if (this.composer) {
-            this.composer.render();
-          }
-        } catch (err) {
-          console.error('[SceneShell] resume render failed:', err);
-        }
+        };
+        tryRecover();
+        setTimeout(tryRecover, 150);
+        setTimeout(tryRecover, 500);
       };
       this.visibilityHandler = () => {
         if (document.visibilityState === 'visible') resume();
@@ -8014,6 +8038,9 @@ export class SceneShell {
       this.initPostProcessing(width, height);
       r.domElement.className = 'scene-canvas';
       r.domElement.style.cursor = 'grab';
+      r.domElement.style.position = 'absolute';
+      r.domElement.style.inset = '0';
+      r.domElement.style.zIndex = '0';
       container.appendChild(r.domElement);
       this.bindPointerEvents(r.domElement);
       this.webglContextLost = false;
