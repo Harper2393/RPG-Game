@@ -170,7 +170,7 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     root.remove();
   });
 
-  it('auto-launches Character Creation, validates 2-16 names, swaps starter classes, and wires zoom controls', () => {
+  it('auto-launches Character Creation, validates 2-16 names, supports gender selection, and wires zoom controls', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
@@ -196,6 +196,19 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
       npcId: undefined,
       immediate: true
     });
+
+    // No starter-class picker remains; Gender sits directly below Hero Name.
+    const charModal = root.querySelector('[data-role="char-create-modal"]') as HTMLElement;
+    expect(charModal.textContent).not.toContain('STARTER CLASS');
+    expect(charModal.textContent).not.toContain('Swordsman');
+    expect(charModal.textContent).not.toContain('Archer');
+    expect(charModal.textContent).not.toContain('Battlemage');
+    expect(root.querySelector('button[data-action="set-class"]')).toBeNull();
+    const heroInput = charModal.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
+    const genderLabel = heroInput.nextElementSibling as HTMLElement;
+    expect(genderLabel.classList.contains('section-cap')).toBe(true);
+    expect(genderLabel.textContent).toBe('Gender');
+    expect(genderLabel.nextElementSibling).toBe(charModal.querySelector('.modal-subtabs'));
 
     // Hair style, hair color, skin tone, tunic, and cape swatches
     (root.querySelector('button[data-action="set-hair-style"][data-id="ponytail"]') as HTMLButtonElement).click();
