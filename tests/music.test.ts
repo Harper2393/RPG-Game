@@ -63,6 +63,7 @@ describe('MusicPlayer: procedural background music (no external audio assets)', 
 describe('MusicPlayer: zone theme tempo (~45% faster playback)', () => {
   it('sets every zone theme BPM to a lively 115-130 pace', () => {
     const expected: Record<MusicZone, number> = {
+      menu: 120,
       oakhaven: 120,
       wilderness: 120,
       dawnport: 120,

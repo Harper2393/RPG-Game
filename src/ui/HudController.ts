@@ -68,6 +68,9 @@ export interface HudOptions {
   storage: StorageLike;
   /** Active character save slot id. When set, all saves go to that slot instead of the legacy single save key. */
   characterSlotId?: string;
+  /** Shared MusicPlayer (created in main.ts) so the menu theme can play during
+   * loading / character select and crossfade into the world zone theme. */
+  musicPlayer?: MusicPlayer;
   onStateSync?: (state: GameState) => void;
   stageMount?: (stageEl: HTMLElement) => void;
   onRunToggle?: (enabled: boolean) => void;
@@ -258,7 +261,7 @@ export class HudController {
   private readonly characterSlotId: string | null;
 
   public static readonly AUDIO_SETTINGS_KEY = 'eldoria_audio_settings_v1';
-  private readonly musicPlayer = new MusicPlayer();
+  private readonly musicPlayer: MusicPlayer;
   private areaBannerEl: HTMLElement | null = null;
   private currentAreaName: string | null = null;
   private areaBannerTimer: number | null = null;
@@ -368,6 +371,7 @@ export class HudController {
     this.onZoomChange = options.onZoomChange;
     this.onRespawn = options.onRespawn;
     this.characterSlotId = options.characterSlotId ?? null;
+    this.musicPlayer = options.musicPlayer ?? new MusicPlayer();
     this.currentZoomDistance = Math.max(
       ZOOM_MIN,
       Math.min(ZOOM_MAX, options.initialZoomDistance ?? ZOOM_DEFAULT)

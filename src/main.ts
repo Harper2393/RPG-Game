@@ -1,5 +1,6 @@
 import './ui/styles.css';
 import { soundEffects } from './audio/SoundEffects';
+import { MusicPlayer } from './audio/MusicPlayer';
 import { GameEngine } from './engine/game';
 import { createInitialGameState } from './engine/state';
 import {
@@ -65,6 +66,22 @@ function resolveBrowserStorage(): StorageLike {
   return createMemoryStorage();
 }
 
+function loadAudioSettings(): { musicOn: boolean; sfxOn: boolean } {
+  try {
+    const raw = resolveBrowserStorage().getItem(HudController.AUDIO_SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        musicOn: parsed.musicOn !== false,
+        sfxOn: parsed.sfxOn !== false,
+      };
+    }
+  } catch {
+    // Fall back to defaults (audio on) if the saved settings are unreadable.
+  }
+  return { musicOn: true, sfxOn: true };
+}
+
 function escapeHtml(text: string): string {
   return String(text ?? '')
     .replace(/&/g, '&amp;')
@@ -98,6 +115,18 @@ function nextFreeSlotId(existing: CharacterSlotMeta[]): string | undefined {
 function bootstrap(): void {
   const root = document.getElementById('app');
   if (!root) return;
+
+  // Shared music player: owns the heroic menu theme that plays on the loading
+  // screen and character selection, then crossfades into the world zone theme
+  // when the player enters the game. Created before any overlay so it is active
+  // during both screens. Its gesture listeners unlock Web Audio on the first
+  // tap/interaction anywhere on the screen.
+  const musicPlayer = new MusicPlayer();
+  const audioSettings = loadAudioSettings();
+  if (!audioSettings.musicOn) {
+    musicPlayer.setEnabled(false);
+  }
+  musicPlayer.setZone('menu');
 
   if (typeof document !== 'undefined' && !document.querySelector('link[rel="icon"]')) {
     const icon = document.createElement('link');
@@ -174,6 +203,7 @@ function bootstrap(): void {
       root: appRoot,
       engine,
       storage,
+      musicPlayer,
       characterSlotId: characterSlotId ?? undefined,
       initialZoomDistance: DEFAULT_CAMERA_DISTANCE,
       stageMount: (stageEl) => {
