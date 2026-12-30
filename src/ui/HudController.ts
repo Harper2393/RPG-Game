@@ -1941,11 +1941,11 @@ export class HudController {
         <div class="bug-modal" data-role="bug-card">
           <button
             type="button"
-            class="bug-modal-close"
+            class="bug-modal-close btn-util btn-danger"
             data-action="close-bug-report"
             aria-label="Close Report Bug"
             title="Close"
-          >×</button>
+          >Close</button>
           <h3>Report Bug</h3>
           <textarea data-role="bug-desc" placeholder="What happened?" aria-label="Bug description"></textarea>
           <div class="settings-row">
