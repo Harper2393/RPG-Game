@@ -94,6 +94,11 @@ const FOG_COLOR_HEX = '#382733';
 const FOG_DENSITY = 0.0068;
 const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
+
+/** Seconds a monster/companion commits to one steer side before re-electing. */
+const STEER_HYSTERESIS_SECONDS = 1.5;
+/** Consecutive blocked frames before an idle wanderer picks a new wander target. */
+const IDLE_RETARGET_TICKS = 40;
 const SUN_DIR = TWILIGHT_SUN_DIR;
 const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
 
@@ -668,6 +673,8 @@ interface WorldMonsterInstance {
   /** Last chosen steer side (-1 = left, 0 = none, +1 = right). Kept while valid so avoidance
    *  steers smoothly around a collider instead of oscillating side to side each frame. */
   steerSide: number;
+  /** Seconds remaining on the current steer-side commitment (hysteresis against flipping). */
+  steerSideTimer: number;
   /** Consecutive render frames with no forward progress; used to trigger unstuck nudges. */
   stuckTicks: number;
   /** Seconds remaining until this dead monster respawns at home (-1 when not pending). */
@@ -684,6 +691,12 @@ interface AmbientNpcInstance {
   speed: number;
   radius: number;
   phase: number;
+  /** Last chosen steer side (-1 = left, 0 = none, +1 = right). */
+  steerSide: number;
+  /** Seconds remaining on the current steer-side commitment. */
+  steerSideTimer: number;
+  /** Consecutive render frames with no forward progress. */
+  stuckTicks: number;
 }
 
 interface GroundLootVisual {
@@ -5064,7 +5077,10 @@ export class SceneShell {
           curZ: spec.z,
           speed: spec.speed,
           radius: spec.radius,
-          phase: spec.phase
+          phase: spec.phase,
+          steerSide: 0,
+          steerSideTimer: 0,
+          stuckTicks: 0
         });
       }
     });
@@ -5112,6 +5128,7 @@ export class SceneShell {
         aiState: 'idle',
         leashRadius: 10.0,
         steerSide: 0,
+        steerSideTimer: 0,
         stuckTicks: 0,
         respawnTimer: -1
       };
@@ -6321,8 +6338,171 @@ export class SceneShell {
       }
     }
 
-    pushWp(clampedX, clampedZ);
+    // Lightweight local A* grid path over the final leg: route around trees,
+    // rocks, fences, buildings and other colliders instead of walking straight
+    // into them and sliding. Special via-points above (docks, gatehouse arches,
+    // river bridges, fountain) are kept as anchors; the A* connects the last
+    // anchor to the destination and the whole list is corner-cut smoothed.
+    const aStar = this.computeAStarPath(curX, curZ, clampedX, clampedZ);
+    if (aStar) {
+      for (const wp of aStar) {
+        const prev = waypoints[waypoints.length - 1];
+        if (prev && Math.hypot(wp.x - prev.x, wp.z - prev.z) < 1e-3) continue;
+        pushWp(wp.x, wp.z);
+      }
+    } else {
+      pushWp(clampedX, clampedZ);
+    }
+    this.smoothWaypoints(waypoints);
     return waypoints;
+  }
+
+  /**
+   * Lightweight local 2D-grid A* from (startX, startZ) to (endX, endZ) using
+   * WorldCollision walkability. Cell size is about one actor diameter so each
+   * cell centre stands clear of colliders. Returns waypoints from start to end
+   * (inclusive), or null when no route exists within the node budget (caller
+   * falls back to the direct destination).
+   */
+  private computeAStarPath(startX: number, startZ: number, endX: number, endZ: number): THREE.Vector3[] | null {
+    const cellSize = 0.6;
+    const margin = ACTOR_RADIUS + 0.10;
+    const maxNodes = 300;
+
+    const startIx = Math.round(startX / cellSize);
+    const startIy = Math.round(startZ / cellSize);
+    const endIx = Math.round(endX / cellSize);
+    const endIy = Math.round(endZ / cellSize);
+
+    const cellX = (ix: number) => ix * cellSize;
+    const cellZ = (iy: number) => iy * cellSize;
+    const key = (ix: number, iy: number) => `${ix},${iy}`;
+
+    if (!this.worldCollision.isPointWalkable(cellX(startIx), cellZ(startIy), margin)) return null;
+
+    // Trivial: already at the destination cell.
+    if (startIx === endIx && startIy === endIy) {
+      return [new THREE.Vector3(startX, 0, startZ)];
+    }
+
+    const h = (ix: number, iy: number) =>
+      Math.hypot((ix - endIx) * cellSize, (iy - endIy) * cellSize);
+
+    type AStarNode = { ix: number; iy: number; g: number; f: number };
+    const open: AStarNode[] = [{ ix: startIx, iy: startIy, g: 0, f: h(startIx, startIy) }];
+    const closed = new Set<string>();
+    const gBest = new Map<string, number>();
+    const parent = new Map<string, { ix: number; iy: number }>();
+    let goalNode: AStarNode | null = null;
+    let nodesPopped = 0;
+
+    while (open.length > 0) {
+      // Pop the open node with the lowest f (lightweight; open set stays small).
+      let bestIdx = 0;
+      for (let i = 1; i < open.length; i++) {
+        if (open[i].f < open[bestIdx].f) bestIdx = i;
+      }
+      const cur = open.splice(bestIdx, 1)[0];
+      const ckey = key(cur.ix, cur.iy);
+      if (closed.has(ckey)) continue;
+      closed.add(ckey);
+      nodesPopped += 1;
+      if (nodesPopped > maxNodes) return null;
+
+      if (cur.ix === endIx && cur.iy === endIy) {
+        goalNode = cur;
+        break;
+      }
+
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = cur.ix + dx;
+          const ny = cur.iy + dy;
+          const nkey = key(nx, ny);
+          if (closed.has(nkey)) continue;
+          const wx = cellX(nx);
+          const wz = cellZ(ny);
+          if (!this.worldCollision.isPointWalkable(wx, wz, margin)) continue;
+          // Never cut diagonally through a corner: both cardinal neighbours
+          // must be walkable.
+          if (dx !== 0 && dy !== 0) {
+            if (
+              !this.worldCollision.isPointWalkable(cellX(nx), cellZ(cur.iy), margin) ||
+              !this.worldCollision.isPointWalkable(cellX(cur.ix), cellZ(ny), margin)
+            ) {
+              continue;
+            }
+          }
+          const stepCost = Math.hypot(dx, dy) * cellSize;
+          const ng = cur.g + stepCost;
+          const prevG = gBest.get(nkey);
+          if (prevG !== undefined && prevG <= ng) continue;
+          gBest.set(nkey, ng);
+          parent.set(nkey, { ix: cur.ix, iy: cur.iy });
+          open.push({ ix: nx, iy: ny, g: ng, f: ng + h(nx, ny) });
+        }
+      }
+    }
+
+    if (!goalNode) return null;
+
+    // Reconstruct the path from goal back to start using stored parents.
+    const path: THREE.Vector3[] = [];
+    let cx = endIx;
+    let cy = endIy;
+    for (let safety = 0; safety < 1000; safety++) {
+      path.push(new THREE.Vector3(cellX(cx), 0, cellZ(cy)));
+      if (cx === startIx && cy === startIy) break;
+      const p = parent.get(key(cx, cy));
+      if (!p) return null;
+      cx = p.ix;
+      cy = p.iy;
+    }
+    path.reverse();
+
+    // Snap the first waypoint back to the exact start so the path begins where
+    // the player is, and append the exact destination as the final waypoint
+    // (the short final leg is resolved frame by frame with sliding).
+    path[0] = new THREE.Vector3(startX, 0, startZ);
+    path.push(new THREE.Vector3(endX, 0, endZ));
+    return path;
+  }
+
+  /**
+   * Corner-cutting / path smoothing: drop intermediate waypoints whenever the
+   * straight segment between two waypoints stays fully walkable (with margin),
+   * so the player cuts corners smoothly instead of marching cell to cell.
+   * Segments that would cross a collider, water, or the world boundary keep
+   * their intermediate waypoints.
+   */
+  private smoothWaypoints(waypoints: THREE.Vector3[]): void {
+    if (waypoints.length < 3) return;
+    const margin = ACTOR_RADIUS + 0.10;
+    const out: THREE.Vector3[] = [waypoints[0]];
+    let i = 0;
+    while (i < waypoints.length - 1) {
+      let last = i + 1;
+      for (let j = i + 2; j < waypoints.length; j++) {
+        if (
+          this.worldCollision.isSegmentWalkable(
+            waypoints[i].x,
+            waypoints[i].z,
+            waypoints[j].x,
+            waypoints[j].z,
+            margin
+          )
+        ) {
+          last = j;
+        } else {
+          break;
+        }
+      }
+      out.push(waypoints[last]);
+      i = last;
+    }
+    waypoints.length = 0;
+    waypoints.push(...out);
   }
 
   public moveToPosition(x: number, z: number): void {
@@ -7307,7 +7487,24 @@ export class SceneShell {
       const wantZ = npc.homeZ + Math.sin(ang * 0.9) * (npc.radius * 0.72);
       const lookX = npc.homeX + Math.cos(ang + 0.08) * npc.radius;
       const lookZ = npc.homeZ + Math.sin((ang + 0.08) * 0.9) * (npc.radius * 0.72);
-      const res = this.worldCollision.resolveMovement(npc.curX, npc.curZ, wantX, wantZ, ACTOR_RADIUS);
+      const direct = this.worldCollision.resolveMovement(npc.curX, npc.curZ, wantX, wantZ, ACTOR_RADIUS);
+      let res: { x: number; z: number };
+      if (!direct.blocked) {
+        npc.steerSide = 0;
+        npc.steerSideTimer = 0;
+        npc.stuckTicks = 0;
+        res = direct;
+      } else {
+        // Wander target blocked by an obstacle: steer left/right around it with
+        // hysteresis instead of sliding back and forth.
+        const dirX = wantX - npc.curX;
+        const dirZ = wantZ - npc.curZ;
+        const dist = Math.hypot(dirX, dirZ);
+        const step = Math.min(dist, npc.speed * dt);
+        const sdx = dist > 1e-4 ? dirX / dist : 0;
+        const sdz = dist > 1e-4 ? dirZ / dist : 1;
+        res = this.steerAroundBlocker(npc.curX, npc.curZ, sdx, sdz, ACTOR_RADIUS, step, dt, npc);
+      }
       npc.curX = res.x;
       npc.curZ = res.z;
       npc.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
@@ -7394,7 +7591,7 @@ export class SceneShell {
             const wantZ = m.curZ + (dz / distToPlayer) * step;
             const prevX = m.curX;
             const prevZ = m.curZ;
-            const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, step);
+            const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, step, dt);
 
             m.curX = res.x;
             m.curZ = res.z;
@@ -7431,7 +7628,7 @@ export class SceneShell {
           const wantZ = m.curZ + (dz / distToHome) * step;
           const prevX = m.curX;
           const prevZ = m.curZ;
-          const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, step);
+          const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, step, dt);
 
           m.curX = res.x;
           m.curZ = res.z;
@@ -7470,13 +7667,21 @@ export class SceneShell {
         const lookZ = m.homeZ + Math.sin((ang + 0.08) * 0.9) * (m.radius * 0.72);
         const prevX = m.curX;
         const prevZ = m.curZ;
-        const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, m.speed * dt);
+        const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, m.speed * dt, dt);
         m.curX = res.x;
         m.curZ = res.z;
         m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
         m.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
         if (Math.hypot(res.x - prevX, res.z - prevZ) > 1e-4) {
           m.movePhase += dt * (m.speed * 7.5);
+        }
+        // Fully stuck against an obstacle: stop spinning and pick a new valid
+        // wander target instead of hammering the same wall every frame.
+        if (m.stuckTicks >= IDLE_RETARGET_TICKS) {
+          m.phase += Math.PI * 0.5 + Math.random() * Math.PI;
+          m.stuckTicks = 0;
+          m.steerSide = 0;
+          m.steerSideTimer = 0;
         }
       }
 
@@ -7753,7 +7958,8 @@ export class SceneShell {
     wantX: number,
     wantZ: number,
     actorRadius: number,
-    maxStep: number
+    maxStep: number,
+    dt: number
   ): { x: number; z: number } {
     const curX = m.curX;
     const curZ = m.curZ;
@@ -7771,24 +7977,61 @@ export class SceneShell {
     const direct = this.worldCollision.resolveMovement(curX, curZ, wantX, wantZ, actorRadius);
     if (!direct.blocked) {
       m.steerSide = 0;
+      m.steerSideTimer = 0;
       m.stuckTicks = 0;
       return { x: direct.x, z: direct.z };
     }
 
-    // 2. Direct path blocked: steer left or right around the blocker.
-    //    Prefer the previously chosen side so the steer stays smooth.
-    //    Sidestep distances scale with this frame's movement step so slow
-    //    creatures slide at a comparable pace and fast ones don't leap sideways.
+    // 2. Direct path blocked: steer around the blocker with a committed turn
+    //    direction so the enemy does not oscillate left/right every frame.
+    return this.steerAroundBlocker(curX, curZ, dirX, dirZ, actorRadius, maxStep, dt, m);
+  }
+
+  /**
+   * Shared anti-spin steering for monsters and wandering animals.
+   *
+   * When the direct path is blocked, multi-angle look-ahead feelers are probed
+   * against WorldCollision to pick the turn direction (left/right) offering the
+   * most forward progress. The chosen side is committed for
+   * STEER_HYSTERESIS_SECONDS (~1.5s) while it keeps producing lateral progress,
+   * so the actor does not flip-flop side to side when it hits a wall. When the
+   * committed side stops working the commitment is dropped and a new side is
+   * elected next frame. When no steer works at all, the actor nudges free or
+   * holds position without tunneling through colliders.
+   *
+   * `state` is any object with steerSide / steerSideTimer / stuckTicks fields
+   * (WorldMonsterInstance or AmbientNpcInstance), updated in place.
+   */
+  private steerAroundBlocker(
+    curX: number,
+    curZ: number,
+    dirX: number,
+    dirZ: number,
+    actorRadius: number,
+    maxStep: number,
+    dt: number,
+    state: { steerSide: number; steerSideTimer: number; stuckTicks: number }
+  ): { x: number; z: number } {
     const perpX = -dirZ;
     const perpZ = dirX;
     const steerCap = Math.max(0.05, maxStep);
-    const sides = m.steerSide !== 0 ? [m.steerSide, -m.steerSide] : [-1, 1];
-    let steerX = curX;
-    let steerZ = curZ;
-    let chosenSide = 0;
     const minLateral = Math.max(0.08, steerCap * 0.3);
 
-    for (const side of sides) {
+    // Decay the hysteresis commitment. While it runs, the actor keeps the
+    // previously chosen turn side so the path stays smooth.
+    if (state.steerSideTimer > 0) {
+      state.steerSideTimer = Math.max(0, state.steerSideTimer - dt);
+    }
+    const committed = state.steerSide !== 0 && state.steerSideTimer > 0;
+    const candidates: number[] = committed
+      ? [state.steerSide]
+      : this.steerSideFromFeelers(curX, curZ, dirX, dirZ, actorRadius, steerCap);
+
+    let chosenSide = 0;
+    let steerX = curX;
+    let steerZ = curZ;
+
+    for (const side of candidates) {
       for (const steerDist of [steerCap, steerCap * 2, steerCap * 3]) {
         const probeX = curX + side * perpX * steerDist;
         const probeZ = curZ + side * perpZ * steerDist;
@@ -7796,7 +8039,7 @@ export class SceneShell {
         const moved = Math.hypot(res.x - curX, res.z - curZ) > 1e-4;
         const lateral = (res.x - curX) * perpX + (res.z - curZ) * perpZ;
         const forward = (res.x - curX) * dirX + (res.z - curZ) * dirZ;
-        // Accept a slide that moves the enemy sideways around the collider
+        // Accept a slide that moves the actor sideways around the collider
         // without driving it straight back into the blocker.
         if (moved && lateral > minLateral && forward > -steerCap * 1.5) {
           steerX = res.x;
@@ -7809,21 +8052,62 @@ export class SceneShell {
     }
 
     if (chosenSide !== 0) {
-      m.steerSide = chosenSide;
-      m.stuckTicks = 0;
+      state.steerSide = chosenSide;
+      if (!committed) state.steerSideTimer = STEER_HYSTERESIS_SECONDS;
+      state.stuckTicks = 0;
       return { x: steerX, z: steerZ };
     }
 
+    // The committed side (if any) no longer works: drop the commitment so a
+    // new side is elected next frame instead of oscillating.
+    state.steerSideTimer = 0;
+
     // 3. Completely stuck: nudge free with small probe moves in several directions.
-    m.stuckTicks += 1;
+    state.stuckTicks += 1;
     const nudge = this.nudgeFree(curX, curZ, actorRadius, dirX, dirZ);
     if (nudge) {
-      m.steerSide = 0;
+      state.steerSide = 0;
       return { x: nudge.x, z: nudge.z };
     }
 
     // Hold position: do not tunnel through colliders or jitter in place.
     return { x: curX, z: curZ };
+  }
+
+  /**
+   * Multi-angle look-ahead feelers: probe several angles ahead of the movement
+   * vector and pick the turn side (-1 left / +1 right) that keeps the most
+   * forward progress around the blocker. Returns [preferred, opposite] so the
+   * preferred side is tried first, falling back to the other side.
+   */
+  private steerSideFromFeelers(
+    curX: number,
+    curZ: number,
+    dirX: number,
+    dirZ: number,
+    actorRadius: number,
+    steerCap: number
+  ): number[] {
+    const feelerDist = Math.max(1.0, steerCap * 2.5);
+    const angles = [0, -0.4, 0.4, -0.8, 0.8, -1.2, 1.2];
+    let bestSide = 0;
+    let bestScore = -Infinity;
+    for (const ang of angles) {
+      const fx = dirX * Math.cos(ang) - dirZ * Math.sin(ang);
+      const fz = dirX * Math.sin(ang) + dirZ * Math.cos(ang);
+      const res = this.worldCollision.resolveMovement(
+        curX, curZ, curX + fx * feelerDist, curZ + fz * feelerDist, actorRadius
+      );
+      const forward = (res.x - curX) * dirX + (res.z - curZ) * dirZ;
+      const lateral = (res.x - curX) * (-dirZ) + (res.z - curZ) * dirX;
+      // Prefer feelers that keep moving forward; slight lateral bias to pick a side.
+      const score = forward - Math.abs(lateral) * 0.25;
+      if (score > bestScore) {
+        bestScore = score;
+        bestSide = lateral > 0 ? 1 : lateral < 0 ? -1 : 0;
+      }
+    }
+    return bestSide !== 0 ? [bestSide, -bestSide] : [-1, 1];
   }
 
   /**
