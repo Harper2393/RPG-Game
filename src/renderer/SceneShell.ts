@@ -6253,8 +6253,8 @@ export class SceneShell {
    * falls back to the direct destination).
    */
   private computeAStarPath(startX: number, startZ: number, endX: number, endZ: number): THREE.Vector3[] | null {
-    const cellSize = 0.6;
-    const margin = ACTOR_RADIUS + 0.10;
+    const cellSize = 0.5;
+    const margin = 0.55;
     const maxNodes = 300;
 
     const startIx = Math.round(startX / cellSize);
@@ -6366,7 +6366,7 @@ export class SceneShell {
    */
   private smoothWaypoints(waypoints: THREE.Vector3[]): void {
     if (waypoints.length < 3) return;
-    const margin = ACTOR_RADIUS + 0.10;
+    const margin = 0.55;
     const out: THREE.Vector3[] = [waypoints[0]];
     let i = 0;
     while (i < waypoints.length - 1) {
