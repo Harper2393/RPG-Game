@@ -2409,9 +2409,9 @@ export class HudController {
             <div class="dialogue-body char-create-body">
               <label class="section-cap" for="hero-name-input">Hero Name (2–16)</label>
               <input id="hero-name-input" type="text" class="hero-name-input" data-role="hero-name-input" value="${escapeHtml(this.draftHeroName)}" minlength="2" maxlength="16" aria-label="Hero Name" />
-              ${noteHtml}
               <div class="section-cap">Gender</div>
               <div class="modal-subtabs">${genderButtons}</div>
+              ${noteHtml}
               <div class="section-cap">Hair Style &amp; Gear</div>
               <div class="modal-subtabs">${hairButtons}${headgearChips}</div>
               <div class="section-cap">Hair Color</div>

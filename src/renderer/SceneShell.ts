@@ -6650,6 +6650,11 @@ export class SceneShell {
     return this.monsterMap.get(this.targetedSpawnId) ?? null;
   }
 
+  /** Live player rig accessor (character-creation preview, tests, debug). */
+  public getPlayerRig(): ArticulatedPlayerRig {
+    return this.playerRig;
+  }
+
   public syncState(state: GameState): void {
     this.currentCombatStyle = state.combatStyle;
     this.playerCombatLevel = calculateCombatLevel(state.skills);
@@ -6657,6 +6662,9 @@ export class SceneShell {
     // world-enemy aggro/combat state even when syncState arrives with no
     // active combat task (immediately after an enemy death).
     this.gameState = state;
+    // Re-apply the full appearance on every sync so gender proportions
+    // (shoulders/waist, jawline, eyelashes, fitted tunic) update live both in
+    // Character Creation and in-game.
     if (state.appearance) {
       applyPlayerAppearance(this.playerRig, state.appearance);
     }
