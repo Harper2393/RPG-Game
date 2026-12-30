@@ -6,6 +6,7 @@ import {
   CombatStyle,
   EnemyDef,
   EquipmentState,
+  Gender,
   HairStyle
 } from '../engine/types';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
@@ -53,6 +54,7 @@ export interface ArticulatedPlayerRig {
   capeBasePositions: Float32Array | null;
   hoodLiningMat?: THREE.MeshStandardMaterial;
   preferredHeadgear: CharacterAppearance['headgear'];
+  gender: Gender;
   equippedWeaponKind: WeaponAnimKind | null;
   equipmentSignatures: {
     weapon: string;
@@ -62,6 +64,10 @@ export interface ArticulatedPlayerRig {
     legs: string;
     cape: string;
   };
+  /** Proportional override meshes applied by applyPlayerAppearance for the selected gender. */
+  tunicMesh: THREE.Mesh;
+  chinMesh: THREE.Mesh;
+  eyeLids: THREE.Mesh[];
 }
 
 export interface PlayerAnimOptions {
@@ -287,7 +293,7 @@ function addSculptedFaceFeatures(
   irisHex: string,
   browHex: string,
   pointedEars: boolean
-): { browMat: THREE.MeshStandardMaterial } {
+): { browMat: THREE.MeshStandardMaterial; chinMesh: THREE.Mesh; eyeLids: THREE.Mesh[] } {
   const scleraMat = new THREE.MeshStandardMaterial({ color: '#f6f8fc', roughness: 0.2 });
   const irisOuterMat = new THREE.MeshStandardMaterial({ color: irisHex, roughness: 0.18 });
   const innerCol = new THREE.Color(irisHex).offsetHSL(0.02, 0.08, 0.22);
@@ -297,6 +303,8 @@ function addSculptedFaceFeatures(
   const lidMat = actorMat({ color: '#1b1416', roughness: 0.7 }, 0.18, 0.3, 0.08);
   const browMat = actorMat({ color: browHex, roughness: 0.76 }, 0.32, 0.34, 0.12);
   const lipMat = actorMat({ color: '#cc9786', roughness: 0.66 }, 0.22, 0.28, 0.12);
+
+  const eyeLids: THREE.Mesh[] = [];
 
   // Recessed jaw blend (flush inside LatheGeometry head so no protruding chin seam forms)
   const chin = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), skinMat);
@@ -339,6 +347,7 @@ function addSculptedFaceFeatures(
       new THREE.Vector3(0.039 * side, 0.003, 0.004)
     ]);
     const lid = new THREE.Mesh(new THREE.TubeGeometry(lidCurve, 10, 0.0055, 6, false), lidMat);
+    eyeLids.push(lid);
 
     const irisOuter = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), irisOuterMat);
     irisOuter.scale.set(0.96, 0.96, 0.42);
@@ -384,7 +393,7 @@ function addSculptedFaceFeatures(
     }
   }
 
-  return { browMat };
+  return { browMat, chinMesh: chin, eyeLids };
 }
 
 // Pitch (around X) added to the melee grip socket so equipped swords, scimitars,
@@ -1595,7 +1604,7 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const headMesh = new THREE.Mesh(createSculptedHeadGeometry(20), skinMat);
   headMesh.position.y = 0.02;
   headPivot.add(neck, headMesh);
-  const { browMat } = addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
+  const { browMat, chinMesh, eyeLids } = addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
 
   // Tucked temple locks hidden whenever a helmet is equipped
   const templeLocksGroup = new THREE.Group();
@@ -1890,6 +1899,10 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     capeBasePositions: null,
     hoodLiningMat,
     preferredHeadgear: DEFAULT_CHARACTER_APPEARANCE.headgear,
+    gender: DEFAULT_CHARACTER_APPEARANCE.gender,
+    tunicMesh: tunic,
+    chinMesh,
+    eyeLids,
     equippedWeaponKind: null,
     equipmentSignatures: {
       weapon: '__init__',
@@ -1933,6 +1946,22 @@ export function applyPlayerAppearance(
     rig.hoodLiningMat.color.set(appearance.tunicColor).multiplyScalar(0.75);
     rig.hoodLiningMat.emissive.set(appearance.tunicColor).multiplyScalar(0.32);
   }
+
+  // Gender-based proportions: female = slimmer shoulders/waist (fitted tunic
+  // silhouette), softer jawline, and more pronounced eyelashes. Male resets to
+  // the default athletic build. Hair styles, colors, and equipped gear are
+  // unaffected and keep working cleanly for either gender.
+  const isFemale = appearance.gender === 'female';
+  const shoulderX = isFemale ? 0.305 : 0.355;
+  rig.rightArmPivot.position.x = shoulderX;
+  rig.leftArmPivot.position.x = -shoulderX;
+  rig.rightArmPivot.scale.x = isFemale ? 0.86 : 1;
+  rig.leftArmPivot.scale.x = isFemale ? 0.86 : 1;
+  rig.tunicMesh.scale.x = isFemale ? 0.90 : 1;
+  rig.chinMesh.scale.set(isFemale ? 0.80 : 0.95, isFemale ? 0.80 : 0.72, isFemale ? 0.95 : 0.9);
+  rig.eyeLids.forEach((lid) => {
+    lid.scale.set(1, isFemale ? 1.25 : 1, 1);
+  });
 }
 
 export function syncPlayerEquipmentMeshes(

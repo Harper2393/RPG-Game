@@ -319,7 +319,8 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
         hairColor: '#d4a24c',
         tunicColor: '#244c8a',
         capeColor: '#26452c',
-        skinColor: '#c99b72'
+        skinColor: '#c99b72',
+        gender: 'male'
       });
       expect(playerRig.hairStyles[style].visible).toBe(true);
       expect(playerRig.hairMat.color.getHexString()).toBe('d4a24c');
@@ -337,7 +338,8 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
       hairColor: '#6b4423',
       tunicColor: '#2d5a36',
       capeColor: '#7c1d26',
-      skinColor: '#e2c2a3'
+      skinColor: '#e2c2a3',
+      gender: 'male'
     });
     expect(playerRig.hoodGroup.visible).toBe(false);
     expect(playerRig.helmGroup.visible).toBe(true);

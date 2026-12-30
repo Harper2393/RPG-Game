@@ -34,7 +34,7 @@ import {
 } from './combat';
 import { equipItem, unequipItem } from './equipment';
 import { startGathering, stepGatheringTick } from './gathering';
-import { addItem, canFitItems, countItem, dropItemFromSlot, findItemSlot, getItemDef, logEvent, removeItem } from './items';
+import { addItem, canFitItems, countItem, dropItemFromSlot, getItemDef, logEvent, removeItem } from './items';
 import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests';
 import { buyFromShop, sellToShop } from './shop';
 import { createInitialGameState } from './state';
@@ -43,11 +43,11 @@ import {
   CombatStyle,
   EquipmentSlot,
   GameState,
+  Gender,
   HairStyle,
   HeadgearStyle,
   RngFn,
-  SpellId,
-  StarterClass
+  SpellId
 } from './types';
 
 const VALID_HEADGEAR_STYLES: ReadonlySet<string> = new Set<HeadgearStyle>(['hood', 'helm', 'hair']);
@@ -57,11 +57,7 @@ const VALID_HAIR_STYLES: ReadonlySet<string> = new Set<HairStyle>([
   'long',
   'ponytail'
 ]);
-const VALID_STARTER_CLASSES: ReadonlySet<string> = new Set<StarterClass>([
-  'swordsman',
-  'archer',
-  'battlemage'
-]);
+const VALID_GENDERS: ReadonlySet<string> = new Set<Gender>(['male', 'female']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 // Strict weapon ranges (tiles) enforced at the moment an attack executes.
@@ -486,81 +482,16 @@ export class GameEngine {
     if (patch.skinColor !== undefined && HEX_COLOR_RE.test(patch.skinColor)) {
       next.skinColor = patch.skinColor;
     }
+    if (patch.gender !== undefined && VALID_GENDERS.has(patch.gender)) {
+      next.gender = patch.gender;
+    }
     this.state.appearance = next;
     this.emit();
   }
 
-  setStarterClass(starterClass: StarterClass): void {
-    if (!VALID_STARTER_CLASSES.has(starterClass)) return;
-    this.state.starterClass = starterClass;
-
-    const findSlotForCategory = (
-      preferredId: string,
-      category: 'melee' | 'ranged' | 'magic'
-    ): number => {
-      const pref = findItemSlot(this.state.inventory, preferredId);
-      if (pref >= 0) return pref;
-      return this.state.inventory.findIndex((slot) => {
-        if (!slot) return false;
-        const def = getItemDef(slot.itemId);
-        return def?.slot === 'weapon' && def.attackCategory === category;
-      });
-    };
-
-    const ensureWeaponCategory = (
-      preferredId: string,
-      category: 'melee' | 'ranged' | 'magic'
-    ): void => {
-      const curWeapon = this.state.equipment.weapon
-        ? getItemDef(this.state.equipment.weapon.itemId)
-        : undefined;
-      if (curWeapon?.attackCategory === category) return;
-      const slotIdx = findSlotForCategory(preferredId, category);
-      if (slotIdx >= 0) {
-        equipItem(this.state, slotIdx);
-      }
-    };
-
-    const ensureShield = (): void => {
-      if (this.state.equipment.shield) return;
-      let slotIdx = findItemSlot(this.state.inventory, 'wooden_shield');
-      if (slotIdx < 0) {
-        slotIdx = this.state.inventory.findIndex((slot) => {
-          if (!slot) return false;
-          return getItemDef(slot.itemId)?.slot === 'shield';
-        });
-      }
-      if (slotIdx >= 0) {
-        equipItem(this.state, slotIdx);
-      }
-    };
-
-    if (starterClass === 'swordsman') {
-      ensureWeaponCategory('bronze_sword', 'melee');
-      ensureShield();
-      setCombatStyle(this.state, 'accurate');
-    } else if (starterClass === 'archer') {
-      ensureWeaponCategory('shortbow', 'ranged');
-      if (!this.state.equipment.ammo) {
-        let ammoIdx = findItemSlot(this.state.inventory, 'bronze_arrow');
-        if (ammoIdx < 0) {
-          ammoIdx = this.state.inventory.findIndex((slot) => {
-            if (!slot) return false;
-            return getItemDef(slot.itemId)?.slot === 'ammo';
-          });
-        }
-        if (ammoIdx >= 0) {
-          equipItem(this.state, ammoIdx);
-        }
-      }
-      setCombatStyle(this.state, 'ranged_accurate');
-    } else {
-      ensureWeaponCategory('apprentice_staff', 'magic');
-      ensureShield();
-      setSelectedSpell(this.state, 'wind_strike');
-      setCombatStyle(this.state, 'magic_autocast');
-    }
-
+  setGender(gender: Gender): void {
+    if (!VALID_GENDERS.has(gender)) return;
+    this.state.appearance.gender = gender;
     this.emit();
   }
 

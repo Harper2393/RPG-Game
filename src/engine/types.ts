@@ -414,7 +414,7 @@ export interface GameStats {
 
 export type HeadgearStyle = 'hood' | 'helm' | 'hair';
 export type HairStyle = 'swept' | 'short' | 'long' | 'ponytail';
-export type StarterClass = 'swordsman' | 'archer' | 'battlemage';
+export type Gender = 'male' | 'female';
 
 export interface CharacterAppearance {
   headgear: HeadgearStyle;
@@ -423,6 +423,7 @@ export interface CharacterAppearance {
   tunicColor: string;
   capeColor: string;
   skinColor: string;
+  gender: Gender;
 }
 
 export interface WorldEnemyState {
@@ -438,7 +439,6 @@ export interface WorldEnemyState {
 export interface GameState {
   playerName: string;
   appearance: CharacterAppearance;
-  starterClass: StarterClass;
   characterCreated: boolean;
   // Persisted world position (x, y, z) and facing rotation (radians, y-axis).
   playerX: number;

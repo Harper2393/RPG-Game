@@ -39,7 +39,6 @@ declare global {
       pinchZoom: (scale: number) => void;
       setFocusMode: (mode: CameraFocusMode, npcId?: string, immediate?: boolean) => void;
       getAppearance: () => GameState['appearance'];
-      getStarterClass: () => GameState['starterClass'];
       isCharacterCreated: () => boolean;
       getState: () => GameState;
       getMonsters: () => ReturnType<SceneShell['getMonsters']>;
@@ -280,7 +279,6 @@ function bootstrap(): void {
       pinchZoom: (scale) => sceneShell?.applyPinchScale(scale),
       setFocusMode: (mode, npcId, immediate) => sceneShell?.setCameraFocusMode(mode, npcId, immediate),
       getAppearance: () => ({ ...engine.state.appearance }),
-      getStarterClass: () => engine.state.starterClass,
       isCharacterCreated: () => engine.state.characterCreated,
       getState: () => engine.state,
       getMonsters: () => sceneShell?.getMonsters() ?? [],

@@ -17,6 +17,7 @@ import {
   BOOSTABLE_SKILLS,
   CharacterAppearance,
   CombatStyle,
+  Gender,
   EQUIPMENT_SLOTS,
   GameState,
   HairStyle,
@@ -26,7 +27,6 @@ import {
   QuestStatus,
   SkillBoostsMap,
   SpellId,
-  StarterClass,
   StorageLike,
   WorldEnemyState
 } from './types';
@@ -75,11 +75,7 @@ const VALID_HAIR_STYLES: ReadonlySet<string> = new Set<HairStyle>([
   'long',
   'ponytail'
 ]);
-const VALID_STARTER_CLASSES: ReadonlySet<string> = new Set<StarterClass>([
-  'swordsman',
-  'archer',
-  'battlemage'
-]);
+const VALID_GENDERS: ReadonlySet<string> = new Set<Gender>(['male', 'female']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export interface SavePayloadV1 {
@@ -87,7 +83,6 @@ export interface SavePayloadV1 {
   savedAt: number;
   playerName: string;
   appearance?: CharacterAppearance;
-  starterClass?: StarterClass;
   characterCreated?: boolean;
   /** Persisted world position (x, y, z) and facing rotation (radians around Y). */
   playerX: number;
@@ -191,7 +186,6 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     savedAt: now,
     playerName: state.playerName,
     appearance: { ...state.appearance },
-    starterClass: state.starterClass,
     characterCreated: state.characterCreated,
     playerX: state.playerX,
     playerY: state.playerY,
@@ -456,17 +450,15 @@ export function validateSaveData(raw: unknown):
       }
       appearance[colorKey] = val;
     }
-  }
-
-  let starterClass: StarterClass = 'swordsman';
-  if (raw.starterClass !== undefined) {
-    if (
-      typeof raw.starterClass !== 'string' ||
-      !VALID_STARTER_CLASSES.has(raw.starterClass)
-    ) {
-      return { ok: false, error: 'Invalid starter class.' };
+    if (raw.appearance.gender !== undefined) {
+      if (
+        typeof raw.appearance.gender !== 'string' ||
+        !VALID_GENDERS.has(raw.appearance.gender)
+      ) {
+        return { ok: false, error: 'Invalid gender.' };
+      }
+      appearance.gender = raw.appearance.gender as Gender;
     }
-    starterClass = raw.starterClass as StarterClass;
   }
 
   const characterCreated =
@@ -514,7 +506,6 @@ export function validateSaveData(raw: unknown):
       savedAt: raw.savedAt,
       playerName: raw.playerName,
       appearance,
-      starterClass,
       characterCreated,
       playerX,
       playerY,
@@ -607,7 +598,6 @@ function buildStateFromPayload(p: SavePayloadV1): GameState {
   fresh.appearance = p.appearance
     ? { ...p.appearance }
     : { ...DEFAULT_CHARACTER_APPEARANCE };
-  fresh.starterClass = p.starterClass ?? 'swordsman';
   fresh.characterCreated = p.characterCreated ?? false;
   fresh.location = p.location;
   fresh.playerX = p.playerX;

@@ -11,7 +11,8 @@ export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   hairColor: '#6b4423',
   skinColor: '#e2c2a3',
   tunicColor: '#2d5a36',
-  capeColor: '#7c1d26'
+  capeColor: '#7c1d26',
+  gender: 'male'
 };
 
 // Default starter spawn: center of the Oakhaven Keep plaza, facing north toward the gate.
@@ -72,7 +73,6 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
   const state: GameState = {
     playerName,
     appearance: { ...DEFAULT_CHARACTER_APPEARANCE },
-    starterClass: 'swordsman',
     characterCreated: false,
     playerX: DEFAULT_PLAYER_X,
     playerY: DEFAULT_PLAYER_Y,
