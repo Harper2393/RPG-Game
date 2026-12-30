@@ -39,6 +39,7 @@ import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
 import { TerrainEdgeBlender, sampleTerrainColorGrid } from './terrainEdges';
 import { buildDawnportExpansion } from '../world/dawnportExpansion';
+import { NavGrid, type NavWaypoint } from '../world/NavGrid';
 import { ContactShadowManager } from './ContactShadows';
 
 export const DEFAULT_STAGE_WIDTH = 844;
@@ -95,10 +96,6 @@ const FOG_DENSITY = 0.0068;
 const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
 
-/** Seconds a monster/companion commits to one steer side before re-electing. */
-const STEER_HYSTERESIS_SECONDS = 1.2;
-/** Consecutive blocked frames before an idle wanderer picks a new wander target. */
-const IDLE_RETARGET_TICKS = 24;
 const SUN_DIR = TWILIGHT_SUN_DIR;
 const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
 
@@ -677,13 +674,14 @@ interface WorldMonsterInstance {
   /** Unique instance id for this life; equals spawnId for the first life and
    *  `${spawnId}:gen<N>` after each respawn. */
   instanceId: string;
-  /** Last chosen steer side (-1 = left, 0 = none, +1 = right). Kept while valid so avoidance
-   *  steers smoothly around a collider instead of oscillating side to side each frame. */
-  steerSide: number;
-  /** Seconds remaining on the current steer-side commitment (hysteresis against flipping). */
-  steerSideTimer: number;
-  /** Consecutive render frames with no forward progress; used to trigger unstuck nudges. */
-  stuckTicks: number;
+  /** Current NavGrid A* waypoint route (cell centres), or null. */
+  navPath: NavWaypoint[] | null;
+  /** Index into navPath of the next waypoint to reach. */
+  navPathIdx: number;
+  /** Seconds until the next chase repath (chasing only). */
+  navRepath: number;
+  /** Seconds to stay settled at home after returning before wandering again. */
+  idleSettleTimer: number;
   /** Seconds remaining until this dead monster respawns at home (-1 when not pending). */
   respawnTimer: number;
 }
@@ -698,12 +696,10 @@ interface AmbientNpcInstance {
   speed: number;
   radius: number;
   phase: number;
-  /** Last chosen steer side (-1 = left, 0 = none, +1 = right). */
-  steerSide: number;
-  /** Seconds remaining on the current steer-side commitment. */
-  steerSideTimer: number;
-  /** Consecutive render frames with no forward progress. */
-  stuckTicks: number;
+  /** Current NavGrid A* waypoint route (cell centres), or null. */
+  navPath: NavWaypoint[] | null;
+  /** Index into navPath of the next waypoint to reach. */
+  navPathIdx: number;
 }
 
 interface GroundLootVisual {
@@ -892,6 +888,9 @@ export class SceneShell {
   private pendingTargetSpawnId: string | null = null;
   private walkTime = 0;
 
+  /** Unified navigation grid, baked once the full world collision is registered. */
+  private navGrid: NavGrid | null = null;
+
   // Animation & lifecycle state
   private currentStationKey = 'idle';
   private animTime = 0;
@@ -1016,6 +1015,7 @@ export class SceneShell {
     this.buildMountainRings();
     this.buildVolumetricSunbeams();
     this.buildWorld();
+
     this.buildInstancedGrass();
 
     // Check WebGL availability
@@ -5077,12 +5077,24 @@ export class SceneShell {
           speed: spec.speed,
           radius: spec.radius,
           phase: spec.phase,
-          steerSide: 0,
-          steerSideTimer: 0,
-          stuckTicks: 0
+          navPath: null,
+          navPathIdx: 0
         });
       }
     });
+
+    // Bake the unified NavGrid once every building, fence, tree, rock, water
+    // probe and Dawnport expansion prop has registered its collision. This runs
+    // after buildDawnportExpansion so the grid covers the full world.
+    this.navGrid = new NavGrid({
+      minX: WORLD_MIN_X,
+      maxX: WORLD_MAX_X,
+      minZ: WORLD_MIN_Z,
+      maxZ: WORLD_MAX_Z,
+      cellSize: 0.5,
+      colliderClearance: 0.65,
+      worldCollision: this.worldCollision
+    }).bake();
   }
 
   private buildRoamingMonsters(): void {
@@ -5126,9 +5138,10 @@ export class SceneShell {
         curZ: spawn.z,
         aiState: 'idle',
         leashRadius: 10.0,
-        steerSide: 0,
-        steerSideTimer: 0,
-        stuckTicks: 0,
+        navPath: null,
+        navPathIdx: 0,
+        navRepath: 0,
+        idleSettleTimer: 0,
         respawnTimer: -1,
         // First life: instance id is the stable spawn id, generation 0.
         spawnGeneration: 0,
@@ -6082,336 +6095,97 @@ export class SceneShell {
     return mesh;
   }
 
-  private buildRouteWaypoints(destX: number, destZ: number): THREE.Vector3[] {
-    let clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
-    let clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
+  /**
+   * Build NavGrid A* tile waypoints from the player to a world destination.
+   * The grid already encodes every building, wall, fence, tree, rock, prop and
+   * water body, so A* routes around them naturally — no special-case via-points
+   * are needed for docks, bridges, gatehouse arches or the fountain.
+   *
+   * If the destination falls inside a blocked object it is snapped to the
+   * nearest walkable perimeter tile (OSRS behaviour).
+   */
+  private buildRouteWaypoints(destX: number, destZ: number): {
+    waypoints: THREE.Vector3[];
+    finalDest: { x: number; z: number };
+  } {
+    const clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
+    const clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
 
-    // Gently keep player out of deep pond, ocean, or river (except railed decks!)
-    const destOnDock =
-      isOnCoastalDock(clampedX, clampedZ) ||
-      isOnRiverBridge(clampedX, clampedZ) ||
-      isOnDawnportDock(clampedX, clampedZ);
-    if (!destOnDock && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
-      if (clampedX > 160.0 && clampedZ >= -70 && clampedZ <= 80) {
-        clampedX = 159.0;
-      } else if (clampedZ > 24 && Math.abs(clampedX) <= 68) {
-        if (Math.abs(clampedX) <= 3.0) {
-          clampedZ = Math.min(clampedZ, 51.8);
-        } else {
-          while (clampedZ > 24 && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
-            clampedZ -= 0.4;
-          }
-        }
-      } else if (clampedX > 46 && clampedX < 63) {
-        const riverX = getSilverbrookRiverCenterX(clampedZ);
-        clampedX = clampedX < riverX ? riverX - 4.6 : riverX + 4.6;
-      } else {
-        const dx = clampedX - POND_CENTER_X;
-        const dz = clampedZ - POND_CENTER_Z;
-        const len = Math.hypot(dx, dz) || 1;
-        clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, POND_CENTER_X + (dx / len) * 4.5));
-        clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, POND_CENTER_Z + (dz / len) * 3.35));
-      }
-    }
+    const dest = this.navGrid
+      ? this.navGrid.snapToWalkable(clampedX, clampedZ) ?? { x: clampedX, z: clampedZ }
+      : { x: clampedX, z: clampedZ };
+
+    const startX = this.playerGroup.position.x;
+    const startZ = this.playerGroup.position.z;
+    const path = this.navGrid ? this.navGrid.findPath(startX, startZ, dest.x, dest.z) : null;
 
     const waypoints: THREE.Vector3[] = [];
-    let curX = this.playerGroup.position.x;
-    let curZ = this.playerGroup.position.z;
-
-    const pushWp = (wx: number, wz: number) => {
-      const wy = this.getSurfaceY(wx, wz);
-      waypoints.push(new THREE.Vector3(wx, wy, wz));
-      curX = wx;
-      curZ = wz;
-    };
-
-    const startOnWestWing = curX < -2.0 && curZ >= 41.2 && curZ <= 46.1;
-    const startOnEastWing = curX > 2.0 && curZ >= 43.2 && curZ <= 48.1;
-    const startOnMainPier = Math.abs(curX) <= 2.35 && curZ >= 31.0 && curZ <= 52.5;
-    const startOnAnyDock = startOnWestWing || startOnEastWing || startOnMainPier;
-
-    const destOnWestWing = clampedX < -2.0 && clampedZ >= 41.2 && clampedZ <= 46.1;
-    const destOnEastWing = clampedX > 2.0 && clampedZ >= 43.2 && clampedZ <= 48.1;
-    const destOnMainPier = Math.abs(clampedX) <= 2.35 && clampedZ >= 31.0 && clampedZ <= 52.5;
-    const destOnAnyDock = destOnWestWing || destOnEastWing || destOnMainPier;
-
-    if (startOnAnyDock && !destOnAnyDock) {
-      if (startOnWestWing) pushWp(0, 43.65);
-      if (startOnEastWing) pushWp(0, 45.65);
-      pushWp(0, 30.2);
-    } else if (!startOnAnyDock && destOnAnyDock) {
-      pushWp(0, 30.2);
-      if (destOnWestWing) pushWp(0, 43.65);
-      if (destOnEastWing) pushWp(0, 45.65);
-    } else if (startOnAnyDock && destOnAnyDock) {
-      if (startOnWestWing && !destOnWestWing) pushWp(0, 43.65);
-      if (startOnEastWing && !destOnEastWing) pushWp(0, 45.65);
-      if (!startOnWestWing && destOnWestWing) pushWp(0, 43.65);
-      if (!startOnEastWing && destOnEastWing) pushWp(0, 45.65);
-    }
-
-    // Route through East Gatehouse arch (KEEP_HALF_X, 0) if crossing east keep wall outside arch gap
-    const crossesEastWall =
-      (curX < KEEP_HALF_X - 0.6 && clampedX > KEEP_HALF_X + 0.6) ||
-      (curX > KEEP_HALF_X + 0.6 && clampedX < KEEP_HALF_X - 0.6);
-    if (crossesEastWall) {
-      const t = (KEEP_HALF_X - curX) / (clampedX - curX);
-      const crossZ = curZ + (clampedZ - curZ) * t;
-      if (crossZ > NORTH_WALL_Z - 1.5 && crossZ < SOUTH_WALL_Z + 1.5 && Math.abs(crossZ) > EAST_ARCH_HALF_W - 0.3) {
-        const approachX = curX < KEEP_HALF_X ? KEEP_HALF_X - 2.0 : KEEP_HALF_X + 2.0;
-        const exitX = curX < KEEP_HALF_X ? KEEP_HALF_X + 2.0 : KEEP_HALF_X - 2.0;
-        pushWp(approachX, 0);
-        pushWp(exitX, 0);
+    if (path) {
+      // Corner-cutting smoothing: drop intermediate waypoints whenever the
+      // straight segment stays fully walkable, so the player cuts corners
+      // instead of marching cell to cell (and avoids wasting a frame per
+      // waypoint at each cell centre).
+      const smoothed: NavWaypoint[] = [path[0]];
+      let i = 0;
+      while (i < path.length - 1) {
+        let last = i + 1;
+        for (let j = i + 2; j < path.length; j++) {
+          if (
+            this.worldCollision.isSegmentWalkable(
+              path[i].x,
+              path[i].z,
+              path[j].x,
+              path[j].z,
+              ACTOR_RADIUS
+            )
+          ) {
+            last = j;
+          } else {
+            break;
+          }
+        }
+        smoothed.push(path[last]);
+        i = last;
       }
-    }
-
-    // Route across Silverbrook River via nearest railed bridge (Main Trade z=-4.0 or South Footbridge z=15.8)
-    const crossesRiver =
-      (curX < SILVERBROOK_RIVER_X - 3.0 && clampedX > SILVERBROOK_RIVER_X + 3.0) ||
-      (curX > SILVERBROOK_RIVER_X + 3.0 && clampedX < SILVERBROOK_RIVER_X - 3.0);
-    if (crossesRiver && clampedZ > -70 && clampedZ < 55) {
-      const bridgeZ = Math.abs(clampedZ - 15.8) < Math.abs(clampedZ + 4.0) ? 15.8 : -4.0;
-      const westX = bridgeZ === -4.0 ? 48.2 : 49.2;
-      const eastX = bridgeZ === -4.0 ? 59.8 : 60.8;
-      if (curX < SILVERBROOK_RIVER_X) {
-        pushWp(westX, bridgeZ);
-        pushWp(eastX, bridgeZ);
-      } else {
-        pushWp(eastX, bridgeZ);
-        pushWp(westX, bridgeZ);
-      }
-    }
-
-    // Route through North Gatehouse arch (0, NORTH_WALL_Z) if crossing north keep wall outside arch gap
-    const crossesNorthWall =
-      (curZ > NORTH_WALL_Z + 0.6 && clampedZ < NORTH_WALL_Z - 0.6) ||
-      (curZ < NORTH_WALL_Z - 0.6 && clampedZ > NORTH_WALL_Z + 0.6);
-    if (crossesNorthWall) {
-      const t = (NORTH_WALL_Z - curZ) / (clampedZ - curZ);
-      const crossX = curX + (clampedX - curX) * t;
-      if (Math.abs(crossX) > GATE_ARCH_HALF_W - 0.3 && Math.abs(crossX) < KEEP_HALF_X + 2.0) {
-        const approachZ = curZ > NORTH_WALL_Z ? NORTH_WALL_Z + 1.9 : NORTH_WALL_Z - 1.9;
-        const exitZ = curZ > NORTH_WALL_Z ? NORTH_WALL_Z - 1.9 : NORTH_WALL_Z + 1.9;
-        pushWp(0, approachZ);
-        pushWp(0, exitZ);
-      }
-    }
-
-    // Route through South Gatehouse arch (0, SOUTH_WALL_Z) if crossing south wall outside arch gap
-    const crossesSouthWall =
-      (curZ < SOUTH_WALL_Z - 0.6 && clampedZ > SOUTH_WALL_Z + 0.6) ||
-      (curZ > SOUTH_WALL_Z + 0.6 && clampedZ < SOUTH_WALL_Z - 0.6);
-    if (crossesSouthWall) {
-      const t = (SOUTH_WALL_Z - curZ) / (clampedZ - curZ);
-      const crossX = curX + (clampedX - curX) * t;
-      if (Math.abs(crossX) > SOUTH_ARCH_HALF_W - 0.3 && Math.abs(crossX) < KEEP_HALF_X + 2.0) {
-        const approachZ = curZ < SOUTH_WALL_Z ? SOUTH_WALL_Z - 1.9 : SOUTH_WALL_Z + 1.9;
-        const exitZ = curZ < SOUTH_WALL_Z ? SOUTH_WALL_Z + 1.9 : SOUTH_WALL_Z - 1.9;
-        pushWp(0, approachZ);
-        pushWp(0, exitZ);
-      }
-    }
-
-    // Route smoothly around Central Fountain / Lodestone (0, 0, r=2.22) if path cuts through it
-    const crossesPlazaZ = (curZ > 2.2 && clampedZ < -2.2) || (curZ < -2.2 && clampedZ > 2.2);
-    if (crossesPlazaZ) {
-      const t = (0 - curZ) / (clampedZ - curZ);
-      const crossX = curX + (clampedX - curX) * t;
-      if (Math.abs(crossX) < 2.65) {
-        const side = crossX >= 0 ? 3.15 : -3.15;
-        const appZ = curZ > 0 ? 2.85 : -2.85;
-        const exZ = curZ > 0 ? -2.85 : 2.85;
-        pushWp(side, appZ);
-        pushWp(side, exZ);
-      }
-    }
-
-    // Lightweight local A* grid path over the final leg: route around trees,
-    // rocks, fences, buildings and other colliders instead of walking straight
-    // into them and sliding. Special via-points above (docks, gatehouse arches,
-    // river bridges, fountain) are kept as anchors; the A* connects the last
-    // anchor to the destination and the whole list is corner-cut smoothed.
-    const aStar = this.computeAStarPath(curX, curZ, clampedX, clampedZ);
-    if (aStar) {
-      for (const wp of aStar) {
-        const prev = waypoints[waypoints.length - 1];
-        if (prev && Math.hypot(wp.x - prev.x, wp.z - prev.z) < 1e-3) continue;
-        pushWp(wp.x, wp.z);
+      for (const wp of smoothed) {
+        waypoints.push(new THREE.Vector3(wp.x, this.getSurfaceY(wp.x, wp.z), wp.z));
       }
     } else {
-      pushWp(clampedX, clampedZ);
+      waypoints.push(new THREE.Vector3(dest.x, this.getSurfaceY(dest.x, dest.z), dest.z));
     }
-    this.smoothWaypoints(waypoints);
-    return waypoints;
+    return { waypoints, finalDest: dest };
   }
 
   /**
-   * Lightweight local 2D-grid A* from (startX, startZ) to (endX, endZ) using
-   * WorldCollision walkability. Cell size is about one actor diameter so each
-   * cell centre stands clear of colliders. Returns waypoints from start to end
-   * (inclusive), or null when no route exists within the node budget (caller
-   * falls back to the direct destination).
+   * Begin following a NavGrid waypoint route. `finalDest` is the (possibly
+   * snapped) destination shown by the destination ring.
    */
-  private computeAStarPath(startX: number, startZ: number, endX: number, endZ: number): THREE.Vector3[] | null {
-    const cellSize = 0.5;
-    const margin = 0.85;
-    const maxNodes = 300;
-
-    const startIx = Math.round(startX / cellSize);
-    const startIy = Math.round(startZ / cellSize);
-    const endIx = Math.round(endX / cellSize);
-    const endIy = Math.round(endZ / cellSize);
-
-    const cellX = (ix: number) => ix * cellSize;
-    const cellZ = (iy: number) => iy * cellSize;
-    const key = (ix: number, iy: number) => `${ix},${iy}`;
-
-    if (!this.worldCollision.isPointWalkable(cellX(startIx), cellZ(startIy), margin)) return null;
-
-    // Trivial: already at the destination cell.
-    if (startIx === endIx && startIy === endIy) {
-      return [new THREE.Vector3(startX, 0, startZ)];
-    }
-
-    const h = (ix: number, iy: number) =>
-      Math.hypot((ix - endIx) * cellSize, (iy - endIy) * cellSize);
-
-    type AStarNode = { ix: number; iy: number; g: number; f: number };
-    const open: AStarNode[] = [{ ix: startIx, iy: startIy, g: 0, f: h(startIx, startIy) }];
-    const closed = new Set<string>();
-    const gBest = new Map<string, number>();
-    const parent = new Map<string, { ix: number; iy: number }>();
-    let goalNode: AStarNode | null = null;
-    let nodesPopped = 0;
-
-    while (open.length > 0) {
-      // Pop the open node with the lowest f (lightweight; open set stays small).
-      let bestIdx = 0;
-      for (let i = 1; i < open.length; i++) {
-        if (open[i].f < open[bestIdx].f) bestIdx = i;
-      }
-      const cur = open.splice(bestIdx, 1)[0];
-      const ckey = key(cur.ix, cur.iy);
-      if (closed.has(ckey)) continue;
-      closed.add(ckey);
-      nodesPopped += 1;
-      if (nodesPopped > maxNodes) return null;
-
-      if (cur.ix === endIx && cur.iy === endIy) {
-        goalNode = cur;
-        break;
-      }
-
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if (dx === 0 && dy === 0) continue;
-          const nx = cur.ix + dx;
-          const ny = cur.iy + dy;
-          const nkey = key(nx, ny);
-          if (closed.has(nkey)) continue;
-          const wx = cellX(nx);
-          const wz = cellZ(ny);
-          if (!this.worldCollision.isPointWalkable(wx, wz, margin)) continue;
-          // Never cut diagonally through a corner: both cardinal neighbours
-          // must be walkable.
-          if (dx !== 0 && dy !== 0) {
-            if (
-              !this.worldCollision.isPointWalkable(cellX(nx), cellZ(cur.iy), margin) ||
-              !this.worldCollision.isPointWalkable(cellX(cur.ix), cellZ(ny), margin)
-            ) {
-              continue;
-            }
-          }
-          const stepCost = Math.hypot(dx, dy) * cellSize;
-          const ng = cur.g + stepCost;
-          const prevG = gBest.get(nkey);
-          if (prevG !== undefined && prevG <= ng) continue;
-          gBest.set(nkey, ng);
-          parent.set(nkey, { ix: cur.ix, iy: cur.iy });
-          open.push({ ix: nx, iy: ny, g: ng, f: ng + h(nx, ny) });
-        }
-      }
-    }
-
-    if (!goalNode) return null;
-
-    // Reconstruct the path from goal back to start using stored parents.
-    const path: THREE.Vector3[] = [];
-    let cx = endIx;
-    let cy = endIy;
-    for (let safety = 0; safety < 1000; safety++) {
-      path.push(new THREE.Vector3(cellX(cx), 0, cellZ(cy)));
-      if (cx === startIx && cy === startIy) break;
-      const p = parent.get(key(cx, cy));
-      if (!p) return null;
-      cx = p.ix;
-      cy = p.iy;
-    }
-    path.reverse();
-
-    // Snap the first waypoint back to the exact start so the path begins where
-    // the player is, and append the exact destination as the final waypoint
-    // (the short final leg is resolved frame by frame with sliding).
-    path[0] = new THREE.Vector3(startX, 0, startZ);
-    path.push(new THREE.Vector3(endX, 0, endZ));
-    return path;
-  }
-
-  /**
-   * Corner-cutting / path smoothing: drop intermediate waypoints whenever the
-   * straight segment between two waypoints stays fully walkable (with margin),
-   * so the player cuts corners smoothly instead of marching cell to cell.
-   * Segments that would cross a collider, water, or the world boundary keep
-   * their intermediate waypoints.
-   */
-  private smoothWaypoints(waypoints: THREE.Vector3[]): void {
-    if (waypoints.length < 3) return;
-    const margin = 0.85;
-    const out: THREE.Vector3[] = [waypoints[0]];
-    let i = 0;
-    while (i < waypoints.length - 1) {
-      let last = i + 1;
-      for (let j = i + 2; j < waypoints.length; j++) {
-        if (
-          this.worldCollision.isSegmentWalkable(
-            waypoints[i].x,
-            waypoints[i].z,
-            waypoints[j].x,
-            waypoints[j].z,
-            margin
-          )
-        ) {
-          last = j;
-        } else {
-          break;
-        }
-      }
-      out.push(waypoints[last]);
-      i = last;
-    }
-    waypoints.length = 0;
-    waypoints.push(...out);
-  }
-
-  public moveToPosition(x: number, z: number): void {
-    const waypoints = this.buildRouteWaypoints(x, z);
-    const finalDest = waypoints[waypoints.length - 1];
+  private startMovement(
+    waypoints: THREE.Vector3[],
+    finalDest: { x: number; z: number },
+    interaction: SceneInteraction | null
+  ): void {
     this.moveWaypoints = waypoints.slice(1);
-    this.playerTargetPos.copy(waypoints[0]);
+    this.playerTargetPos.copy(waypoints[0] ?? new THREE.Vector3(finalDest.x, 0, finalDest.z));
     this.isPlayerWalking = true;
-    this.pendingInteraction = null;
+    this.pendingInteraction = interaction;
     this.pendingTargetSpawnId = null;
     this.targetedSpawnId = null;
     this.targetRing.visible = false;
 
-    this.destRing.position.set(finalDest.x, finalDest.y + 0.05, finalDest.z);
+    const destY = this.getSurfaceY(finalDest.x, finalDest.z);
+    this.destRing.position.set(finalDest.x, destY + 0.05, finalDest.z);
     this.destRing.scale.set(0.18, 0.18, 0.18);
     this.destRing.visible = true;
     this.destRingTimer = 0;
+  }
 
+  public moveToPosition(x: number, z: number): void {
+    const { waypoints, finalDest } = this.buildRouteWaypoints(x, z);
+    this.startMovement(waypoints, finalDest, null);
     this.onInteract?.({
       type: 'move',
-      targetPos: finalDest.clone()
+      targetPos: new THREE.Vector3(finalDest.x, 0, finalDest.z)
     });
   }
 
@@ -6516,11 +6290,13 @@ export class SceneShell {
         this.pendingInteraction = null;
         this.executeInteraction(interaction);
       } else {
-        const waypoints = this.buildRouteWaypoints(inst.curX, inst.curZ);
+        const { waypoints, finalDest } = this.buildRouteWaypoints(inst.curX, inst.curZ);
         this.moveWaypoints = waypoints.slice(1);
-        this.playerTargetPos.copy(waypoints[0]);
+        this.playerTargetPos.copy(waypoints[0] ?? new THREE.Vector3(finalDest.x, 0, finalDest.z));
         this.isPlayerWalking = true;
         this.pendingInteraction = interaction;
+        // Keep the combat target ring on the monster; targetedSpawnId stays set
+        // so the update loop fires the attack once the player reaches weapon range.
       }
       return;
     }
@@ -6561,11 +6337,8 @@ export class SceneShell {
         targetX = stand.x;
         targetZ = stand.z;
       }
-      const waypoints = this.buildRouteWaypoints(targetX, targetZ);
-      this.moveWaypoints = waypoints.slice(1);
-      this.playerTargetPos.copy(waypoints[0]);
-      this.isPlayerWalking = true;
-      this.pendingInteraction = interaction;
+      const { waypoints, finalDest } = this.buildRouteWaypoints(targetX, targetZ);
+      this.startMovement(waypoints, finalDest, interaction);
     } else {
       this.executeInteraction(interaction);
     }
@@ -6592,6 +6365,8 @@ export class SceneShell {
   public getMonsterInstance(spawnId: string): WorldMonsterInstance | undefined {
     return this.monsterMap.get(spawnId);
   }
+
+
 
   public getMonsters(): readonly WorldMonsterInstance[] {
     return this.monsters;
@@ -7375,35 +7150,32 @@ export class SceneShell {
     });
 
     // NPC breathing animations
-    // Ambient NPC patrol wander (constrained by water, rails, boulders, and walls)
+    // Ambient NPC patrol wander via NavGrid waypoints (constrained by water,
+    // rails, boulders, and walls — the grid already marks those blocked).
     for (const npc of this.ambientNpcs) {
-      const ang = this.animTime * npc.speed + npc.phase;
-      const wantX = npc.homeX + Math.cos(ang) * npc.radius;
-      const wantZ = npc.homeZ + Math.sin(ang * 0.9) * (npc.radius * 0.72);
-      const lookX = npc.homeX + Math.cos(ang + 0.08) * npc.radius;
-      const lookZ = npc.homeZ + Math.sin((ang + 0.08) * 0.9) * (npc.radius * 0.72);
-      const direct = this.worldCollision.resolveMovement(npc.curX, npc.curZ, wantX, wantZ, ACTOR_RADIUS);
-      let res: { x: number; z: number };
-      if (!direct.blocked) {
-        npc.steerSide = 0;
-        npc.steerSideTimer = 0;
-        npc.stuckTicks = 0;
-        res = direct;
-      } else {
-        // Wander target blocked by an obstacle: steer left/right around it with
-        // hysteresis instead of sliding back and forth.
-        const dirX = wantX - npc.curX;
-        const dirZ = wantZ - npc.curZ;
-        const dist = Math.hypot(dirX, dirZ);
-        const step = Math.min(dist, npc.speed * dt);
-        const sdx = dist > 1e-4 ? dirX / dist : 0;
-        const sdz = dist > 1e-4 ? dirZ / dist : 1;
-        res = this.steerAroundBlocker(npc.curX, npc.curZ, sdx, sdz, ACTOR_RADIUS, step, dt, npc);
+      // Pick a new random walkable wander tile when the current route is done.
+      if (!npc.navPath || npc.navPathIdx >= npc.navPath.length) {
+        const target = this.navGrid?.pickRandomWalkable(npc.homeX, npc.homeZ, npc.radius);
+        npc.navPath = target
+          ? this.navGrid!.findPath(npc.curX, npc.curZ, target.x, target.z) ?? null
+          : null;
+        npc.navPathIdx = 0;
+      }
+      let res = { x: npc.curX, z: npc.curZ, idx: npc.navPathIdx };
+      if (npc.navPath && npc.navPathIdx < npc.navPath.length) {
+        res = this.advanceAlongPath(
+          npc.curX, npc.curZ, npc.navPath, npc.navPathIdx, npc.speed, dt
+        );
+        npc.navPathIdx = res.idx;
       }
       npc.curX = res.x;
       npc.curZ = res.z;
       npc.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-      npc.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
+      const wp =
+        npc.navPath && npc.navPathIdx < npc.navPath.length
+          ? npc.navPath[npc.navPathIdx]
+          : { x: npc.homeX, z: npc.homeZ };
+      npc.rig.root.rotation.y = Math.atan2(wp.x - npc.curX, wp.z - npc.curZ);
     }
     for (const npc of this.npcRigs) {
       animateNpc(npc, this.animTime);
@@ -7479,22 +7251,40 @@ export class SceneShell {
           }
 
           if (distToPlayer > attackRange) {
-            // Close the distance to weapon range before attacking.
+            // Close the distance to weapon range before attacking, following
+            // NavGrid A* waypoints. Repatch toward the player every ~0.5s so the
+            // chase tracks a moving target around the world instead of spinning.
             const chaseSpeed = chaseSpeedFor(m.speed);
-            const step = Math.min(distToPlayer - attackRange + 0.05, chaseSpeed * dt);
-            const wantX = m.curX + (dx / distToPlayer) * step;
-            const wantZ = m.curZ + (dz / distToPlayer) * step;
+            m.navRepath -= dt;
+            if (
+              m.navRepath <= 0 ||
+              !m.navPath ||
+              m.navPathIdx >= (m.navPath?.length ?? 0)
+            ) {
+              m.navRepath = 0.5;
+              const target = this.navGrid!.snapToWalkable(playerPos.x, playerPos.z);
+              if (target) {
+                m.navPath = this.navGrid!.findPath(m.curX, m.curZ, target.x, target.z) ?? null;
+                m.navPathIdx = 0;
+              } else {
+                m.navPath = null;
+                m.navPathIdx = 0;
+              }
+            }
             const prevX = m.curX;
             const prevZ = m.curZ;
-            const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, step, dt);
-
-            m.curX = res.x;
-            m.curZ = res.z;
-            m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-            // Face the actual movement direction when sliding around an obstacle,
-            // otherwise keep facing the player.
-            const moveDx = res.x - prevX;
-            const moveDz = res.z - prevZ;
+            if (m.navPath && m.navPathIdx < m.navPath.length) {
+              const res = this.advanceAlongPath(
+                m.curX, m.curZ, m.navPath, m.navPathIdx, chaseSpeed, dt
+              );
+              m.curX = res.x;
+              m.curZ = res.z;
+              m.navPathIdx = res.idx;
+            }
+            m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
+            // Face the actual movement direction when advancing, otherwise keep facing the player.
+            const moveDx = m.curX - prevX;
+            const moveDz = m.curZ - prevZ;
             m.rig.root.rotation.y =
               Math.hypot(moveDx, moveDz) > 1e-4 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
             if (Math.hypot(moveDx, moveDz) > 1e-4) {
@@ -7518,22 +7308,49 @@ export class SceneShell {
           m.aiState = 'idle';
         } else {
           const returnSpeed = 2.0;
-          const step = Math.min(distToHome, returnSpeed * dt);
-          const wantX = m.curX + (dx / distToHome) * step;
-          const wantZ = m.curZ + (dz / distToHome) * step;
-          const prevX = m.curX;
-          const prevZ = m.curZ;
-          const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, step, dt);
+          // Final approach: when close to home, step directly toward it so the
+          // monster reaches the spawn point even if its cell is not grid-walkable.
+          if (distToHome <= 1.5) {
 
-          m.curX = res.x;
-          m.curZ = res.z;
-          m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-          const moveDx = res.x - prevX;
-          const moveDz = res.z - prevZ;
-          m.rig.root.rotation.y =
-            Math.hypot(moveDx, moveDz) > 1e-4 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
-          if (Math.hypot(moveDx, moveDz) > 1e-4) {
-            m.movePhase += dt * (returnSpeed * 2.5);
+            // Use a small radius for the final approach so the monster can settle
+            // onto its spawn point even when the grid clearance is tight.
+            // Snap onto home when close enough.
+            m.curX = m.homeX;
+            m.curZ = m.homeZ;
+            m.rig.root.position.set(m.homeX, this.getSurfaceY(m.homeX, m.homeZ), m.homeZ);
+            m.aiState = 'idle';
+            m.idleSettleTimer = 2.0;
+          } else {
+            // Walk home via NavGrid waypoints; repath occasionally in case the
+            // route is temporarily blocked.
+            m.navRepath -= dt;
+            if (
+              !m.navPath ||
+              m.navRepath <= 0 ||
+              m.navPathIdx >= (m.navPath?.length ?? 0)
+            ) {
+              m.navRepath = 1.0;
+              m.navPath = this.navGrid!.findPath(m.curX, m.curZ, m.homeX, m.homeZ) ?? null;
+              m.navPathIdx = 0;
+            }
+            const prevX = m.curX;
+            const prevZ = m.curZ;
+            if (m.navPath && m.navPathIdx < m.navPath.length) {
+              const res = this.advanceAlongPath(
+                m.curX, m.curZ, m.navPath, m.navPathIdx, returnSpeed, dt
+              );
+              m.curX = res.x;
+              m.curZ = res.z;
+              m.navPathIdx = res.idx;
+            }
+            m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
+            const moveDx = m.curX - prevX;
+            const moveDz = m.curZ - prevZ;
+            m.rig.root.rotation.y =
+              Math.hypot(moveDx, moveDz) > 1e-4 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
+            if (Math.hypot(moveDx, moveDz) > 1e-4) {
+              m.movePhase += dt * (returnSpeed * 2.5);
+            }
           }
         }
       } else {
@@ -7554,29 +7371,39 @@ export class SceneShell {
             this.onEnemyPursuitChange?.(m.spawnId, m.enemyId, true, distToPlayer <= 1.9);
           }
         }
-        // Ambient idle patrol wander (constrained by water, rails, boulders, and walls)
-        const ang = this.animTime * m.speed + m.phase;
-        const wantX = m.homeX + Math.cos(ang) * m.radius;
-        const wantZ = m.homeZ + Math.sin(ang * 0.9) * (m.radius * 0.72);
-        const lookX = m.homeX + Math.cos(ang + 0.08) * m.radius;
-        const lookZ = m.homeZ + Math.sin((ang + 0.08) * 0.9) * (m.radius * 0.72);
+        // Ambient idle wander via NavGrid waypoints: pick a random walkable
+        // tile near home and follow the route; pick a new tile when done.
+        m.idleSettleTimer = Math.max(0, m.idleSettleTimer - dt);
+        if (m.idleSettleTimer > 0) {
+          // Stay settled at home briefly after returning; don't wander yet.
+          m.navPath = null;
+          m.navPathIdx = 0;
+          m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
+        } else if (!m.navPath || m.navPathIdx >= (m.navPath?.length ?? 0)) {
+          const target = this.navGrid?.pickRandomWalkable(m.homeX, m.homeZ, m.radius);
+          m.navPath = target
+            ? this.navGrid!.findPath(m.curX, m.curZ, target.x, target.z) ?? null
+            : null;
+          m.navPathIdx = 0;
+        }
         const prevX = m.curX;
         const prevZ = m.curZ;
-        const res = this.resolveMonsterMovement(m, wantX, wantZ, ACTOR_RADIUS, m.speed * dt, dt);
-        m.curX = res.x;
-        m.curZ = res.z;
-        m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-        m.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
-        if (Math.hypot(res.x - prevX, res.z - prevZ) > 1e-4) {
-          m.movePhase += dt * (m.speed * 7.5);
+        if (m.navPath && m.navPathIdx < m.navPath.length) {
+          const res = this.advanceAlongPath(
+            m.curX, m.curZ, m.navPath, m.navPathIdx, m.speed, dt
+          );
+          m.curX = res.x;
+          m.curZ = res.z;
+          m.navPathIdx = res.idx;
         }
-        // Fully stuck against an obstacle: stop spinning and pick a new valid
-        // wander target instead of hammering the same wall every frame.
-        if (m.stuckTicks >= IDLE_RETARGET_TICKS) {
-          m.phase += Math.PI * 0.5 + Math.random() * Math.PI;
-          m.stuckTicks = 0;
-          m.steerSide = 0;
-          m.steerSideTimer = 0;
+        m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
+        const wp =
+          m.navPath && m.navPathIdx < m.navPath.length
+            ? m.navPath[m.navPathIdx]
+            : { x: m.homeX, z: m.homeZ };
+        m.rig.root.rotation.y = Math.atan2(wp.x - m.curX, wp.z - m.curZ);
+        if (Math.hypot(m.curX - prevX, m.curZ - prevZ) > 1e-4) {
+          m.movePhase += dt * (m.speed * 7.5);
         }
       }
 
@@ -7801,204 +7628,36 @@ export class SceneShell {
   }
 
   /**
-   * Lightweight sliding obstacle avoidance for roaming monsters.
-   *
-   * Checks the path ahead along the enemy's movement vector through
-   * WorldCollision (which already slides along wall surfaces). When a
-   * collider blocks the way, the enemy steers smoothly left or right
-   * around it by probing lateral waypoints and re-resolving movement,
-   * keeping the previously chosen steer side while it remains valid so
-   * the path does not jitter side to side. If the enemy is completely
-   * stuck (boxed in by colliders), it nudges itself free with small probe
-   * moves in a few directions. Only a handful of resolveMovement probes
-   * run, and only when the direct path is blocked, so mobile FPS is not
-   * hurt.
+   * Advance one frame along a NavGrid waypoint path, sliding the actor along
+   * the current segment via WorldCollision so it never tunnels through a
+   * collider. Returns the new position plus the next waypoint index; when the
+   * actor reaches the current waypoint it snaps onto it and advances.
    */
-  private resolveMonsterMovement(
-    m: WorldMonsterInstance,
-    wantX: number,
-    wantZ: number,
-    actorRadius: number,
-    maxStep: number,
+  private advanceAlongPath(
+    curX: number,
+    curZ: number,
+    path: NavWaypoint[],
+    idx: number,
+    speed: number,
     dt: number
-  ): { x: number; z: number } {
-    const curX = m.curX;
-    const curZ = m.curZ;
-    const totalDx = wantX - curX;
-    const totalDz = wantZ - curZ;
-    const dist = Math.hypot(totalDx, totalDz);
-    if (dist < 1e-4) {
-      return { x: curX, z: curZ };
+  ): { x: number; z: number; idx: number } {
+    if (idx >= path.length) return { x: curX, z: curZ, idx };
+    const wp = path[idx];
+    const dx = wp.x - curX;
+    const dz = wp.z - curZ;
+    const dist = Math.hypot(dx, dz);
+    // Close enough to the waypoint: snap onto it and advance to the next.
+    if (dist <= 0.15) {
+      const next = idx + 1;
+      return next >= path.length
+        ? { x: wp.x, z: wp.z, idx: next }
+        : { x: wp.x, z: wp.z, idx: next };
     }
-
-    const dirX = totalDx / dist;
-    const dirZ = totalDz / dist;
-
-    // 1. Direct movement vector (WorldCollision slides along wall surfaces).
-    const direct = this.worldCollision.resolveMovement(curX, curZ, wantX, wantZ, actorRadius);
-    if (!direct.blocked) {
-      m.steerSide = 0;
-      m.steerSideTimer = 0;
-      m.stuckTicks = 0;
-      return { x: direct.x, z: direct.z };
-    }
-
-    // 2. Direct path blocked: steer around the blocker with a committed turn
-    //    direction so the enemy does not oscillate left/right every frame.
-    return this.steerAroundBlocker(curX, curZ, dirX, dirZ, actorRadius, maxStep, dt, m);
-  }
-
-  /**
-   * Shared anti-spin steering for monsters and wandering animals.
-   *
-   * When the direct path is blocked, multi-angle look-ahead feelers are probed
-   * against WorldCollision to pick the turn direction (left/right) offering the
-   * most forward progress. The chosen side is committed for
-   * STEER_HYSTERESIS_SECONDS (~1.5s) while it keeps producing lateral progress,
-   * so the actor does not flip-flop side to side when it hits a wall. When the
-   * committed side stops working the commitment is dropped and a new side is
-   * elected next frame. When no steer works at all, the actor nudges free or
-   * holds position without tunneling through colliders.
-   *
-   * `state` is any object with steerSide / steerSideTimer / stuckTicks fields
-   * (WorldMonsterInstance or AmbientNpcInstance), updated in place.
-   */
-  private steerAroundBlocker(
-    curX: number,
-    curZ: number,
-    dirX: number,
-    dirZ: number,
-    actorRadius: number,
-    maxStep: number,
-    dt: number,
-    state: { steerSide: number; steerSideTimer: number; stuckTicks: number }
-  ): { x: number; z: number } {
-    const perpX = -dirZ;
-    const perpZ = dirX;
-    const steerCap = Math.max(0.05, maxStep);
-    const minLateral = Math.max(0.08, steerCap * 0.3);
-
-    // Decay the hysteresis commitment. While it runs, the actor keeps the
-    // previously chosen turn side so the path stays smooth.
-    if (state.steerSideTimer > 0) {
-      state.steerSideTimer = Math.max(0, state.steerSideTimer - dt);
-    }
-    const committed = state.steerSide !== 0 && state.steerSideTimer > 0;
-    const candidates: number[] = committed
-      ? [state.steerSide]
-      : this.steerSideFromFeelers(curX, curZ, dirX, dirZ, actorRadius, steerCap);
-
-    let chosenSide = 0;
-    let steerX = curX;
-    let steerZ = curZ;
-
-    for (const side of candidates) {
-      for (const steerDist of [steerCap, steerCap * 2, steerCap * 3]) {
-        const probeX = curX + side * perpX * steerDist;
-        const probeZ = curZ + side * perpZ * steerDist;
-        const res = this.worldCollision.resolveMovement(curX, curZ, probeX, probeZ, actorRadius);
-        const moved = Math.hypot(res.x - curX, res.z - curZ) > 1e-4;
-        const lateral = (res.x - curX) * perpX + (res.z - curZ) * perpZ;
-        const forward = (res.x - curX) * dirX + (res.z - curZ) * dirZ;
-        // Accept a slide that moves the actor sideways around the collider
-        // without driving it straight back into the blocker.
-        if (moved && lateral > minLateral && forward > -steerCap * 1.5) {
-          steerX = res.x;
-          steerZ = res.z;
-          chosenSide = side;
-          break;
-        }
-      }
-      if (chosenSide !== 0) break;
-    }
-
-    if (chosenSide !== 0) {
-      state.steerSide = chosenSide;
-      if (!committed) state.steerSideTimer = STEER_HYSTERESIS_SECONDS;
-      state.stuckTicks = 0;
-      return { x: steerX, z: steerZ };
-    }
-
-    // The committed side (if any) no longer works: drop the commitment so a
-    // new side is elected next frame instead of oscillating.
-    state.steerSideTimer = 0;
-
-    // 3. Completely stuck: nudge free with small probe moves in several directions.
-    state.stuckTicks += 1;
-    const nudge = this.nudgeFree(curX, curZ, actorRadius, dirX, dirZ);
-    if (nudge) {
-      state.steerSide = 0;
-      return { x: nudge.x, z: nudge.z };
-    }
-
-    // Hold position: do not tunnel through colliders or jitter in place.
-    return { x: curX, z: curZ };
-  }
-
-  /**
-   * Multi-angle look-ahead feelers: probe several angles ahead of the movement
-   * vector and pick the turn side (-1 left / +1 right) that keeps the most
-   * forward progress around the blocker. Returns [preferred, opposite] so the
-   * preferred side is tried first, falling back to the other side.
-   */
-  private steerSideFromFeelers(
-    curX: number,
-    curZ: number,
-    dirX: number,
-    dirZ: number,
-    actorRadius: number,
-    steerCap: number
-  ): number[] {
-    const feelerDist = Math.max(1.0, steerCap * 2.5);
-    const angles = [0, -0.4, 0.4, -0.8, 0.8, -1.2, 1.2];
-    let bestSide = 0;
-    let bestScore = -Infinity;
-    for (const ang of angles) {
-      const fx = dirX * Math.cos(ang) - dirZ * Math.sin(ang);
-      const fz = dirX * Math.sin(ang) + dirZ * Math.cos(ang);
-      const res = this.worldCollision.resolveMovement(
-        curX, curZ, curX + fx * feelerDist, curZ + fz * feelerDist, actorRadius
-      );
-      const forward = (res.x - curX) * dirX + (res.z - curZ) * dirZ;
-      const lateral = (res.x - curX) * (-dirZ) + (res.z - curZ) * dirX;
-      // Prefer feelers that keep moving forward; slight lateral bias to pick a side.
-      const score = forward - Math.abs(lateral) * 0.25;
-      if (score > bestScore) {
-        bestScore = score;
-        bestSide = lateral > 0 ? 1 : lateral < 0 ? -1 : 0;
-      }
-    }
-    return bestSide !== 0 ? [bestSide, -bestSide] : [-1, 1];
-  }
-
-  /**
-   * Tries small probe moves in several directions to free a stuck enemy.
-   * Returns the first walkable offset, or null when the enemy is boxed in.
-   */
-  private nudgeFree(
-    x: number,
-    z: number,
-    actorRadius: number,
-    dirX: number,
-    dirZ: number
-  ): { x: number; z: number } | null {
-    const dirs: [number, number][] = [
-      [dirX, dirZ],
-      [-dirX, -dirZ],
-      [-dirZ, dirX],
-      [dirZ, -dirX]
-    ];
-    for (const [dx, dz] of dirs) {
-      const len = Math.hypot(dx, dz);
-      if (len < 1e-4) continue;
-      const probeX = x + (dx / len) * 0.45;
-      const probeZ = z + (dz / len) * 0.45;
-      const res = this.worldCollision.resolveMovement(x, z, probeX, probeZ, actorRadius);
-      if (Math.hypot(res.x - x, res.z - z) > 1e-4) {
-        return { x: res.x, z: res.z };
-      }
-    }
-    return null;
+    const step = Math.min(dist, speed * dt);
+    const res = this.worldCollision.resolveMovement(
+      curX, curZ, curX + (dx / dist) * step, curZ + (dz / dist) * step, ACTOR_RADIUS
+    );
+    return { x: res.x, z: res.z, idx };
   }
 
   public resize(): void {
