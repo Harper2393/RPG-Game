@@ -39,7 +39,13 @@ import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
 import { TerrainEdgeBlender, sampleTerrainColorGrid } from './terrainEdges';
 import { buildDawnportExpansion } from '../world/dawnportExpansion';
-import { NavGrid, type NavWaypoint } from '../world/NavGrid';
+import {
+  NavGrid,
+  normalizeYawAngle,
+  pickWanderTarget,
+  rotateYawToward,
+  type NavWaypoint
+} from '../world/NavGrid';
 import { ContactShadowManager } from './ContactShadows';
 
 export const DEFAULT_STAGE_WIDTH = 844;
@@ -90,6 +96,12 @@ export const POND_CENTER_Z = 7.6;
 export const POND_WATER_Y = 0.02;
 export const OCEAN_WATER_Y = -0.18;
 export const ACTOR_RADIUS = 0.36;
+
+/** Radians per second ambient NPCs turn when facing a new NavGrid waypoint. */
+export const NPC_YAW_TURN_SPEED = 2.8;
+
+/** Radians per second monsters/animals turn when facing a waypoint or the player. */
+export const MONSTER_YAW_TURN_SPEED = 3.2;
 
 const FOG_COLOR_HEX = '#382733';
 const FOG_DENSITY = 0.0068;
@@ -526,36 +538,45 @@ function createSoftParticleTexture(): THREE.CanvasTexture | null {
   }
 }
 
-interface WorldMonsterSpawnDef {
+export interface WorldMonsterSpawnDef {
   spawnId: string;
   enemyId: string;
   x: number;
   z: number;
+  /** Wander/roam radius around the home point (NavGrid tile picks). */
   radius: number;
   speed: number;
   phase: number;
 }
 
-const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
+/**
+ * Starter-zone spawns. Goblins and field rats (the "giant rat" sightings) sit
+ * outside the Oakhaven Keep curtain wall — clear of the stone walls and the
+ * training-yard fence — in open ground spread around the keep. Pasture creatures
+ * use a much larger wander radius so they are never stuck in narrow corners.
+ */
+export const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
   // Oakhaven Keep Training Yard / Pasture & Immediate Gates (non-aggressive Lv 1-3)
-  { spawnId: 'chicken_1', enemyId: 'chicken', x: 8.6, z: -3.6, radius: 1.1, speed: 0.72, phase: 0.2 },
-  { spawnId: 'chicken_2', enemyId: 'chicken', x: 11.4, z: -4.8, radius: 1.0, speed: 0.78, phase: 1.5 },
-  { spawnId: 'chicken_3', enemyId: 'chicken', x: 13.8, z: -2.9, radius: 0.95, speed: 0.74, phase: 2.9 },
-  { spawnId: 'chicken_4', enemyId: 'chicken', x: 16.2, z: -4.2, radius: 0.9, speed: 0.8, phase: 4.1 },
-  { spawnId: 'chicken_5', enemyId: 'chicken', x: 9.8, z: -6.2, radius: 0.95, speed: 0.76, phase: 0.8 },
-  { spawnId: 'chicken_6', enemyId: 'chicken', x: 14.8, z: -6.6, radius: 0.95, speed: 0.73, phase: 3.4 },
-  { spawnId: 'cow_1', enemyId: 'meadow_cow', x: 10.2, z: -9.8, radius: 1.0, speed: 0.42, phase: 0.6 },
-  { spawnId: 'cow_2', enemyId: 'meadow_cow', x: 15.6, z: -9.6, radius: 1.0, speed: 0.38, phase: 2.2 },
-  { spawnId: 'cow_3', enemyId: 'meadow_cow', x: 17.8, z: -12.0, radius: 0.9, speed: 0.4, phase: 3.7 },
-  { spawnId: 'cow_4', enemyId: 'meadow_cow', x: 12.6, z: -12.2, radius: 0.95, speed: 0.41, phase: 1.3 },
-  { spawnId: 'rat_1', enemyId: 'field_rat', x: 6.4, z: -11.4, radius: 0.85, speed: 0.88, phase: 0.4 },
-  { spawnId: 'rat_2', enemyId: 'field_rat', x: -16.8, z: 1.8, radius: 0.9, speed: 0.85, phase: 2.0 },
-  { spawnId: 'rat_3', enemyId: 'field_rat', x: -16.6, z: 12.0, radius: 0.85, speed: 0.82, phase: 3.3 },
-  { spawnId: 'rat_4', enemyId: 'field_rat', x: -13.8, z: -12.2, radius: 0.85, speed: 0.84, phase: 4.8 },
-  { spawnId: 'goblin_start_1', enemyId: 'goblin', x: 17.6, z: 2.6, radius: 0.9, speed: 0.68, phase: 1.1 },
-  { spawnId: 'goblin_start_2', enemyId: 'goblin', x: 18.2, z: 11.8, radius: 0.9, speed: 0.65, phase: 2.8 },
-  { spawnId: 'goblin_start_3', enemyId: 'goblin', x: 7.4, z: -12.4, radius: 0.85, speed: 0.64, phase: 4.4 },
-  { spawnId: 'goblin_start_4', enemyId: 'goblin', x: 24.5, z: 6.5, radius: 0.95, speed: 0.67, phase: 1.9 },
+  { spawnId: 'chicken_1', enemyId: 'chicken', x: 8.6, z: -3.6, radius: 4.0, speed: 0.72, phase: 0.2 },
+  { spawnId: 'chicken_2', enemyId: 'chicken', x: 11.4, z: -4.8, radius: 4.0, speed: 0.78, phase: 1.5 },
+  { spawnId: 'chicken_3', enemyId: 'chicken', x: 13.8, z: -2.9, radius: 4.0, speed: 0.74, phase: 2.9 },
+  { spawnId: 'chicken_4', enemyId: 'chicken', x: 16.2, z: -4.2, radius: 4.0, speed: 0.8, phase: 4.1 },
+  { spawnId: 'chicken_5', enemyId: 'chicken', x: 9.8, z: -6.2, radius: 4.0, speed: 0.76, phase: 0.8 },
+  { spawnId: 'chicken_6', enemyId: 'chicken', x: 14.8, z: -6.6, radius: 4.0, speed: 0.73, phase: 3.4 },
+  { spawnId: 'cow_1', enemyId: 'meadow_cow', x: 10.2, z: -9.8, radius: 5.0, speed: 0.42, phase: 0.6 },
+  { spawnId: 'cow_2', enemyId: 'meadow_cow', x: 15.6, z: -9.6, radius: 5.0, speed: 0.38, phase: 2.2 },
+  { spawnId: 'cow_3', enemyId: 'meadow_cow', x: 17.8, z: -12.0, radius: 5.0, speed: 0.4, phase: 3.7 },
+  { spawnId: 'cow_4', enemyId: 'meadow_cow', x: 12.6, z: -12.2, radius: 5.0, speed: 0.41, phase: 1.3 },
+  // Field rats / giant rats: open ground outside the keep, clear of walls & fence.
+  { spawnId: 'rat_1', enemyId: 'field_rat', x: 18.0, z: -24.0, radius: 5.0, speed: 0.88, phase: 0.4 },
+  { spawnId: 'rat_2', enemyId: 'field_rat', x: 30.0, z: 7.0, radius: 5.0, speed: 0.85, phase: 2.0 },
+  { spawnId: 'rat_3', enemyId: 'field_rat', x: -29.0, z: 19.0, radius: 5.0, speed: 0.82, phase: 3.3 },
+  { spawnId: 'rat_4', enemyId: 'field_rat', x: -29.0, z: -6.0, radius: 5.0, speed: 0.84, phase: 4.8 },
+  // Goblins: open ground outside the keep, spread apart around the curtain wall.
+  { spawnId: 'goblin_start_1', enemyId: 'goblin', x: 0.0, z: -25.0, radius: 6.0, speed: 0.68, phase: 1.1 },
+  { spawnId: 'goblin_start_2', enemyId: 'goblin', x: 27.0, z: -7.0, radius: 6.0, speed: 0.65, phase: 2.8 },
+  { spawnId: 'goblin_start_3', enemyId: 'goblin', x: 0.0, z: 22.0, radius: 6.0, speed: 0.64, phase: 4.4 },
+  { spawnId: 'goblin_start_4', enemyId: 'goblin', x: -29.0, z: 7.0, radius: 6.0, speed: 0.67, phase: 1.9 },
 
   // South Zone: Saltmere Cove beach (non-aggressive Lv 3 Sandclaw Crabs + outer flank Corsairs)
   { spawnId: 'cove_crab_1', enemyId: 'coastal_crab', x: -11.5, z: 28.2, radius: 1.3, speed: 0.85, phase: 0.3 },
@@ -684,6 +705,9 @@ interface WorldMonsterInstance {
   idleSettleTimer: number;
   /** Seconds remaining until this dead monster respawns at home (-1 when not pending). */
   respawnTimer: number;
+  /** Previous frame position, used to detect teleports/respawns and repath. */
+  lastX: number;
+  lastZ: number;
 }
 
 interface AmbientNpcInstance {
@@ -858,6 +882,8 @@ export class SceneShell {
   private targetDistance = DEFAULT_CAMERA_DISTANCE;
   private focusMode: CameraFocusMode = 'gameplay';
   private focusNpcId: string | null = null;
+  /** NPC currently turning toward its dialogue facing angle (smoothed in render). */
+  private dialogueNpcTurn: { id: string; targetYaw: number } | null = null;
   private savedGameplayCamera: { yaw: number; pitch: number; distance: number } | null = null;
   private currentLookAt = DEFAULT_IDLE_LOOK.clone();
   private targetLookAt = DEFAULT_IDLE_LOOK.clone();
@@ -1601,6 +1627,7 @@ export class SceneShell {
   }
 
   public setCameraFocusMode(mode: CameraFocusMode, npcId?: string, immediate = false): void {
+    if (mode !== 'npc_dialogue') this.dialogueNpcTurn = null;
     if (mode === 'character_creation') {
       if (this.focusMode === 'gameplay') {
         this.savedGameplayCamera = {
@@ -1663,7 +1690,8 @@ export class SceneShell {
         const dz = nz - pz;
         const faceAngle = Math.atan2(dx, dz);
         this.playerGroup.rotation.y = faceAngle;
-        npc.root.rotation.y = faceAngle + Math.PI;
+        // Smoothly turn the NPC to face the player instead of snapping 180°.
+        this.dialogueNpcTurn = { id: npc.id, targetYaw: faceAngle + Math.PI };
 
         // Score perpendicular 3/4 azimuths around the pair midpoint clear of Hearth & lanterns
         const lookX = THREE.MathUtils.lerp(px, nx, 0.5);
@@ -5143,6 +5171,8 @@ export class SceneShell {
         navRepath: 0,
         idleSettleTimer: 0,
         respawnTimer: -1,
+        lastX: spawn.x,
+        lastZ: spawn.z,
         // First life: instance id is the stable spawn id, generation 0.
         spawnGeneration: 0,
         instanceId: spawn.spawnId
@@ -6518,17 +6548,15 @@ export class SceneShell {
             getTerrainHeight(target.curX, target.curZ) + 0.05,
             target.curZ
           );
-          // Face each other during combat
+          // The monster turns to face the player smoothly in the render loop
+          // (idle wander faces the selected target; chase faces movement/player).
+          // The player keeps its previous facing behavior.
           if (!this.isPlayerWalking) {
             this.playerGroup.rotation.y = Math.atan2(
               target.curX - this.playerGroup.position.x,
               target.curZ - this.playerGroup.position.z
             );
           }
-          target.rig.root.rotation.y = Math.atan2(
-            this.playerGroup.position.x - target.curX,
-            this.playerGroup.position.z - target.curZ
-          );
         }
       }
     } else {
@@ -7153,9 +7181,16 @@ export class SceneShell {
     // Ambient NPC patrol wander via NavGrid waypoints (constrained by water,
     // rails, boulders, and walls — the grid already marks those blocked).
     for (const npc of this.ambientNpcs) {
-      // Pick a new random walkable wander tile when the current route is done.
+      // Pick a new biased walkable wander tile when the current route is done.
+      // The bias avoids direct 180° reversals and prefers open ground.
       if (!npc.navPath || npc.navPathIdx >= npc.navPath.length) {
-        const target = this.navGrid?.pickRandomWalkable(npc.homeX, npc.homeZ, npc.radius);
+        const target = pickWanderTarget(
+          this.navGrid!,
+          npc.homeX,
+          npc.homeZ,
+          npc.radius,
+          npc.rig.root.rotation.y
+        );
         npc.navPath = target
           ? this.navGrid!.findPath(npc.curX, npc.curZ, target.x, target.z) ?? null
           : null;
@@ -7171,11 +7206,40 @@ export class SceneShell {
       npc.curX = res.x;
       npc.curZ = res.z;
       npc.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-      const wp =
+      const dest =
         npc.navPath && npc.navPathIdx < npc.navPath.length
           ? npc.navPath[npc.navPathIdx]
-          : { x: npc.homeX, z: npc.homeZ };
-      npc.rig.root.rotation.y = Math.atan2(wp.x - npc.curX, wp.z - npc.curZ);
+          : Math.hypot(npc.curX - npc.homeX, npc.curZ - npc.homeZ) > 0.01
+            ? { x: npc.homeX, z: npc.homeZ }
+            : null;
+      const desiredYaw = dest
+        ? Math.atan2(dest.x - npc.curX, dest.z - npc.curZ)
+        : npc.rig.root.rotation.y;
+      npc.rig.root.rotation.y = rotateYawToward(
+        npc.rig.root.rotation.y,
+        desiredYaw,
+        NPC_YAW_TURN_SPEED * dt
+      );
+    }
+    // Smoothly turn an NPC to face the player during dialogue (no 180° snap).
+    if (this.dialogueNpcTurn) {
+      const dialogueNpc = this.npcRigs.find((r) => r.id === this.dialogueNpcTurn!.id);
+      if (dialogueNpc) {
+        dialogueNpc.root.rotation.y = rotateYawToward(
+          dialogueNpc.root.rotation.y,
+          this.dialogueNpcTurn.targetYaw,
+          NPC_YAW_TURN_SPEED * dt
+        );
+        if (
+          Math.abs(
+            normalizeYawAngle(this.dialogueNpcTurn.targetYaw - dialogueNpc.root.rotation.y)
+          ) < 0.01
+        ) {
+          this.dialogueNpcTurn = null;
+        }
+      } else {
+        this.dialogueNpcTurn = null;
+      }
     }
     for (const npc of this.npcRigs) {
       animateNpc(npc, this.animTime);
@@ -7185,6 +7249,15 @@ export class SceneShell {
     for (const m of this.monsters) {
       m.attackPulse = Math.max(0, m.attackPulse - dt * 2.8);
       const isMyTarget = this.targetedSpawnId === m.spawnId;
+
+      // Teleports/respawns (or a script moving an actor) invalidate the A*
+      // route; repath immediately instead of walking toward a stale waypoint.
+      if (Math.hypot(m.curX - m.lastX, m.curZ - m.lastZ) > 1.5) {
+        m.navPath = null;
+        m.navPathIdx = 0;
+        m.navRepath = 0;
+        if (m.aiState === 'idle') m.idleSettleTimer = 0;
+      }
 
       if (m.isDead) {
         m.aiState = 'idle';
@@ -7210,6 +7283,8 @@ export class SceneShell {
           attackPulse: m.attackPulse,
           isDead: true
         });
+        m.lastX = m.curX;
+        m.lastZ = m.curZ;
         continue;
       }
 
@@ -7285,14 +7360,22 @@ export class SceneShell {
             // Face the actual movement direction when advancing, otherwise keep facing the player.
             const moveDx = m.curX - prevX;
             const moveDz = m.curZ - prevZ;
-            m.rig.root.rotation.y =
-              Math.hypot(moveDx, moveDz) > 1e-4 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
-            if (Math.hypot(moveDx, moveDz) > 1e-4) {
+            const moving = Math.hypot(moveDx, moveDz) > 1e-4;
+            m.rig.root.rotation.y = rotateYawToward(
+              m.rig.root.rotation.y,
+              moving ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz),
+              MONSTER_YAW_TURN_SPEED * dt
+            );
+            if (moving) {
               m.movePhase += dt * (chaseSpeed * 2.8);
             }
           } else {
             // Reached attack range: face player, stationary attack stance.
-            m.rig.root.rotation.y = Math.atan2(dx, dz);
+            m.rig.root.rotation.y = rotateYawToward(
+              m.rig.root.rotation.y,
+              Math.atan2(dx, dz),
+              MONSTER_YAW_TURN_SPEED * dt
+            );
           }
         }
       } else if (m.aiState === 'returning') {
@@ -7330,7 +7413,7 @@ export class SceneShell {
               m.navPathIdx >= (m.navPath?.length ?? 0)
             ) {
               m.navRepath = 1.0;
-              m.navPath = this.navGrid!.findPath(m.curX, m.curZ, m.homeX, m.homeZ) ?? null;
+              m.navPath = this.findReturnPath(m.curX, m.curZ, m.homeX, m.homeZ);
               m.navPathIdx = 0;
             }
             const prevX = m.curX;
@@ -7346,9 +7429,13 @@ export class SceneShell {
             m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
             const moveDx = m.curX - prevX;
             const moveDz = m.curZ - prevZ;
-            m.rig.root.rotation.y =
-              Math.hypot(moveDx, moveDz) > 1e-4 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
-            if (Math.hypot(moveDx, moveDz) > 1e-4) {
+            const moving = Math.hypot(moveDx, moveDz) > 1e-4;
+            m.rig.root.rotation.y = rotateYawToward(
+              m.rig.root.rotation.y,
+              moving ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz),
+              MONSTER_YAW_TURN_SPEED * dt
+            );
+            if (moving) {
               m.movePhase += dt * (returnSpeed * 2.5);
             }
           }
@@ -7380,7 +7467,13 @@ export class SceneShell {
           m.navPathIdx = 0;
           m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
         } else if (!m.navPath || m.navPathIdx >= (m.navPath?.length ?? 0)) {
-          const target = this.navGrid?.pickRandomWalkable(m.homeX, m.homeZ, m.radius);
+          const target = pickWanderTarget(
+            this.navGrid!,
+            m.homeX,
+            m.homeZ,
+            m.radius,
+            m.rig.root.rotation.y
+          );
           m.navPath = target
             ? this.navGrid!.findPath(m.curX, m.curZ, target.x, target.z) ?? null
             : null;
@@ -7397,11 +7490,22 @@ export class SceneShell {
           m.navPathIdx = res.idx;
         }
         m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
-        const wp =
+        const dest =
           m.navPath && m.navPathIdx < m.navPath.length
             ? m.navPath[m.navPathIdx]
-            : { x: m.homeX, z: m.homeZ };
-        m.rig.root.rotation.y = Math.atan2(wp.x - m.curX, wp.z - m.curZ);
+            : Math.hypot(m.curX - m.homeX, m.curZ - m.homeZ) > 0.01
+              ? { x: m.homeX, z: m.homeZ }
+              : this.targetedSpawnId === m.spawnId
+                ? { x: this.playerGroup.position.x, z: this.playerGroup.position.z }
+                : null;
+        const desiredYaw = dest
+          ? Math.atan2(dest.x - m.curX, dest.z - m.curZ)
+          : m.rig.root.rotation.y;
+        m.rig.root.rotation.y = rotateYawToward(
+          m.rig.root.rotation.y,
+          desiredYaw,
+          MONSTER_YAW_TURN_SPEED * dt
+        );
         if (Math.hypot(m.curX - prevX, m.curZ - prevZ) > 1e-4) {
           m.movePhase += dt * (m.speed * 7.5);
         }
@@ -7434,6 +7538,9 @@ export class SceneShell {
         this.targetRing.position.set(m.curX, getTerrainHeight(m.curX, m.curZ) + 0.05, m.curZ);
         this.targetRing.rotation.y += dt * 1.1;
       }
+
+      m.lastX = m.curX;
+      m.lastZ = m.curZ;
     }
 
     // Keep every contact shadow synced to its owner's X/Z and ground height.
@@ -7625,6 +7732,32 @@ export class SceneShell {
         }
       }
     }
+  }
+
+  /**
+   * Route home for a monster that is returning after losing aggro.
+   *
+   * A* paths begin at the centre of the creature's current NavGrid cell. When
+   * the creature sits off-centre (e.g. placed by a test or a collision response)
+   * that first node can be a fraction of a tile *away* from home, which makes the
+   * first step of a return look like it is heading the wrong way. In that case
+   * start the route at the creature's actual position and skip the cell centre.
+   */
+  private findReturnPath(
+    curX: number,
+    curZ: number,
+    homeX: number,
+    homeZ: number
+  ): NavWaypoint[] | null {
+    const path = this.navGrid?.findPath(curX, curZ, homeX, homeZ);
+    if (!path || path.length === 0) return null;
+    if (path.length === 1) return path;
+    const currentDist = Math.hypot(curX - homeX, curZ - homeZ);
+    const firstDist = Math.hypot(path[0].x - homeX, path[0].z - homeZ);
+    if (firstDist <= currentDist + 1e-6) return path;
+    // The first node is the off-centre cell snap; start straight at the next
+    // waypoint (adjacent to the current cell, so the segment stays on ground).
+    return path.slice(1);
   }
 
   /**

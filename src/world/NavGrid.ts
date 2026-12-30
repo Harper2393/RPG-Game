@@ -17,6 +17,73 @@ export interface NavWaypoint {
   z: number;
 }
 
+/** Preferred maximum turn angle (radians) when picking a wander target. ~110°. */
+export const DEFAULT_WANDER_MAX_TURN_ANGLE = (110 * Math.PI) / 180;
+
+/** Samples attempted before falling back to the least-reversal walkable tile. */
+export const DEFAULT_WANDER_ATTEMPTS = 48;
+
+/** Radius around a candidate that must be walkable for it to count as "open". */
+export const DEFAULT_WANDER_OPEN_SPACE_RADIUS = 1.75;
+
+export interface WanderTargetOptions {
+  /** Maximum preferred turn angle from the current facing, in radians. */
+  maxTurnAngle?: number;
+  /** Random samples before falling back to the least-reversal tile. */
+  attempts?: number;
+  /** Radius around a candidate that must be walkable for it to count as open. */
+  openSpaceRadius?: number;
+  /** Bias toward gentle 30–110° turns instead of straight-ahead/reversal. */
+  biasGentleAngles?: boolean;
+}
+
+/**
+ * Normalize an angle to (-π, π]. Used to compare facings without wrap jumps.
+ */
+export function normalizeYawAngle(angle: number): number {
+  let a = angle % (Math.PI * 2);
+  if (a > Math.PI) a -= Math.PI * 2;
+  if (a <= -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * Rotate `current` yaw toward `target` by at most `maxStep` radians, taking the
+ * short way around the circle. The returned value is continuous (it is never
+ * wrapped), so callers can keep accumulating yaw without a 180° snap when the
+ * facing crosses the ±π seam.
+ */
+export function rotateYawToward(current: number, target: number, maxStep: number): number {
+  if (!(maxStep > 0)) return current;
+  const delta = normalizeYawAngle(target - current);
+  if (delta > maxStep) return current + maxStep;
+  if (delta < -maxStep) return current - maxStep;
+  return current + delta;
+}
+
+/**
+ * Pick a random walkable cell centre within `radius` of (cx, cz), used by
+ * wandering creatures to choose a NavGrid tile to head for.
+ *
+ * When a facing is supplied the pick is biased toward gentle forward turns:
+ * candidates within `maxTurnAngle` (~110°) of the current facing are preferred,
+ * with extra weight on the 30–110° "gentle" band, and direct ~180° reversals
+ * are avoided. Candidates are also preferred when a small disk around them is
+ * clear of colliders, so monsters do not pick targets tucked into corners.
+ * If the whole area is blocked or the preferred cone is empty, it falls back to
+ * the walkable tile with the smallest reversal angle rather than failing.
+ */
+export function pickWanderTarget(
+  navGrid: NavGrid,
+  cx: number,
+  cz: number,
+  radius: number,
+  facingYaw: number,
+  options: WanderTargetOptions = {}
+): NavWaypoint | null {
+  return navGrid.pickRandomWalkableToward(cx, cz, radius, facingYaw, options);
+}
+
 /**
  * Unified 2D navigation grid for the entire world.
  *
@@ -340,8 +407,20 @@ export class NavGrid {
   /**
    * Pick a random walkable cell centre within `radius` of (cx, cz), used by
    * wandering creatures to choose a NavGrid tile to head for.
+   *
+   * Uniform random pick (unchanged behavior). For a facing-aware, gentle-turn
+   * biased pick use `pickRandomWalkableToward` / `pickWanderTarget`.
    */
   public pickRandomWalkable(
+    cx: number,
+    cz: number,
+    radius: number,
+    attempts: number = 25
+  ): NavWaypoint | null {
+    return this.pickRandomWalkableUnbiased(cx, cz, radius, attempts);
+  }
+
+  private pickRandomWalkableUnbiased(
     cx: number,
     cz: number,
     radius: number,
@@ -363,5 +442,103 @@ export class NavGrid {
       return { x: wx, z: wz };
     }
     return null;
+  }
+
+  private hasOpenSpace(x: number, z: number, radius: number): boolean {
+    if (radius <= 0) return true;
+    const r2 = radius * radius;
+    const step = Math.min(0.5, Math.max(0.25, radius / 3));
+    for (let dz = -radius; dz <= radius + 1e-9; dz += step) {
+      for (let dx = -radius; dx <= radius + 1e-9; dx += step) {
+        if (dx * dx + dz * dz > r2) continue;
+        if (this.isBlockedWorld(x + dx, z + dz)) return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Pick a random walkable cell within `radius`, biased toward gentle forward
+   * turns from `facingYaw` and toward targets with open ground around them.
+   * Falls back to the least-reversal walkable tile if no forward candidate exists.
+   */
+  public pickRandomWalkableToward(
+    cx: number,
+    cz: number,
+    radius: number,
+    facingYaw: number,
+    options: WanderTargetOptions = {}
+  ): NavWaypoint | null {
+    const maxTurn = options.maxTurnAngle ?? DEFAULT_WANDER_MAX_TURN_ANGLE;
+    const attempts = Math.max(8, options.attempts ?? DEFAULT_WANDER_ATTEMPTS);
+    const openRadius = options.openSpaceRadius ?? DEFAULT_WANDER_OPEN_SPACE_RADIUS;
+    const gentleBias = options.biasGentleAngles ?? true;
+    const gentleMin = (30 * Math.PI) / 180;
+
+    interface Candidate {
+      wp: NavWaypoint;
+      delta: number;
+      open: boolean;
+      weight: number;
+    }
+
+    const cix = this.worldToCellX(cx);
+    const ciy = this.worldToCellZ(cz);
+    const rCell = Math.ceil(radius / this.cellSize);
+    const radiusSq = radius * radius;
+    const span = 2 * rCell + 1;
+    const forward: Candidate[] = [];
+    const any: Candidate[] = [];
+
+    for (let i = 0; i < attempts; i++) {
+      const ix = cix + (Math.floor(Math.random() * span) - rCell);
+      const iy = ciy + (Math.floor(Math.random() * span) - rCell);
+      if (ix < 0 || ix >= this.width || iy < 0 || iy >= this.depth) continue;
+      if (this.blocked[this.idx(ix, iy)]) continue;
+      const wx = this.cellToWorldX(ix);
+      const wz = this.cellToWorldZ(iy);
+      if ((wx - cx) * (wx - cx) + (wz - cz) * (wz - cz) > radiusSq) continue;
+
+      const delta = normalizeYawAngle(Math.atan2(wz - cz, wx - cx) - facingYaw);
+      const absDelta = Math.abs(delta);
+      const candidate: Candidate = {
+        wp: { x: wx, z: wz },
+        delta,
+        open: absDelta <= maxTurn && this.hasOpenSpace(wx, wz, openRadius),
+        weight: 1
+      };
+      any.push(candidate);
+      if (absDelta <= maxTurn) {
+        if (gentleBias) {
+          // Gentle 30–110° turns get a bonus; straight-ahead stays allowed.
+          candidate.weight += absDelta >= gentleMin ? 2 : 0.5;
+        }
+        forward.push(candidate);
+      }
+    }
+
+    const chooseWeighted = (list: Candidate[]): NavWaypoint | null => {
+      let total = 0;
+      for (const c of list) total += c.weight;
+      if (total <= 0) return null;
+      let roll = Math.random() * total;
+      for (const c of list) {
+        roll -= c.weight;
+        if (roll <= 0) return c.wp;
+      }
+      return list[list.length - 1].wp;
+    };
+
+    const openForward = forward.filter((c) => c.open);
+    if (openForward.length > 0) return chooseWeighted(openForward);
+    if (forward.length > 0) return chooseWeighted(forward);
+
+    // Fully enclosed / no forward candidate: take the least reversal available
+    // so the creature still moves instead of wedging in place.
+    let best = any[0];
+    for (const c of any) {
+      if (Math.abs(c.delta) < Math.abs(best.delta)) best = c;
+    }
+    return best ? best.wp : null;
   }
 }
