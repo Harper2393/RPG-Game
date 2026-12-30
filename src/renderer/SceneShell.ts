@@ -2836,8 +2836,8 @@ export class SceneShell {
     }
 
     // 3. Half-Timbered Oakhaven Bank & Guildhall (East Courtyard Edge)
-    const ghX = 16.0;
-    const ghZ = 1.0;
+    const ghX = -18.0;
+    const ghZ = -12.0;
     const guildGroup = new THREE.Group();
     guildGroup.position.set(ghX, getTerrainHeight(ghX, ghZ), ghZ);
 
@@ -3821,7 +3821,7 @@ export class SceneShell {
       return sg;
     };
 
-    const stallGroup = buildMarketStall(-11.4, -10.8, 0.0, clothRed, 'oakhaven_general');
+    const stallGroup = buildMarketStall(-12.0, -8.0, 0.0, clothRed, 'oakhaven_general');
     addCrate(-9.6, -10.9, 0.85, 0.35);
     addBarrel(-9.6, -10.1);
     this.registerInteractive(stallGroup, {
@@ -3830,8 +3830,8 @@ export class SceneShell {
       name: 'Oakhaven General Supply'
     });
     // Additional decorative market stalls framing NW square (Provisions & Rune/Potion)
-    buildMarketStall(-15.6, -4.4, Math.PI * 0.5, clothGreen, 'market_bakery');
-    buildMarketStall(-7.8, -11.4, -0.25, clothBlue, 'market_potions');
+    buildMarketStall(-16.0, -8.0, Math.PI * 0.5, clothGreen, 'market_bakery');
+    buildMarketStall(-8.0, -8.0, -0.25, clothBlue, 'market_potions');
 
     // 11. All 6 Articulated NPCs with Quest Markers (spaced cleanly in their home districts)
     const npcSpecs: Array<{
