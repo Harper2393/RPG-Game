@@ -20,7 +20,7 @@ describe('Bank deposit / withdraw / deposit-inventory', () => {
     expect(countItem(engine.state.bank, 'coins')).toBe(40);
   });
 
-  it('deposits non-stackable items as individual bank slots', () => {
+  it('deposits non-stackable items into a single stacked bank slot', () => {
     const engine = new GameEngine();
     engine.state.characterCreated = true;
     emptyInv(engine);
@@ -28,8 +28,11 @@ describe('Bank deposit / withdraw / deposit-inventory', () => {
     engine.state.inventory[1] = { itemId: 'bronze_sword', quantity: 1 };
     const res = engine.deposit('bronze_sword', 2);
     expect(res.ok).toBe(true);
+    expect(res.quantity).toBe(2);
     expect(countItem(engine.state.bank, 'bronze_sword')).toBe(2);
-    expect(engine.state.bank.filter((s) => s.itemId === 'bronze_sword').length).toBe(2);
+    expect(engine.state.bank.filter((s) => s.itemId === 'bronze_sword').length).toBe(1);
+    expect(engine.state.inventory[0]).toBeNull();
+    expect(engine.state.inventory[1]).toBeNull();
   });
 
   it('withdraws from the bank back into inventory', () => {
@@ -66,14 +69,16 @@ describe('Bank deposit / withdraw / deposit-inventory', () => {
     expect(countItem(engine.state.bank, 'coins')).toBe(0);
   });
 
-  it('fails to withdraw more than is in the bank', () => {
+  it('withdraws the available amount when the request exceeds the bank stack', () => {
     const engine = new GameEngine();
     engine.state.characterCreated = true;
     emptyInv(engine);
     engine.state.bank.push({ itemId: 'coins', quantity: 5 });
     const res = engine.withdraw('coins', 10);
-    expect(res.ok).toBe(false);
-    expect(countItem(engine.state.inventory, 'coins')).toBe(0);
+    expect(res.ok).toBe(true);
+    expect(res.quantity).toBe(5);
+    expect(countItem(engine.state.bank, 'coins')).toBe(0);
+    expect(countItem(engine.state.inventory, 'coins')).toBe(5);
   });
 
   it('depositInventory moves every inventory stack into the bank', () => {
