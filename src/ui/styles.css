@@ -1421,29 +1421,6 @@ button.btn-danger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  padding: 0;
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--parchment);
-  background: rgba(20, 16, 24, 0.92);
-  border: 1px solid var(--border-brass);
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.bug-modal-close:hover,
-.bug-modal-close:focus-visible {
-  background: rgba(120, 80, 30, 0.92);
-  border-color: var(--brass-bright);
-  color: #fff;
-}
-
-.bug-modal-close:active {
-  background: rgba(160, 110, 45, 0.95);
 }
 
 .hud-root.is-dialogue-open .hud-bottom-left,

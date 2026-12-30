@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 describe('Report Bug modal dismissal', () => {
-  it('renders a clearly visible close X in the top-right and closes the modal when tapped', () => {
+  it('renders a clearly visible red Close button in the top-right and closes the modal when tapped', () => {
     const { root } = setup();
     const modal = openBugReport(root);
 
@@ -55,7 +55,10 @@ describe('Report Bug modal dismissal', () => {
     expect(close).not.toBeNull();
     expect(close!.dataset.action).toBe('close-bug-report');
     expect(close!.getAttribute('aria-label')).toBe('Close Report Bug');
-    expect(close!.textContent).toBe('×');
+    expect(close!.textContent).toBe('Close');
+    // Uniform red danger styling, matching the Settings drawer Reset button.
+    expect(close!.classList.contains('btn-util')).toBe(true);
+    expect(close!.classList.contains('btn-danger')).toBe(true);
 
     close!.click();
     expect(root.querySelector('[data-role="bug-modal"]')).toBeNull();
