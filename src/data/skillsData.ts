@@ -191,18 +191,6 @@ export const GATHERING_NODES_DATA: readonly GatheringNodeDef[] = [
     location: 'Oakhaven Quarry'
   },
   {
-    id: 'silver_rock',
-    skill: 'mining',
-    name: 'Silver Vein',
-    levelReq: 20,
-    xp: 40,
-    itemId: 'silver_ore',
-    requiredTool: 'pickaxe',
-    baseTicks: 5,
-    successChanceBase: 0.55,
-    location: 'Oakhaven Quarry'
-  },
-  {
     id: 'coal_rock',
     skill: 'mining',
     name: 'Coal Seam',
@@ -213,54 +201,6 @@ export const GATHERING_NODES_DATA: readonly GatheringNodeDef[] = [
     baseTicks: 5,
     successChanceBase: 0.52,
     location: 'Ironcrag Shaft'
-  },
-  {
-    id: 'gold_rock',
-    skill: 'mining',
-    name: 'Gold Vein',
-    levelReq: 40,
-    xp: 65,
-    itemId: 'gold_ore',
-    requiredTool: 'pickaxe',
-    baseTicks: 5,
-    successChanceBase: 0.46,
-    location: 'Ironcrag Shaft'
-  },
-  {
-    id: 'mithril_rock',
-    skill: 'mining',
-    name: 'Mithril Vein',
-    levelReq: 45,
-    xp: 80,
-    itemId: 'mithril_ore',
-    requiredTool: 'pickaxe',
-    baseTicks: 6,
-    successChanceBase: 0.42,
-    location: 'Ironcrag Shaft'
-  },
-  {
-    id: 'adamantite_rock',
-    skill: 'mining',
-    name: 'Adamantite Vein',
-    levelReq: 60,
-    xp: 105,
-    itemId: 'adamantite_ore',
-    requiredTool: 'pickaxe',
-    baseTicks: 6,
-    successChanceBase: 0.36,
-    location: 'Deepcrag Cavern'
-  },
-  {
-    id: 'runite_rock',
-    skill: 'mining',
-    name: 'Runite Vein',
-    levelReq: 75,
-    xp: 145,
-    itemId: 'runite_ore',
-    requiredTool: 'pickaxe',
-    baseTicks: 7,
-    successChanceBase: 0.3,
-    location: 'Highgate Ridge'
   },
 
   // Fishing

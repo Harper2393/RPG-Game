@@ -157,8 +157,10 @@ describe('World Collision, Enlarged Keep, Outer Zones & Illustrated Item Icons',
     const catalog = shell.getInteractiveCatalog();
     expect(catalog.some((c) => c.id === 'maple_tree')).toBe(true);
     expect(catalog.some((c) => c.id === 'yew_tree')).toBe(true);
-    expect(catalog.some((c) => c.id === 'mithril_rock')).toBe(true);
-    expect(catalog.some((c) => c.id === 'adamantite_rock')).toBe(true);
+    expect(catalog.some((c) => c.id === 'copper_rock')).toBe(true);
+    expect(catalog.some((c) => c.id === 'tin_rock')).toBe(true);
+    expect(catalog.some((c) => c.id === 'iron_rock')).toBe(true);
+    expect(catalog.some((c) => c.id === 'coal_rock')).toBe(true);
     expect(catalog.some((c) => c.id === 'lobster_spot')).toBe(true);
   });
 
