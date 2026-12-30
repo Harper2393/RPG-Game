@@ -567,3 +567,132 @@ describe('Bank modal: click-to-deposit / click-to-withdraw', () => {
     hud.dispose();
   });
 });
+
+describe('Station modal: wait for explicit recipe choice', () => {
+  function makeHud() {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    const hud = new HudController({ root, engine, storage });
+    return { root, engine, hud };
+  }
+
+  it('cooking modal displays recipes and cooks nothing until a recipe is tapped and Cook is clicked', () => {
+    const { root, engine, hud } = makeHud();
+
+    hud.openStationModal('cooking');
+
+    const modal = root.querySelector('[data-role="station-modal"]');
+    expect(modal).not.toBeNull();
+    expect(root.querySelectorAll('[data-role="station-grid"] .modal-item-card').length).toBeGreaterThan(0);
+
+    // Opening the modal alone starts nothing and consumes nothing.
+    expect(engine.state.activeTask.kind).toBe('idle');
+    expect(countItem(engine.state.inventory, 'raw_shrimp')).toBe(2);
+
+    // The Cook button is disabled until a recipe is chosen.
+    const cookBtn = root.querySelector('button.btn-primary[data-action="cook"]') as HTMLButtonElement;
+    expect(cookBtn.disabled).toBe(true);
+
+    // Tapping a recipe selects it but starts nothing.
+    const shrimpCard = root.querySelector(
+      'button[data-action="select-station-recipe"][data-id="cook_shrimp"]'
+    ) as HTMLButtonElement;
+    shrimpCard.click();
+    expect(root.querySelector('.modal-item-card.is-selected')).not.toBeNull();
+    expect(engine.state.activeTask.kind).toBe('idle');
+    expect(countItem(engine.state.inventory, 'raw_shrimp')).toBe(2);
+    const cookBtnAfter = root.querySelector('button.btn-primary[data-action="cook"]') as HTMLButtonElement;
+    expect(cookBtnAfter.disabled).toBe(false);
+
+    // Clicking Cook starts the task (consumption happens later on tick completion).
+    cookBtnAfter.click();
+    expect(engine.state.activeTask.kind).toBe('cooking');
+    expect((engine.state.activeTask as { kind: 'cooking'; recipeId: string }).recipeId).toBe('cook_shrimp');
+    expect(countItem(engine.state.inventory, 'raw_shrimp')).toBe(2); // not consumed yet
+    expect(root.querySelector('[data-role="station-modal"]')).toBeNull();
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('crafting modal displays recipes and crafts nothing until a recipe is tapped and Make is clicked', () => {
+    const { root, engine, hud } = makeHud();
+    addItem(engine.state.inventory, 'normal_logs', 1);
+
+    hud.openStationModal('crafting');
+    expect(root.querySelector('[data-role="station-modal"]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-role="station-grid"] .modal-item-card').length).toBeGreaterThan(0);
+    expect(engine.state.activeTask.kind).toBe('idle');
+
+    const makeBtn = root.querySelector('button.btn-primary[data-action="craft"]') as HTMLButtonElement;
+    expect(makeBtn.disabled).toBe(true);
+
+    const shaftsCard = root.querySelector(
+      'button[data-action="select-station-recipe"][data-id="craft_arrow_shafts"]'
+    ) as HTMLButtonElement;
+    shaftsCard.click();
+    expect(root.querySelector('.modal-item-card.is-selected')).not.toBeNull();
+    expect(engine.state.activeTask.kind).toBe('idle');
+    const makeBtnAfter = root.querySelector('button.btn-primary[data-action="craft"]') as HTMLButtonElement;
+    expect(makeBtnAfter.disabled).toBe(false);
+
+    makeBtnAfter.click();
+    expect(engine.state.activeTask.kind).toBe('crafting');
+    expect((engine.state.activeTask as { kind: 'crafting'; recipeId: string }).recipeId).toBe('craft_arrow_shafts');
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('smithing modal displays recipes and smiths nothing until a recipe is tapped and Smith is clicked', () => {
+    const { root, engine, hud } = makeHud();
+    addItem(engine.state.inventory, 'copper_ore', 1);
+    addItem(engine.state.inventory, 'tin_ore', 1);
+
+    hud.openStationModal('smithing');
+    expect(root.querySelector('[data-role="station-modal"]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-role="station-grid"] .modal-item-card').length).toBeGreaterThan(0);
+    expect(engine.state.activeTask.kind).toBe('idle');
+
+    const smithBtn = root.querySelector('button.btn-primary[data-action="smith"]') as HTMLButtonElement;
+    expect(smithBtn.disabled).toBe(true);
+
+    const barCard = root.querySelector(
+      'button[data-action="select-station-recipe"][data-id="smelt_bronze_bar"]'
+    ) as HTMLButtonElement;
+    barCard.click();
+    expect(root.querySelector('.modal-item-card.is-selected')).not.toBeNull();
+    expect(engine.state.activeTask.kind).toBe('idle');
+    const smithBtnAfter = root.querySelector('button.btn-primary[data-action="smith"]') as HTMLButtonElement;
+    expect(smithBtnAfter.disabled).toBe(false);
+
+    smithBtnAfter.click();
+    expect(engine.state.activeTask.kind).toBe('smithing');
+    expect((engine.state.activeTask as { kind: 'smithing'; recipeId: string }).recipeId).toBe('smelt_bronze_bar');
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('switching station sub-tabs clears the chosen recipe', () => {
+    const { root, hud } = makeHud();
+
+    hud.openStationModal('cooking');
+    const shrimpCard = root.querySelector(
+      'button[data-action="select-station-recipe"][data-id="cook_shrimp"]'
+    ) as HTMLButtonElement;
+    shrimpCard.click();
+    expect(root.querySelector('.modal-item-card.is-selected')).not.toBeNull();
+
+    (root.querySelector('button[data-action="station-sub"][data-id="smithing"]') as HTMLButtonElement).click();
+    expect(root.querySelector('.modal-item-card.is-selected')).toBeNull();
+    const smithBtn = root.querySelector('button.btn-primary[data-action="smith"]') as HTMLButtonElement;
+    expect(smithBtn.disabled).toBe(true);
+
+    hud.dispose();
+    root.remove();
+  });
+});

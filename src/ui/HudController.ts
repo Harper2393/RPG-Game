@@ -227,6 +227,10 @@ export class HudController {
   private selectedInventorySlot: number | null = null;
   private activeDialogue: DialogueView | null = null;
   private activeStationModal: ArtisanSubTab | null = null;
+  // The recipe the player explicitly picked in the open station modal. Opening a
+  // station or switching sub-tabs clears it; nothing is cooked/smithed/crafted
+  // until the player taps the Make/Cook/Smith button for this recipe.
+  private selectedStationRecipe: { sub: ArtisanSubTab; id: string } | null = null;
   private activeSkillGuideModal: SkillId | null = null;
   private activeQuestLogModal: string | null = null;
   private isShopModalOpen = false;
@@ -594,32 +598,41 @@ export class HudController {
           const sub = target.getAttribute('data-id') as ArtisanSubTab | null;
           if (sub) {
             this.activeStationModal = sub;
+            this.selectedStationRecipe = null; // new sub-tab: wait for explicit choice
+            this.renderModal();
+          }
+          break;
+        }
+        case 'select-station-recipe': {
+          const recipeId = target.getAttribute('data-id');
+          if (recipeId && this.activeStationModal) {
+            this.selectedStationRecipe = { sub: this.activeStationModal, id: recipeId };
             this.renderModal();
           }
           break;
         }
         case 'cook': {
-          const recipeId = target.getAttribute('data-id');
-          if (recipeId) {
-            this.engine.startCooking(recipeId);
+          if (this.selectedStationRecipe?.sub === 'cooking') {
+            this.engine.startCooking(this.selectedStationRecipe.id);
+            this.selectedStationRecipe = null;
             this.activeStationModal = null;
             this.renderModal();
           }
           break;
         }
         case 'smith': {
-          const recipeId = target.getAttribute('data-id');
-          if (recipeId) {
-            this.engine.startSmithing(recipeId);
+          if (this.selectedStationRecipe?.sub === 'smithing') {
+            this.engine.startSmithing(this.selectedStationRecipe.id);
+            this.selectedStationRecipe = null;
             this.activeStationModal = null;
             this.renderModal();
           }
           break;
         }
         case 'craft': {
-          const recipeId = target.getAttribute('data-id');
-          if (recipeId) {
-            this.engine.startCrafting(recipeId);
+          if (this.selectedStationRecipe?.sub === 'crafting') {
+            this.engine.startCrafting(this.selectedStationRecipe.id);
+            this.selectedStationRecipe = null;
             this.activeStationModal = null;
             this.renderModal();
           }
@@ -2251,6 +2264,8 @@ export class HudController {
     if (this.activeStationModal) {
       const sub = this.activeStationModal;
       const state = this.engine.state;
+      const selected = this.selectedStationRecipe;
+      const chosen = (id: string) => Boolean(selected && selected.sub === sub && selected.id === id);
       const tabsHtml = `
         <div class="modal-subtabs">
           <button type="button" class="drawer-chip ${sub === 'cooking' ? 'is-active' : ''}" data-action="station-sub" data-id="cooking">Hearth</button>
@@ -2259,23 +2274,34 @@ export class HudController {
         </div>
       `;
       let cards = '';
+      let makeLabel = 'Cook';
+      let makeAction = 'cook';
       if (sub === 'cooking') {
         cards = COOKING_RECIPES_DATA.map((r) => {
           const have = countItem(state.inventory, r.rawItemId);
-          return `<button type="button" class="modal-item-card" data-action="cook" data-id="${r.id}"><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Cook Lv ${r.levelReq} · Own ${have}</span></button>`;
+          return `<button type="button" class="modal-item-card ${chosen(r.id) ? 'is-selected' : ''}" data-action="select-station-recipe" data-id="${r.id}" ${chosen(r.id) ? 'style="border:2px solid var(--brass-bright)"' : ''}><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Cook Lv ${r.levelReq} · Own ${have}</span></button>`;
         }).join('');
+        makeLabel = 'Cook';
+        makeAction = 'cook';
       } else if (sub === 'smithing') {
         cards = SMITHING_RECIPES_DATA.map(
-          (r) =>
-            `<button type="button" class="modal-item-card" data-action="smith" data-id="${r.id}"><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Smith Lv ${r.levelReq} · ${r.tier}</span></button>`
+          (r) => {
+            return `<button type="button" class="modal-item-card ${chosen(r.id) ? 'is-selected' : ''}" data-action="select-station-recipe" data-id="${r.id}" ${chosen(r.id) ? 'style="border:2px solid var(--brass-bright)"' : ''}><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Smith Lv ${r.levelReq} · ${r.tier}</span></button>`;
+          }
         ).join('');
+        makeLabel = 'Smith';
+        makeAction = 'smith';
       } else {
         cards = CRAFTING_RECIPES_DATA.map(
-          (r) =>
-            `<button type="button" class="modal-item-card" data-action="craft" data-id="${r.id}"><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Craft Lv ${r.levelReq} · ${r.category}</span></button>`
+          (r) => {
+            return `<button type="button" class="modal-item-card ${chosen(r.id) ? 'is-selected' : ''}" data-action="select-station-recipe" data-id="${r.id}" ${chosen(r.id) ? 'style="border:2px solid var(--brass-bright)"' : ''}><span class="m-name">${escapeHtml(r.name)}</span><span class="m-meta">Craft Lv ${r.levelReq} · ${r.category}</span></button>`;
+          }
         ).join('');
+        makeLabel = 'Make';
+        makeAction = 'craft';
       }
       const title = sub === 'cooking' ? 'Courtyard Hearth' : sub === 'smithing' ? 'Oakhaven Forge' : 'Artisan Workbench';
+      const canMake = Boolean(selected && selected.sub === sub);
       this.modalHostEl.innerHTML = `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${title}">
           <div class="station-modal" data-role="station-modal">
@@ -2286,6 +2312,9 @@ export class HudController {
             <div class="dialogue-body">
               ${tabsHtml}
               <div class="modal-item-grid" data-role="station-grid">${cards}</div>
+              <div class="station-make-row">
+                <button type="button" class="btn-primary" data-action="${makeAction}" ${!canMake ? 'disabled' : ''}>${makeLabel}</button>
+              </div>
             </div>
           </div>
         </div>
@@ -2633,6 +2662,7 @@ export class HudController {
     this.isCharacterCreationOpen = false;
     this.charCreateNote = '';
     this.activeStationModal = sub;
+    this.selectedStationRecipe = null; // wait for the player to pick a recipe
     this.renderModal();
     if (hadFocus) this.onCameraFocusChange?.('gameplay');
   }
