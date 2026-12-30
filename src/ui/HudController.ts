@@ -604,6 +604,7 @@ export class HudController {
           const desc = (this.root.querySelector('[data-role="bug-desc"]') as HTMLTextAreaElement | null)?.value ?? '';
           const url = buildBugReportUrl(this.collectBugContext(desc));
           window.open(url, '_blank');
+          this.closeBugReportModal();
           break;
         }
         case 'report-bug-copy': {
@@ -611,6 +612,7 @@ export class HudController {
           const text = buildBugReport(this.collectBugContext(desc));
           navigator.clipboard?.writeText(text);
           this.showToast('Report copied to clipboard');
+          this.closeBugReportModal();
           break;
         }
         case 'respawn': {
@@ -865,6 +867,10 @@ export class HudController {
         }
         case 'close-quest-log': {
           this.closeQuestLog();
+          break;
+        }
+        case 'close-bug-report': {
+          this.closeBugReportModal();
           break;
         }
         case 'select-slot': {
@@ -1900,10 +1906,15 @@ export class HudController {
           <div class="settings-row" style="margin-top:8px;">
             <button type="button" class="btn-util btn-primary" data-action="report-bug-github">Open GitHub Issue</button>
             <button type="button" class="btn-util" data-action="report-bug-copy">Copy Report</button>
+            <button type="button" class="btn-util btn-danger" data-action="close-bug-report">Close</button>
           </div>
         </div>
       </div>
     `;
+  }
+
+  private closeBugReportModal(): void {
+    this.modalHostEl.innerHTML = '';
   }
 
   private collectBugContext(desc: string): BugReportContext {
