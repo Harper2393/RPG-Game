@@ -15,6 +15,21 @@ import {
   isInDawnportRegion
 } from '../data/dawnportRegion';
 
+export interface GrassKeepoutRect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface GrassKeepoutCircle {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export type GrassKeepout = GrassKeepoutRect | GrassKeepoutCircle;
+
 /**
  * Context handed to the Dawnport expansion builder by SceneShell.
  * Keeps the module independent of SceneShell internals: SceneShell stays lean,
@@ -48,6 +63,11 @@ export interface DawnportExpansionContext {
   townY: number;
   /** Shared edge-blending registry; SceneShell finalizes it after all districts. */
   terrainEdges: TerrainEdgeBlender;
+  /**
+   * Optional hook for Dawnport paving/grass keep-outs. SceneShell uses it to
+   * ensure procedural grass never spawns on or within 0.4u of paved surfaces.
+   */
+  registerGrassKeepout?: (keepout: GrassKeepout) => void;
   /** Spawn an ambient NPC rig (SceneShell creates the ArticulatedNpcRig and tracks it). */
   spawnAmbientNpc: (spec: AmbientNpcSpec) => void;
 }
@@ -508,6 +528,12 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
       overlayColor: dawnStreet.color,
       feather: 2.0
     });
+    ctx.registerGrassKeepout?.({
+      minX: x - w * 0.5,
+      maxX: x + w * 0.5,
+      minZ: z - d * 0.5,
+      maxZ: z + d * 0.5
+    });
     return m;
   };
   // Grand N–S avenue (x=102) and Grand E–W avenue (z=6) span the full footprint.
@@ -604,6 +630,7 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     feather: 2.0,
     skirtAtOverlayTop: true
   });
+  ctx.registerGrassKeepout?.({ minX: 150, maxX: 169, minZ: 0, maxZ: 12 });
 
   // Support pilings: under the seaward span (x >= 160.5) and a couple under the apron.
   for (const px of [156.0, 162.0, 167.0]) {
@@ -852,6 +879,14 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     grp.add(base, upper, roofMesh, beamL, beamR, door);
     scene.add(grp);
     addBuildingCol(worldCollision, x, z, halfW, halfD, id);
+    // Terrace roofs overhang the collision box by ~1.9x; keep grass off the
+    // full visual footprint, not just the collider.
+    ctx.registerGrassKeepout?.({
+      minX: x - halfW * 1.95,
+      maxX: x + halfW * 1.95,
+      minZ: z - halfD * 1.95,
+      maxZ: z + halfD * 1.95
+    });
   };
 
   terraceHouse(87.0, -23.0, 3.3, 3.8, 'dawnport_exp_terrace_house_1');
@@ -962,6 +997,7 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     overlayColor: dawnStreet.color,
     feather: 2.0
   });
+  ctx.registerGrassKeepout?.({ minX: 66, maxX: 138, minZ: -16.5, maxZ: -7.5 });
 
   // Cottages ring the residential ward and fill the expanded footprint
   // (x 44..160, z -64..76), spaced along the avenues and clear of walls/props.

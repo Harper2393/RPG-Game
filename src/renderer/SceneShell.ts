@@ -37,8 +37,8 @@ import { ProceduralTextureLibrary, createProceduralTextures } from './Procedural
 import { TWILIGHT_SUN_DIR, applyTwilightShader } from './TwilightShader';
 import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
-import { TerrainEdgeBlender, sampleTerrainColorGrid } from './terrainEdges';
-import { buildDawnportExpansion } from '../world/dawnportExpansion';
+import { TerrainEdgeBlender, sampleTerrainColorGrid, type TerrainEdgePatch } from './terrainEdges';
+import { buildDawnportExpansion, type GrassKeepout } from '../world/dawnportExpansion';
 import {
   NavGrid,
   normalizeYawAngle,
@@ -217,6 +217,23 @@ function getOsrsLevelColor(monsterLevel: number, playerLevel: number): string {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
+}
+
+const GRASS_CLEARANCE = 0.4;
+const GRASS_EPS = 1e-6;
+
+function grassRectDistance(
+  x: number,
+  z: number,
+  r: { minX: number; maxX: number; minZ: number; maxZ: number }
+): number {
+  const dx = Math.max(r.minX - x, 0, x - r.maxX);
+  const dz = Math.max(r.minZ - z, 0, z - r.maxZ);
+  return Math.hypot(dx, dz);
+}
+
+function tradeRoadCenterZ(x: number): number {
+  return x < 50 ? -4.0 * smoothstep(22, 46, x) : -4.0 + 10.0 * smoothstep(58, 82, x);
 }
 
 /**
@@ -813,6 +830,7 @@ export class SceneShell {
   private rippleRings: THREE.Mesh[] = [];
   private projectiles: ProjectileAnim[] = [];
   private grassMesh: THREE.InstancedMesh | null = null;
+  private grassKeepouts: GrassKeepout[] = [];
   private lootVisuals = new Map<number, GroundLootVisual>();
   private lastDeadMonsterPos: { x: number; z: number } | null = null;
   /** The latest GameState synced from the engine, used to reset world-enemy aggro on respawn. */
@@ -2089,8 +2107,21 @@ export class SceneShell {
   ): void {
     const edges = this.terrainEdges;
 
+    const addPatch = (patch: TerrainEdgePatch): void => {
+      edges.addPatch(patch);
+      // Grass must stay off every paved (cobble/wood) surface; dirt paths and
+      // lawn/meadow terrain remain valid scatter areas.
+      if (patch.kind !== 'dirt') {
+        if (patch.isDisc) {
+          this.registerGrassKeepoutCircle(patch.centerX!, patch.centerZ!, patch.radius!);
+        } else {
+          this.registerGrassKeepoutRect(patch.minX, patch.maxX, patch.minZ, patch.maxZ);
+        }
+      }
+    };
+
     // Keep courtyard: central disc plaza + N-S/E-W avenues + district pads.
-    edges.addPatch({
+    addPatch({
       id: 'keep_plaza',
       isDisc: true,
       centerX: 0,
@@ -2105,7 +2136,7 @@ export class SceneShell {
       overlayColor: cobbleMat.color,
       feather: 2.2
     });
-    edges.addPatch({
+    addPatch({
       id: 'keep_north_road',
       minX: -2.2,
       maxX: 2.2,
@@ -2116,7 +2147,7 @@ export class SceneShell {
       overlayColor: roadMat.color,
       feather: 2.0
     });
-    edges.addPatch({
+    addPatch({
       id: 'keep_cross_road',
       minX: -20.75,
       maxX: 20.75,
@@ -2127,7 +2158,7 @@ export class SceneShell {
       overlayColor: roadMat.color,
       feather: 2.0
     });
-    edges.addPatch({
+    addPatch({
       id: 'keep_market_pad',
       minX: -20,
       maxX: -7,
@@ -2138,7 +2169,7 @@ export class SceneShell {
       overlayColor: cobbleMat.color,
       feather: 1.8
     });
-    edges.addPatch({
+    addPatch({
       id: 'keep_training_pad',
       minX: 7.5,
       maxX: 19.7,
@@ -2149,7 +2180,7 @@ export class SceneShell {
       overlayColor: roadMat.color,
       feather: 1.8
     });
-    edges.addPatch({
+    addPatch({
       id: 'keep_smithy_pad',
       minX: 7.5,
       maxX: 20.1,
@@ -2160,7 +2191,7 @@ export class SceneShell {
       overlayColor: cobbleMat.color,
       feather: 1.8
     });
-    edges.addPatch({
+    addPatch({
       id: 'keep_south_road',
       minX: -2.2,
       maxX: 2.2,
@@ -2173,7 +2204,7 @@ export class SceneShell {
     });
 
     // Dirt footpath through the Silverbrook Valley (central flattened section).
-    edges.addPatch({
+    addPatch({
       id: 'wilderness_dirt_path',
       minX: 50,
       maxX: 60,
@@ -2186,7 +2217,7 @@ export class SceneShell {
     });
 
     // Wooden boardwalks: mill pond pier and the Saltmere Cove piers/wings.
-    edges.addPatch({
+    addPatch({
       id: 'keep_pond_pier',
       minX: -12.55,
       maxX: -8.55,
@@ -2198,7 +2229,7 @@ export class SceneShell {
       feather: 1.6,
       skirtAtOverlayTop: true
     });
-    edges.addPatch({
+    addPatch({
       id: 'cove_main_pier',
       minX: -2.2,
       maxX: 2.2,
@@ -2210,7 +2241,7 @@ export class SceneShell {
       feather: 2.0,
       skirtAtOverlayTop: true
     });
-    edges.addPatch({
+    addPatch({
       id: 'cove_west_wing',
       minX: -14.5,
       maxX: -1.9,
@@ -2222,7 +2253,7 @@ export class SceneShell {
       feather: 1.8,
       skirtAtOverlayTop: true
     });
-    edges.addPatch({
+    addPatch({
       id: 'cove_east_wing',
       minX: 1.9,
       maxX: 14.5,
@@ -2236,8 +2267,110 @@ export class SceneShell {
     });
   }
 
+  private registerGrassKeepoutRect(
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number
+  ): void {
+    if (maxX <= minX || maxZ <= minZ) return;
+    this.grassKeepouts.push({ minX, maxX, minZ, maxZ });
+  }
+
+  private registerGrassKeepoutCircle(x: number, z: number, radius: number): void {
+    if (radius > 0) this.grassKeepouts.push({ x, z, radius });
+  }
+
+  private isGrassKeepoutHit(x: number, z: number): boolean {
+    for (const k of this.grassKeepouts) {
+      if ('minX' in k) {
+        if (grassRectDistance(x, z, k) <= GRASS_CLEARANCE + GRASS_EPS) return true;
+      } else if (Math.hypot(x - k.x, z - k.z) <= k.radius + GRASS_CLEARANCE + GRASS_EPS) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isGrassWaterAt(x: number, z: number, y: number): boolean {
+    // Courtyard pond water plane.
+    const pondD = Math.hypot((x - POND_CENTER_X) / 4.2, (z - POND_CENTER_Z) / 3.0);
+    if (pondD < 1.18 && y <= 0.01) return true;
+    // Silverbrook River channel.
+  const riverX = getSilverbrookRiverCenterX(z);
+  if (x > 46 && x < 63 && z > -115 && z < 75 && Math.abs(x - riverX) < 4.2 && y < -0.15) return true;
+    // Saltmere Cove ocean (scoped to |x| <= 68).
+    if (Math.abs(x) <= 68 && z > 31.2 && y <= -0.13) return true;
+    // Eastern Harbor Sea east of the Dawnport waterfront.
+    if (x > 160.5 && z >= -64 && z <= 76 && y <= -0.13) return true;
+    return false;
+  }
+
+  private buildGrassKeepouts(): void {
+    // Every registered collider (buildings, props, walls, trees, rocks, ...) is
+    // a no-grass footprint; the 0.4u clearance is applied on lookup.
+    for (const c of this.worldCollision.getColliders()) {
+      if (c.kind === 'box') {
+        const cos = Math.cos(c.rotY ?? 0);
+        const sin = Math.sin(c.rotY ?? 0);
+        const hx = Math.abs(c.halfW * cos) + Math.abs(c.halfD * sin);
+        const hz = Math.abs(c.halfW * sin) + Math.abs(c.halfD * cos);
+        this.registerGrassKeepoutRect(c.cx - hx, c.cx + hx, c.cz - hz, c.cz + hz);
+      } else {
+        this.registerGrassKeepoutCircle(c.x, c.z, c.radius);
+      }
+    }
+
+    // Wooden decks, boardwalks and bridges are walkable surfaces, never grass.
+    for (const d of this.worldCollision.getWalkableDecks()) {
+      this.registerGrassKeepoutRect(d.minX, d.maxX, d.minZ, d.maxZ);
+    }
+
+    // Winding cobblestone Trade Road (cobble-colored terrain, no overlay patch).
+    for (let x = 2; x <= 84; x += 1.25) {
+      this.registerGrassKeepoutCircle(x, tradeRoadCenterZ(x), 2.25);
+    }
+
+    // Winding mossy flagstone path north from the North Gatehouse.
+    for (let z = -17.5; z >= -58; z -= 3) {
+      this.registerGrassKeepoutCircle(Math.sin((z + 16) * 0.09) * 3.0, z, 2.06);
+    }
+
+    // Dawnport compass plaza disc and road overlays (not terrain patches).
+    this.registerGrassKeepoutCircle(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z, 11.4);
+    this.registerGrassKeepoutRect(
+      100.8 - 19,
+      100.8 + 19,
+      DAWNPORT_CENTER_Z - 3.1,
+      DAWNPORT_CENTER_Z + 3.1
+    );
+    this.registerGrassKeepoutRect(
+      DAWNPORT_CENTER_X - 3,
+      DAWNPORT_CENTER_X + 3,
+      DAWNPORT_CENTER_Z - 13,
+      DAWNPORT_CENTER_Z + 13
+    );
+
+    // Cone-roof Dawnport buildings: collision boxes are smaller than the roofs.
+    this.registerGrassKeepoutRect(93.5 - 3.8, 93.5 + 3.8, -5.5 - 2.8, -5.5 + 2.8);
+    this.registerGrassKeepoutRect(93.5 - 3.85, 93.5 + 3.85, 17.5 - 2.9, 17.5 + 2.9);
+
+    // Fishing huts have rotated roof cones; use a circular footprint per hut.
+    for (const [hx, hz] of [
+      [-9.6, 22.8],
+      [-17.8, 26.8],
+      [9.4, 22.5],
+      [17.6, 26.2]
+    ]) {
+      this.registerGrassKeepoutCircle(hx, hz, 2.85);
+    }
+
+    // Keep bank/guildhall roof overhang.
+    this.registerGrassKeepoutRect(-20.5, -15.5, -13.8, -10.2);
+  }
+
   private buildInstancedGrass(): void {
-    const tuftCount = 1100;
+    const tuftCount = 1800;
     // 5-blade curved tapered grass tuft with base-to-tip vertex color gradient
     const positions: number[] = [];
     const colors: number[] = [];
@@ -2306,13 +2439,12 @@ export class SceneShell {
     const placeTuft = (gx: number, gz: number, scaleBias = 1.0): boolean => {
       if (placed >= tuftCount) return false;
       const y = getTerrainHeight(gx, gz);
-      const onWall =
-        (Math.abs(gz - NORTH_WALL_Z) < 1.05 && Math.abs(gx) > GATE_ARCH_HALF_W) ||
-        (Math.abs(gz - SOUTH_WALL_Z) < 1.05 && Math.abs(gx) > SOUTH_ARCH_HALF_W && Math.abs(gx) < 13.0) ||
-        (Math.abs(Math.abs(gx) - 12.4) < 0.95 && gz > NORTH_WALL_Z && gz < SOUTH_WALL_Z);
-      const onGuild = Math.hypot(gx + 8.4, gz + 5.4) < 2.6;
-      const onBeachOrSea = gz > 19.5 || isOnCoastalDock(gx, gz);
-      if (y < -0.04 || y > 1.35 || onWall || onGuild || onBeachOrSea) return false;
+      if (y < -0.08 || y > 1.35) return false;
+      // Never spawn on water, paving, plazas, wooden walkways, building
+      // footprints, or any collider/props. The 0.4u keep-out clearance is
+      // enforced by the registry built in buildGrassKeepouts().
+      if (this.isGrassWaterAt(gx, gz, y)) return false;
+      if (this.isGrassKeepoutHit(gx, gz)) return false;
       dummy.position.set(gx, y - 0.025, gz);
       dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.18);
       const sc = (0.62 + rand() * 0.72) * scaleBias;
@@ -2325,59 +2457,31 @@ export class SceneShell {
       return true;
     };
 
-    // ~400 edge tufts framing cobblestone plaza, N-S avenue, pond shoreline & wall/buttress bases
-    for (let i = 0; i < 420 && placed < 400; i++) {
-      const mode = i % 4;
-      if (mode === 0) {
-        // Plaza ring border skipping N/S/E/W road openings
-        const ang = rand() * Math.PI * 2;
-        const r = 3.18 + rand() * 1.17;
-        const gx = Math.cos(ang) * r;
-        const gz = Math.sin(ang) * r;
-        if (Math.abs(gx) < 1.45 || Math.abs(gz - 0.5) < 1.15) continue;
-        placeTuft(gx, gz, 0.92);
-      } else if (mode === 1) {
-        // N-S avenue edges skipping gatehouse footprint
-        const side = rand() > 0.5 ? 1 : -1;
-        const gx = side * (1.36 + rand() * 0.99);
-        const gz = -11.5 + rand() * 19.7;
-        if (Math.abs(gz - NORTH_WALL_Z) < 1.5 || Math.hypot(gx, gz) < 3.25) continue;
-        placeTuft(gx, gz, 0.88);
-      } else if (mode === 2) {
-        // Pond shoreline edge
-        const ang = rand() * Math.PI * 2;
-        const pr = 1.06 + rand() * 0.32;
-        placeTuft(POND_CENTER_X + Math.cos(ang) * 3.9 * pr, POND_CENTER_Z + Math.sin(ang) * 2.85 * pr, 1.06);
-      } else {
-        // Keep wall & buttress bases
-        const side = rand() > 0.5 ? 1 : -1;
-        const gx = side * (11.1 + rand() * 0.65);
-        const gz = -7.2 + rand() * 14.5;
-        placeTuft(gx, gz, 1.02);
+    const scatterRegion = (
+      minX: number,
+      maxX: number,
+      minZ: number,
+      maxZ: number,
+      target: number,
+      scaleBias = 1.0
+    ): void => {
+      const maxAttempts = Math.max(target * 160, 1600);
+      let attempts = 0;
+      while (placed < target && attempts < maxAttempts) {
+        attempts++;
+        const gx = minX + rand() * (maxX - minX);
+        const gz = minZ + rand() * (maxZ - minZ);
+        placeTuft(gx, gz, scaleBias);
       }
-    }
+    };
 
-    // ~320 tufts across courtyard Whisperwood & meadows
-    for (let attempt = 0; attempt < 950 && placed < 720; attempt++) {
-      const gx = (rand() - 0.5) * 26;
-      const gz = (rand() - 0.5) * 22;
-      const pd = Math.hypot((gx - POND_CENTER_X) / 4.0, (gz - POND_CENTER_Z) / 2.9);
-      const onPath =
-        Math.hypot(gx, gz) < 3.35 ||
-        (Math.abs(gx) < 1.8 && gz > -12.6 && gz < 12.0) ||
-        (Math.abs(gz - 0.5) < 1.4 && Math.abs(gx) < 4.6);
-      if (pd < 1.06 || onPath) continue;
-      placeTuft(gx, gz, 1.0);
-    }
-
-    // ~380 tufts across northern Whisperwood forest floor (z ∈ [-54, -14])
-    for (let attempt = 0; attempt < 1100 && placed < tuftCount; attempt++) {
-      const gx = (rand() - 0.5) * 76;
-      const gz = -14 - rand() * 42;
-      const roadCenter = Math.sin((gz + 12) * 0.09) * 3.0;
-      if (Math.abs(gx - roadCenter) < 2.6) continue;
-      placeTuft(gx, gz, 1.08);
-    }
+    // Keep courtyard, inner meadows and the eastern approach toward Dawnport.
+    scatterRegion(-40, 42, -20, 18, 650);
+    // Northern Whisperwood forest floor (z ∈ [-58, -20]).
+    scatterRegion(-40, 42, -58, -20, 400);
+    // Dawnport expanded footprint; water, piers, roads, plazas and buildings
+    // are all rejected by the keep-out registry above.
+    scatterRegion(42, 160, -64, 76, 700);
 
     inst.count = placed;
     inst.instanceMatrix.needsUpdate = true;
@@ -2584,8 +2688,10 @@ export class SceneShell {
       splatStrength: 0.62,
       splatFalloff: 1.85,
       surfaceFilter: (_x, _z, y) => y > -0.08,
-      scatterTufts: 780,
-      scatterPebbles: 440
+      // SceneShell.buildInstancedGrass performs the grass scatter with full
+      // paved/building keep-out filtering. The edge blender's border scatter
+      // would place tufts as close as 0.2u from paved surfaces, so it is disabled.
+      scatter: false
     });
 
     const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.95, 0.08, 32), cobbleMat);
@@ -4510,13 +4616,14 @@ export class SceneShell {
 
     // Soften every Keep/wilderness overlay edge (roads, pads, dirt path, boardwalks)
     // and all Dawnport patches registered by buildDawnportExpansion. One merged
-    // transparent feather mesh + two instanced scatter meshes = +3 draw calls.
+    // transparent feather mesh; grass scatter is handled separately with filtering.
     this.registerKeepTerrainPatches(cobbleMat, roadMat, woodMat, dirtMat);
     this.terrainEdges.finalize(this.scene, {
       geometry: this.groundMesh.geometry,
       sampleColor: (x, z, out) => this.sampleGroundColor(x, z, out),
     getHeight: getTerrainHeight
     });
+    this.buildGrassKeepouts();
 
     // 16. Persistent Direct-World Roaming Monsters
     this.buildRoamingMonsters();
@@ -5078,6 +5185,9 @@ export class SceneShell {
       addContactShadow: contactShadows,
       getTerrainHeight,
       terrainEdges: this.terrainEdges,
+      registerGrassKeepout: (keepout) => {
+        this.grassKeepouts.push(keepout);
+      },
       materials: {
         stone: stoneMat,
         darkStone: darkStoneMat,
