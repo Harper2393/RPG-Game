@@ -2153,3 +2153,168 @@ button.btn-danger {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+/* =========================================================================
+   Character Select overlay — shown on startup before entering the world
+   ========================================================================= */
+.char-select-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 35%, #37284a, #120f15);
+  color: var(--parchment);
+  padding: 12px;
+  overflow-y: auto;
+  touch-action: none;
+}
+
+.char-select-sheet {
+  width: min(560px, 92dvw);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(24, 19, 28, 0.94);
+  border: 2px solid var(--border-brass);
+  border-radius: 10px;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+
+.char-select-header {
+  padding: 18px 20px 10px;
+  text-align: center;
+}
+
+.char-select-title {
+  margin: 0 0 4px;
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--brass-bright);
+  letter-spacing: 0.4px;
+}
+
+.char-select-subtitle {
+  margin: 0;
+  font-size: 11px;
+  color: var(--parchment-muted);
+}
+
+.char-select-hint {
+  margin: 0;
+  font-size: 9.5px;
+  color: var(--parchment-muted);
+  text-align: center;
+  padding: 0 20px 10px;
+  min-height: 12px;
+}
+
+.char-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  padding: 0 16px 12px;
+}
+
+.char-slot-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 12px;
+  text-align: center;
+  background: rgba(42, 34, 42, 0.72);
+  border: 1px solid var(--border-iron);
+  border-radius: 8px;
+}
+
+.char-slot-card.empty {
+  background: rgba(30, 24, 28, 0.55);
+  border-style: dashed;
+  border-color: rgba(184, 140, 70, 0.35);
+}
+
+.slot-badge {
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--parchment-dim);
+}
+
+.char-name {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--parchment);
+  letter-spacing: 0.2px;
+}
+
+.char-location {
+  margin: 0 0 2px;
+  font-size: 10px;
+  color: var(--parchment-muted);
+}
+
+.char-stats {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--parchment-muted);
+}
+
+.char-stats strong {
+  color: var(--brass-bright);
+  font-weight: 800;
+}
+
+.char-saved {
+  font-size: 8.5px;
+  color: var(--parchment-dim);
+}
+
+button.btn-delete {
+  margin-top: 4px;
+  padding: 2px 8px;
+  font-size: 8.5px;
+  font-weight: 600;
+  background: transparent;
+  border-color: rgba(185, 74, 72, 0.45);
+  color: #fca5a5;
+}
+
+button.btn-delete:hover {
+  background: rgba(185, 74, 72, 0.2);
+  border-color: #fca5a5;
+}
+
+button.btn-block {
+  width: 100%;
+  margin: 0 16px 16px;
+  padding: 0;
+  min-height: 34px;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+/* Responsive: narrow screens stack the sheet full-width */
+@media (max-width: 520px) {
+  .char-select-sheet {
+    width: min(94dvw, 520px);
+    max-height: 94dvh;
+  }
+  .char-slots-grid {
+    grid-template-columns: 1fr;
+    padding: 0 12px 10px;
+  }
+  .char-slot-card {
+    padding: 12px 10px;
+  }
+}
+

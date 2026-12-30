@@ -1,7 +1,16 @@
 import './ui/styles.css';
 import { soundEffects } from './audio/SoundEffects';
 import { GameEngine } from './engine/game';
-import { createMemoryStorage, loadGame, resolvePlayerSpawn, saveGame } from './engine/persistence';
+import { createInitialGameState } from './engine/state';
+import {
+  createMemoryStorage,
+  deleteCharacterSlot,
+  listCharacterSlots,
+  loadCharacterSlot,
+  MAX_CHARACTER_SLOTS,
+  resolvePlayerSpawn,
+  type CharacterSlotMeta
+} from './engine/persistence';
 import { GameState, StorageLike } from './engine/types';
 import { lockLandscapeOrientation, watchOrientation } from './platform/orientation';
 import {
@@ -56,6 +65,36 @@ function resolveBrowserStorage(): StorageLike {
   return createMemoryStorage();
 }
 
+function escapeHtml(text: string): string {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatSavedAt(savedAt: number): string {
+  try {
+    return new Date(savedAt).toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric'
+    });
+  } catch {
+    return '';
+  }
+}
+
+function nextFreeSlotId(existing: CharacterSlotMeta[]): string | undefined {
+  const used = new Set(existing.map((slot) => slot.slotId));
+  for (let i = 1; i <= MAX_CHARACTER_SLOTS; i++) {
+    const id = String(i);
+    if (!used.has(id)) return id;
+  }
+  return undefined;
+}
+
 function bootstrap(): void {
   const root = document.getElementById('app');
   if (!root) return;
@@ -98,184 +137,313 @@ function bootstrap(): void {
   window.addEventListener('touchstart', () => soundEffects.unlock(), { once: true, passive: true });
 
   const storage = resolveBrowserStorage();
-  const loaded = loadGame(storage);
-  const engine = new GameEngine(loaded.state);
+  const { slots, migratedFromLegacy } = listCharacterSlots(storage);
 
-  let sceneShell: SceneShell | null = null;
-  let hud: HudController | undefined;
+  // root is non-null here; alias it so closures keep the narrowed type.
+  const appRoot: HTMLElement = root;
+  let characterOverlay: HTMLElement | null = null;
 
-  const handleInteraction = (interaction: SceneInteraction) =>
-    handleWorldInteraction(engine, hud, interaction);
-
-  hud = new HudController({
-    root,
-    engine,
-    storage,
-    initialZoomDistance: DEFAULT_CAMERA_DISTANCE,
-    stageMount: (stageEl) => {
-      sceneShell = new SceneShell(stageEl, handleInteraction, {
-        onHoverChange: (label) => hud?.setStageHint(label),
-        onZoomChange: (dist) => hud?.syncZoomDistance(dist),
-        onEnemyPursuitChange: (spawnId, enemyId, aggroed, inAttackRange) => {
-          engine.setEnemyPursuitState(spawnId, enemyId, aggroed, inAttackRange);
-        },
-        onEnemyLeash: (spawnId) => {
-          engine.dropEnemyAggro(spawnId);
-        }
-      });
-      sceneShell.syncState(engine.state);
-    },
-    onStateSync: (state) => {
-      sceneShell?.syncState(state);
-    },
-    onRunToggle: (enabled) => {
-      sceneShell?.setRunEnabled(enabled);
-    },
-    onZoomChange: (dist) => {
-      sceneShell?.setZoomDistance(dist, false);
-    },
-    onCameraFocusChange: (mode, npcId, immediate) => {
-      sceneShell?.setCameraFocusMode(mode, npcId, immediate);
-    },
-    onRespawn: () => {
-      const pose = sceneShell?.respawnToDefaultSpawn() ?? null;
-      return pose;
-    }
-  });
-
-  if (!engine.state.characterCreated) {
-    (sceneShell as SceneShell | null)?.setCameraFocusMode('character_creation', undefined, true);
+  function removeCharacterOverlay(): void {
+    characterOverlay?.remove();
+    characterOverlay = null;
   }
 
-  // Restore the persisted player position and facing rotation. Snap the camera
-  // to the player at the saved spot; fall back to the default starter spawn when
-  // no position was saved, values are invalid, or WorldCollision blocks the spot.
-  const collision = sceneShell!.getWorldCollision();
-  const spawn = resolvePlayerSpawn(engine.state, (x: number, z: number) =>
-    collision.isPointWalkable(x, z, ACTOR_RADIUS)
-  );
-  engine.state.playerX = spawn.x;
-  engine.state.playerY = spawn.y;
-  engine.state.playerZ = spawn.z;
-  engine.state.playerRotY = spawn.rotY;
-  sceneShell!.setPlayerPosition(spawn.x, spawn.z, spawn.rotY);
-  // setPlayerPosition snaps Y to the terrain surface; keep state in sync.
-  engine.state.playerY = sceneShell!.getPlayerPose().y;
+  function refreshCharacterSelect(): void {
+    removeCharacterOverlay();
+    const updated = listCharacterSlots(storage);
+    renderCharacterSelect(updated.slots, updated.migratedFromLegacy);
+  }
 
-  window.__ELDORIA_DEBUG__ = {
-    getTargets: () => sceneShell?.getInteractiveScreenTargets() ?? [],
-    getCameraState: () =>
-      sceneShell?.getCameraState() ?? {
-        yaw: 0,
-        pitch: 0,
-        pitchDeg: 0,
-        distance: 0,
-        targetDistance: 0,
-        focusMode: 'gameplay',
-        lookAtY: 0,
-        playerX: 0,
-        playerZ: 0
+  function enterWorld(
+    initialState: GameState,
+    characterSlotId?: string,
+    options: { recoveredFromError?: boolean } = {}
+  ): void {
+    removeCharacterOverlay();
+
+    const engine = new GameEngine(initialState);
+
+    let sceneShell: SceneShell | null = null;
+    let hud: HudController | undefined;
+
+    const handleInteraction = (interaction: SceneInteraction) =>
+      handleWorldInteraction(engine, hud, interaction);
+
+    hud = new HudController({
+      root: appRoot,
+      engine,
+      storage,
+      characterSlotId: characterSlotId ?? undefined,
+      initialZoomDistance: DEFAULT_CAMERA_DISTANCE,
+      stageMount: (stageEl) => {
+        sceneShell = new SceneShell(stageEl, handleInteraction, {
+          onHoverChange: (label) => hud?.setStageHint(label),
+          onZoomChange: (dist) => hud?.syncZoomDistance(dist),
+          onEnemyPursuitChange: (spawnId, enemyId, aggroed, inAttackRange) => {
+            engine.setEnemyPursuitState(spawnId, enemyId, aggroed, inAttackRange);
+          },
+          onEnemyLeash: (spawnId) => {
+            engine.dropEnemyAggro(spawnId);
+          }
+        });
+        sceneShell.syncState(engine.state);
       },
-    getActiveTask: () => engine.state.activeTask,
-    getEventsCount: () => engine.state.events.length,
-    getLocation: () => engine.state.location,
-    getGroundLoot: () => engine.state.groundLoot,
-    isDrawerOpen: () => hud?.isDrawerOpenState() ?? false,
-    getTargetState: () => sceneShell?.getTargetState(),
-    setZoom: (d, immediate) => sceneShell?.setZoomDistance(d, immediate),
-    pinchZoom: (scale) => sceneShell?.applyPinchScale(scale),
-    setFocusMode: (mode, npcId, immediate) => sceneShell?.setCameraFocusMode(mode, npcId, immediate),
-    getAppearance: () => ({ ...engine.state.appearance }),
-    getStarterClass: () => engine.state.starterClass,
-    isCharacterCreated: () => engine.state.characterCreated,
-    getState: () => engine.state,
-    getMonsters: () => sceneShell?.getMonsters() ?? [],
-    getMonsterInstance: (spawnId: string) => sceneShell?.getMonsterInstance(spawnId),
-    isContextMenuOpen: () => sceneShell?.isContextMenuOpen() ?? false,
-    moveToPosition: (x: number, z: number) => sceneShell?.moveToPosition(x, z),
-    setPlayerPosition: (x: number, z: number) => sceneShell?.setPlayerPosition(x, z),
-    getPlayerEquipmentVisual: () => sceneShell?.getPlayerEquipmentVisual()
-  };
+      onStateSync: (state) => {
+        sceneShell?.syncState(state);
+      },
+      onRunToggle: (enabled) => {
+        sceneShell?.setRunEnabled(enabled);
+      },
+      onZoomChange: (dist) => {
+        sceneShell?.setZoomDistance(dist, false);
+      },
+      onCameraFocusChange: (mode, npcId, immediate) => {
+        sceneShell?.setCameraFocusMode(mode, npcId, immediate);
+      },
+      onRespawn: () => {
+        const pose = sceneShell?.respawnToDefaultSpawn() ?? null;
+        return pose;
+      }
+    });
 
-  if (loaded.recoveredFromError) {
-    hud?.handleSave(true);
+    if (!engine.state.characterCreated) {
+      (sceneShell as SceneShell | null)?.setCameraFocusMode('character_creation', undefined, true);
+    }
+
+    // Restore the persisted player position and facing rotation. Snap the camera
+    // to the player at the saved spot; fall back to the default starter spawn when
+    // no position was saved, values are invalid, or WorldCollision blocks the spot.
+    const collision = sceneShell!.getWorldCollision();
+    const spawn = resolvePlayerSpawn(engine.state, (x: number, z: number) =>
+      collision.isPointWalkable(x, z, ACTOR_RADIUS)
+    );
+    engine.state.playerX = spawn.x;
+    engine.state.playerY = spawn.y;
+    engine.state.playerZ = spawn.z;
+    engine.state.playerRotY = spawn.rotY;
+    sceneShell!.setPlayerPosition(spawn.x, spawn.z, spawn.rotY);
+    // setPlayerPosition snaps Y to the terrain surface; keep state in sync.
+    engine.state.playerY = sceneShell!.getPlayerPose().y;
+
+    window.__ELDORIA_DEBUG__ = {
+      getTargets: () => sceneShell?.getInteractiveScreenTargets() ?? [],
+      getCameraState: () =>
+        sceneShell?.getCameraState() ?? {
+          yaw: 0,
+          pitch: 0,
+          pitchDeg: 0,
+          distance: 0,
+          targetDistance: 0,
+          focusMode: 'gameplay',
+          lookAtY: 0,
+          playerX: 0,
+          playerZ: 0
+        },
+      getActiveTask: () => engine.state.activeTask,
+      getEventsCount: () => engine.state.events.length,
+      getLocation: () => engine.state.location,
+      getGroundLoot: () => engine.state.groundLoot,
+      isDrawerOpen: () => hud?.isDrawerOpenState() ?? false,
+      getTargetState: () => sceneShell?.getTargetState(),
+      setZoom: (d, immediate) => sceneShell?.setZoomDistance(d, immediate),
+      pinchZoom: (scale) => sceneShell?.applyPinchScale(scale),
+      setFocusMode: (mode, npcId, immediate) => sceneShell?.setCameraFocusMode(mode, npcId, immediate),
+      getAppearance: () => ({ ...engine.state.appearance }),
+      getStarterClass: () => engine.state.starterClass,
+      isCharacterCreated: () => engine.state.characterCreated,
+      getState: () => engine.state,
+      getMonsters: () => sceneShell?.getMonsters() ?? [],
+      getMonsterInstance: (spawnId: string) => sceneShell?.getMonsterInstance(spawnId),
+      isContextMenuOpen: () => sceneShell?.isContextMenuOpen() ?? false,
+      moveToPosition: (x: number, z: number) => sceneShell?.moveToPosition(x, z),
+      setPlayerPosition: (x: number, z: number) => sceneShell?.setPlayerPosition(x, z),
+      getPlayerEquipmentVisual: () => sceneShell?.getPlayerEquipmentVisual()
+    };
+
+    if (options.recoveredFromError) {
+      hud?.handleSave(true);
+    }
+
+    const unwatchOrientation = watchOrientation((_isPortrait, width, height) => {
+      hud?.updateViewportOrientation(width, height);
+      sceneShell?.resize();
+    });
+
+    // Throttled position persistence while the player moves, plus an immediate
+    // flush when the page is hidden or unloaded.
+    const POSITION_PERSIST_THROTTLE_MS = 2000;
+    let lastPositionPersistMs = performance.now();
+    let lastPersistedPose: { x: number; y: number; z: number; rotY: number } = {
+      x: spawn.x,
+      y: spawn.y,
+      z: spawn.z,
+      rotY: spawn.rotY
+    };
+
+    const syncPlayerPose = (): void => {
+      const pose = sceneShell?.getPlayerPose();
+      if (!pose) return;
+      const s = engine.state;
+      s.playerX = pose.x;
+      s.playerY = pose.y;
+      s.playerZ = pose.z;
+      s.playerRotY = pose.rotY;
+    };
+
+    const persistPositionIfMoved = (now: number): void => {
+      const pose = sceneShell?.getPlayerPose();
+      if (!pose) return;
+      const s = engine.state;
+      const moved =
+        Math.abs(s.playerX - lastPersistedPose.x) > 1e-4 ||
+        Math.abs(s.playerY - lastPersistedPose.y) > 1e-4 ||
+        Math.abs(s.playerZ - lastPersistedPose.z) > 1e-4 ||
+        Math.abs(s.playerRotY - lastPersistedPose.rotY) > 1e-4;
+      if (!moved) return;
+      if (now - lastPositionPersistMs < POSITION_PERSIST_THROTTLE_MS) return;
+      lastPositionPersistMs = now;
+      lastPersistedPose = { ...pose };
+      hud?.handleSave(true);
+    };
+
+    let disposed = false;
+    const flushSave = (): void => {
+      if (disposed) return;
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      unwatchOrientation();
+      syncPlayerPose();
+      hud?.handleSave(true);
+      hud?.dispose();
+      sceneShell?.dispose();
+    };
+
+    window.addEventListener('beforeunload', flushSave);
+    window.addEventListener('pagehide', flushSave);
+    window.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushSave();
+      }
+    });
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    const frame = (now: number) => {
+      const deltaMs = Math.min(100, Math.max(0, now - lastTime));
+      lastTime = now;
+      engine.advanceTime(deltaMs);
+      sceneShell?.render(deltaMs);
+      syncPlayerPose();
+      hud?.syncMusicZone();
+      hud?.syncAreaTitle();
+      persistPositionIfMoved(now);
+      rafId = requestAnimationFrame(frame);
+    };
+    rafId = requestAnimationFrame(frame);
   }
 
-  const unwatchOrientation = watchOrientation((_isPortrait, width, height) => {
-    hud?.updateViewportOrientation(width, height);
-    sceneShell?.resize();
-  });
+  function renderCharacterSelect(slots: CharacterSlotMeta[], migratedFromLegacy: boolean): void {
+    characterOverlay = document.createElement('div');
+    characterOverlay.className = 'char-select-overlay';
+    characterOverlay.dataset.role = 'char-select';
+    characterOverlay.innerHTML = buildCharacterSelectHtml(slots, migratedFromLegacy);
+    appRoot.appendChild(characterOverlay);
 
-  // Throttled position persistence while the player moves, plus an immediate
-  // flush when the page is hidden or unloaded.
-  const POSITION_PERSIST_THROTTLE_MS = 2000;
-  let lastPositionPersistMs = performance.now();
-  let lastPersistedPose: { x: number; y: number; z: number; rotY: number } = {
-    x: spawn.x,
-    y: spawn.y,
-    z: spawn.z,
-    rotY: spawn.rotY
-  };
+    characterOverlay.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement | null)?.closest('button[data-action]');
+      if (!target) return;
+      const action = target.getAttribute('data-action');
+      const slot = target.getAttribute('data-slot');
 
-  const syncPlayerPose = (): void => {
-    const pose = sceneShell?.getPlayerPose();
-    if (!pose) return;
-    const s = engine.state;
-    s.playerX = pose.x;
-    s.playerY = pose.y;
-    s.playerZ = pose.z;
-    s.playerRotY = pose.rotY;
-  };
+      switch (action) {
+        case 'play-slot': {
+          if (!slot) return;
+          const loaded = loadCharacterSlot(storage, slot);
+          if (!loaded.ok) {
+            const hint = characterOverlay?.querySelector(
+              '[data-role="char-select-hint"]'
+            ) as HTMLElement | null;
+            if (hint) {
+              hint.textContent = loaded.error ?? 'Failed to load character.';
+              hint.style.color = '#fca5a5';
+            }
+            return;
+          }
+          enterWorld(loaded.state, slot, { recoveredFromError: loaded.recoveredFromError });
+          break;
+        }
+        case 'create-slot':
+        case 'create-new': {
+          enterWorld(createInitialGameState(), slot ?? nextFreeSlotId(slots));
+          break;
+        }
+        case 'delete-slot': {
+          if (!slot) return;
+          if (
+            !window.confirm(`Delete the character in Slot ${slot}? This cannot be undone.`)
+          ) {
+            return;
+          }
+          deleteCharacterSlot(storage, slot);
+          refreshCharacterSelect();
+          break;
+        }
+      }
+    });
+  }
 
-  const persistPositionIfMoved = (now: number): void => {
-    const pose = sceneShell?.getPlayerPose();
-    if (!pose) return;
-    const s = engine.state;
-    const moved =
-      Math.abs(s.playerX - lastPersistedPose.x) > 1e-4 ||
-      Math.abs(s.playerY - lastPersistedPose.y) > 1e-4 ||
-      Math.abs(s.playerZ - lastPersistedPose.z) > 1e-4 ||
-      Math.abs(s.playerRotY - lastPersistedPose.rotY) > 1e-4;
-    if (!moved) return;
-    if (now - lastPositionPersistMs < POSITION_PERSIST_THROTTLE_MS) return;
-    lastPositionPersistMs = now;
-    lastPersistedPose = { ...pose };
-    saveGame(engine.state, storage);
-  };
+  function buildCharacterSelectHtml(slots: CharacterSlotMeta[], migratedFromLegacy: boolean): string {
+    const hint =
+      migratedFromLegacy
+        ? 'Your existing save has been migrated to Slot 1 — no progress was lost.'
+        : slots.length === 0
+          ? 'No saved characters yet. Create your first hero to begin.'
+          : '';
 
-  let disposed = false;
-  const flushSave = (): void => {
-    if (disposed) return;
-    disposed = true;
-    cancelAnimationFrame(rafId);
-    unwatchOrientation();
-    syncPlayerPose();
-    hud?.handleSave(true);
-    hud?.dispose();
-    sceneShell?.dispose();
-  };
+    const slotCards = [...Array.from({ length: MAX_CHARACTER_SLOTS }, (_, index) => String(index + 1))]
+      .map((slotId) => {
+        const saved = slots.find((slot) => slot.slotId === slotId);
+        if (saved) {
+          return `
+            <article class="char-slot-card" data-slot="${escapeHtml(slotId)}">
+              <span class="slot-badge">Slot ${escapeHtml(slotId)}</span>
+              <h2 class="char-name">${escapeHtml(saved.name)}</h2>
+              <p class="char-location">${escapeHtml(saved.location)}</p>
+              <div class="char-stats"><span>Combat Lv</span><strong>${saved.combatLevel}</strong></div>
+              <div class="char-saved">Last saved ${formatSavedAt(saved.savedAt)}</div>
+              <button type="button" class="btn-primary" data-action="play-slot" data-slot="${escapeHtml(slotId)}">Play</button>
+              <button type="button" class="btn-delete" data-action="delete-slot" data-slot="${escapeHtml(slotId)}" aria-label="Delete ${escapeHtml(saved.name)} (Slot ${escapeHtml(slotId)})">Delete</button>
+            </article>
+          `;
+        }
+        return `
+          <article class="char-slot-card empty" data-slot="${escapeHtml(slotId)}">
+            <span class="slot-badge">Slot ${escapeHtml(slotId)}</span>
+            <h2 class="char-name">Empty Slot</h2>
+            <p class="char-location">No character saved</p>
+            <button type="button" class="btn-primary" data-action="create-slot" data-slot="${escapeHtml(slotId)}">Create Character</button>
+          </article>
+        `;
+      })
+      .join('');
 
-  window.addEventListener('beforeunload', flushSave);
-  window.addEventListener('pagehide', flushSave);
-  window.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      flushSave();
-    }
-  });
+    const freeSlot = nextFreeSlotId(slots);
+    return `
+      <div class="char-select-sheet">
+        <div class="char-select-header">
+          <h1 class="char-select-title">Select a Hero</h1>
+          <p class="char-select-subtitle">Choose your character and enter the world of Oakhaven.</p>
+        </div>
+        ${hint ? `<p class="char-select-hint">${escapeHtml(hint)}</p>` : ''}
+        <div class="char-slots-grid" data-role="char-slots-grid">${slotCards}</div>
+        <button type="button" class="btn-primary btn-block" data-action="create-new" ${
+          !freeSlot ? 'disabled' : ''
+        }>Create New Character</button>
+      </div>
+    `;
+  }
 
-  let rafId = 0;
-  let lastTime = performance.now();
-  const frame = (now: number) => {
-    const deltaMs = Math.min(100, Math.max(0, now - lastTime));
-    lastTime = now;
-    engine.advanceTime(deltaMs);
-    sceneShell?.render(deltaMs);
-    syncPlayerPose();
-    hud?.syncMusicZone();
-    hud?.syncAreaTitle();    persistPositionIfMoved(now);
-    rafId = requestAnimationFrame(frame);
-  };
-  rafId = requestAnimationFrame(frame);
+  renderCharacterSelect(slots, migratedFromLegacy);
 }
 
 bootstrap();
