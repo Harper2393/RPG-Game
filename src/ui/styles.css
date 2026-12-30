@@ -1364,6 +1364,88 @@ button.btn-danger {
   padding: 12px;
 }
 
+/* Report Bug modal — prominent top-right close and tap-backdrop-to-dismiss */
+.bug-modal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(420px, 92vw);
+  max-height: min(82dvh, 560px);
+  padding: 12px 14px 12px;
+  background: rgba(24, 19, 28, 0.97);
+  border: 2px solid var(--border-brass);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.bug-modal h3 {
+  margin: 0 42px 0 0;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--brass-bright);
+}
+
+.bug-modal textarea {
+  flex: 1 1 auto;
+  min-height: 80px;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--border-iron);
+  border-radius: 4px;
+  background: rgba(14, 11, 18, 0.92);
+  color: var(--parchment);
+  font-family: var(--font-serif);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.bug-modal textarea:focus {
+  outline: 2px solid var(--brass-bright);
+  outline-offset: 1px;
+}
+
+.bug-modal .settings-row {
+  margin-top: 0;
+}
+
+.bug-modal-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--parchment);
+  background: rgba(20, 16, 24, 0.92);
+  border: 1px solid var(--border-brass);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.bug-modal-close:hover,
+.bug-modal-close:focus-visible {
+  background: rgba(120, 80, 30, 0.92);
+  border-color: var(--brass-bright);
+  color: #fff;
+}
+
+.bug-modal-close:active {
+  background: rgba(160, 110, 45, 0.95);
+}
+
 .hud-root.is-dialogue-open .hud-bottom-left,
 .hud-root.is-char-create-open .hud-bottom-left,
 .hud-root.is-dialogue-open .hud-zoom-bar,
