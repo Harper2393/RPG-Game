@@ -7353,6 +7353,19 @@ export class SceneShell {
       this.playerGroup.position.y = this.getSurfaceY(px, pz);
     }
 
+    // Keep the engine's authoritative player position in sync with the live
+    // NavGrid movement loop so the per-tick run-energy drain (stepped in
+    // GameEngine.tick) reflects actual locomotion: running drains Run Energy
+    // even at 0 kg, walking or standing regenerates it, and Run auto-disables
+    // at 0% via the HUD. Written without emitting so position-only updates
+    // don't trigger a full HUD re-render; run-energy changes emit on the
+    // engine tick and update the RN orb live.
+    if (this.gameState) {
+      this.gameState.playerX = this.playerGroup.position.x;
+      this.gameState.playerY = this.playerGroup.position.y;
+      this.gameState.playerZ = this.playerGroup.position.z;
+    }
+
     const gatherPulse =
       !this.isPlayerWalking &&
       this.currentStationKey !== 'idle' &&
