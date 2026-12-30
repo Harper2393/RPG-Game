@@ -98,7 +98,7 @@ const WALK_SPEED = 3.3;
 /** Seconds a monster/companion commits to one steer side before re-electing. */
 const STEER_HYSTERESIS_SECONDS = 1.2;
 /** Consecutive blocked frames before an idle wanderer picks a new wander target. */
-const IDLE_RETARGET_TICKS = 40;
+const IDLE_RETARGET_TICKS = 24;
 const SUN_DIR = TWILIGHT_SUN_DIR;
 const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
 
@@ -6254,7 +6254,7 @@ export class SceneShell {
    */
   private computeAStarPath(startX: number, startZ: number, endX: number, endZ: number): THREE.Vector3[] | null {
     const cellSize = 0.5;
-    const margin = 0.55;
+    const margin = 0.85;
     const maxNodes = 300;
 
     const startIx = Math.round(startX / cellSize);
@@ -6366,7 +6366,7 @@ export class SceneShell {
    */
   private smoothWaypoints(waypoints: THREE.Vector3[]): void {
     if (waypoints.length < 3) return;
-    const margin = 0.55;
+    const margin = 0.85;
     const out: THREE.Vector3[] = [waypoints[0]];
     let i = 0;
     while (i < waypoints.length - 1) {
