@@ -271,6 +271,7 @@ export class HudController {
   private selectedStationRecipe: { sub: ArtisanSubTab; id: string } | null = null;
   private activeSkillGuideModal: SkillId | null = null;
   private activeQuestLogModal: string | null = null;
+  private isBugReportModalOpen = false;
   private isShopModalOpen = false;
   private lastShopRenderSig = '';
   private isBankModalOpen = false;
@@ -334,6 +335,16 @@ export class HudController {
   private rightBodyEl!: HTMLElement;
   private saveBadgeEl!: HTMLElement;
   private modalHostEl!: HTMLElement;
+
+  // Window focus / visibilitychange handlers: when the game regains focus
+  // after the user opened GitHub in a new tab, dismiss the Report Bug modal
+  // so a stale issue form is never left behind.
+  private readonly handleWindowFocus = (): void => {
+    this.maybeCloseBugReportOnFocus();
+  };
+  private readonly handleVisibilityChange = (): void => {
+    this.maybeCloseBugReportOnFocus();
+  };
 
   constructor(options: HudOptions) {
     this.root = options.root;
@@ -500,6 +511,10 @@ export class HudController {
     this.root.addEventListener('click', (event) => {
       const clickEl = event.target as HTMLElement | null;
       if (clickEl && clickEl.classList.contains('modal-backdrop')) {
+        if (this.isBugReportModalOpen) {
+          this.closeBugReportModal();
+          return;
+        }
         if (this.activeSkillGuideModal) {
           this.closeSkillGuide();
           return;
@@ -604,6 +619,9 @@ export class HudController {
           const desc = (this.root.querySelector('[data-role="bug-desc"]') as HTMLTextAreaElement | null)?.value ?? '';
           const url = buildBugReportUrl(this.collectBugContext(desc));
           window.open(url, '_blank');
+          // The issue is submitted in GitHub; close the in-game form immediately
+          // so it cannot linger behind the browser tab.
+          this.closeBugReportModal();
           break;
         }
         case 'report-bug-copy': {
@@ -844,6 +862,10 @@ export class HudController {
           this.closeSkillGuide();
           break;
         }
+        case 'close-bug-report': {
+          this.closeBugReportModal();
+          break;
+        }
         case 'close-modal': {
           const hadFocus = this.activeDialogue !== null || this.isCharacterCreationOpen;
           this.activeDialogue = null;
@@ -1017,6 +1039,9 @@ export class HudController {
     this.root.addEventListener('pointercancel', () => this.onRootPointerCancel());
     this.root.addEventListener('touchend', (event) => this.onRootTouchEnd(event as TouchEvent));
     this.root.addEventListener('touchcancel', () => this.onRootTouchCancel());
+
+    window.addEventListener('focus', this.handleWindowFocus);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
   }
 
   private cancelDragPress(): void {
@@ -1892,12 +1917,38 @@ export class HudController {
   }
 
   private openBugReportModal(): void {
+    this.isBugReportModalOpen = true;
+    this.renderModal();
+  }
+
+  private closeBugReportModal(): void {
+    if (!this.isBugReportModalOpen) return;
+    this.isBugReportModalOpen = false;
+    this.renderModal();
+  }
+
+  // Closing on window focus / visibilitychange covers returning from GitHub
+  // after submitting, committing, pushing, or opening a PR.
+  private maybeCloseBugReportOnFocus(): void {
+    if (!this.isBugReportModalOpen) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    this.closeBugReportModal();
+  }
+
+  private renderBugReportModal(): void {
     this.modalHostEl.innerHTML = `
-      <div class="modal-backdrop" data-role="bug-modal">
-        <div class="modal-card" style="max-width:420px;">
+      <div class="modal-backdrop" data-role="bug-modal" role="dialog" aria-modal="true" aria-label="Report Bug">
+        <div class="bug-modal" data-role="bug-card">
+          <button
+            type="button"
+            class="bug-modal-close"
+            data-action="close-bug-report"
+            aria-label="Close Report Bug"
+            title="Close"
+          >×</button>
           <h3>Report Bug</h3>
-          <textarea data-role="bug-desc" placeholder="What happened?" style="width:100%;min-height:80px;"></textarea>
-          <div class="settings-row" style="margin-top:8px;">
+          <textarea data-role="bug-desc" placeholder="What happened?" aria-label="Bug description"></textarea>
+          <div class="settings-row">
             <button type="button" class="btn-util btn-primary" data-action="report-bug-github">Open GitHub Issue</button>
             <button type="button" class="btn-util" data-action="report-bug-copy">Copy Report</button>
           </div>
@@ -2232,6 +2283,24 @@ export class HudController {
   }
 
   private renderModal(): void {
+    if (this.isBugReportModalOpen) {
+      const hasOtherModal =
+        this.activeDialogue !== null ||
+        this.activeStationModal !== null ||
+        this.activeSkillGuideModal !== null ||
+        this.activeQuestLogModal !== null ||
+        this.isShopModalOpen ||
+        this.isBankModalOpen ||
+        this.isCharacterCreationOpen;
+      if (hasOtherModal) {
+        // Another modal was opened while the bug form was active; it takes
+        // precedence and the bug form is dismissed.
+        this.isBugReportModalOpen = false;
+      } else {
+        this.renderBugReportModal();
+        return;
+      }
+    }
     this.hudRoot.classList.toggle('is-char-create-open', this.isCharacterCreationOpen);
     this.hudRoot.classList.toggle('is-dialogue-open', this.activeDialogue !== null);
     if (this.isCharacterCreationOpen) {
@@ -2854,5 +2923,7 @@ export class HudController {
     this.musicPlayer.dispose();
     this.unsubscribe?.();
     this.unsubscribe = null;
+    window.removeEventListener('focus', this.handleWindowFocus);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
   }
 }
