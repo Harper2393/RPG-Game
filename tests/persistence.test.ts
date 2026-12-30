@@ -183,7 +183,7 @@ describe('Versioned localStorage Persistence', () => {
     expect(validateSaveData({ ...raw, bank: 'not-an-array' }).ok).toBe(false);
   });
 
-  it('round-trips character appearance, starterClass, characterCreated, and migrates legacy v1 saves', () => {
+  it('round-trips character appearance, gender, characterCreated, and migrates legacy v1 saves', () => {
     const storage = createMemoryStorage();
     const state = createInitialGameState('Seren');
     state.appearance = {
@@ -192,28 +192,25 @@ describe('Versioned localStorage Persistence', () => {
       hairColor: '#d4a24c',
       tunicColor: '#244c8a',
       capeColor: '#262338',
-      skinColor: '#d2aa86'
+      skinColor: '#d2aa86',
+      gender: 'female'
     };
-    state.starterClass = 'battlemage';
     state.characterCreated = true;
 
     saveGame(state, storage);
     const loaded = loadGame(storage);
     expect(loaded.ok).toBe(true);
     expect(loaded.state.appearance).toEqual(state.appearance);
-    expect(loaded.state.starterClass).toBe('battlemage');
     expect(loaded.state.characterCreated).toBe(true);
 
     // Legacy custom-named save missing new fields migrates characterCreated=true & defaults
     const legacyCustom = JSON.parse(storage.getItem(SAVE_KEY)!);
     delete legacyCustom.appearance;
-    delete legacyCustom.starterClass;
     delete legacyCustom.characterCreated;
     storage.setItem(SAVE_KEY, JSON.stringify(legacyCustom));
     const migratedCustom = loadGame(storage);
     expect(migratedCustom.ok).toBe(true);
     expect(migratedCustom.state.appearance).toEqual(DEFAULT_CHARACTER_APPEARANCE);
-    expect(migratedCustom.state.starterClass).toBe('swordsman');
     expect(migratedCustom.state.characterCreated).toBe(true);
 
     // Legacy default 'Alden' save missing characterCreated migrates to false
@@ -229,8 +226,8 @@ describe('Versioned localStorage Persistence', () => {
     expect(validateSaveData(badHair).ok).toBe(false);
     const badColor = { ...legacyCustom, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, hairColor: 'blonde' } };
     expect(validateSaveData(badColor).ok).toBe(false);
-    const badClass = { ...legacyCustom, starterClass: 'paladin' };
-    expect(validateSaveData(badClass).ok).toBe(false);
+    const badGender = { ...legacyCustom, appearance: { ...DEFAULT_CHARACTER_APPEARANCE, gender: 'other' } };
+    expect(validateSaveData(badGender).ok).toBe(false);
   });
 
   it('round-trips player world position and facing rotation', () => {

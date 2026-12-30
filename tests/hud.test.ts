@@ -209,35 +209,17 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
       hairColor: '#d4a24c',
       skinColor: '#c99b72',
       tunicColor: '#244c8a',
-      capeColor: '#26452c'
+      capeColor: '#26452c',
+      gender: 'male'
     });
 
-    // Starter class weapon swaps without duplicating items
-    const countTotalWeapons = (): number => {
-      const invCount = engine.state.inventory.reduce(
-        (sum, s) =>
-          sum +
-          (s && (s.itemId === 'bronze_sword' || s.itemId === 'shortbow' || s.itemId === 'apprentice_staff')
-            ? s.quantity
-            : 0),
-        0
-      );
-      const eq = engine.state.equipment.weapon;
-      const eqCount =
-        eq && (eq.itemId === 'bronze_sword' || eq.itemId === 'shortbow' || eq.itemId === 'apprentice_staff')
-          ? 1
-          : 0;
-      return invCount + eqCount;
-    };
-    const initialWeaponTotal = countTotalWeapons();
-    (root.querySelector('button[data-action="set-class"][data-id="archer"]') as HTMLButtonElement).click();
-    expect(engine.state.starterClass).toBe('archer');
-    expect(engine.state.equipment.weapon?.itemId).toBe('shortbow');
-    expect(countTotalWeapons()).toBe(initialWeaponTotal);
-    (root.querySelector('button[data-action="set-class"][data-id="battlemage"]') as HTMLButtonElement).click();
-    expect(engine.state.starterClass).toBe('battlemage');
-    expect(engine.state.equipment.weapon?.itemId).toBe('apprentice_staff');
-    expect(countTotalWeapons()).toBe(initialWeaponTotal);
+    // Gender selector swaps appearance without touching starter gear
+    (root.querySelector('button[data-action="set-gender"][data-id="female"]') as HTMLButtonElement).click();
+    expect(engine.state.appearance.gender).toBe('female');
+    (root.querySelector('button[data-action="set-gender"][data-id="male"]') as HTMLButtonElement).click();
+    expect(engine.state.appearance.gender).toBe('male');
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_sword');
+    expect(engine.state.equipment.shield?.itemId).toBe('wooden_shield');
 
     // 2-16 character name validation rejects too-short and too-long names
     const input = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;

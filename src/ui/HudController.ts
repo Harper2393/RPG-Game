@@ -44,7 +44,7 @@ import {
   InventorySlot,
   SkillId,
   SpellId,
-  StarterClass,
+  Gender,
   StorageLike
 } from '../engine/types';
 import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp';
@@ -759,11 +759,11 @@ export class HudController {
           this.renderRightPanel();
           this.openCharacterCreation();
           break;
-        case 'set-class': {
-          const sc = target.getAttribute('data-id') as StarterClass | null;
-          if (sc) {
+        case 'set-gender': {
+          const gender = target.getAttribute('data-id') as Gender | null;
+          if (gender) {
             this.captureDraftHeroName();
-            this.engine.setStarterClass(sc);
+            this.engine.setGender(gender);
             this.renderModal();
           }
           break;
@@ -2322,16 +2322,15 @@ export class HudController {
     if (this.isCharacterCreationOpen) {
       const state = this.engine.state;
       const app = state.appearance;
-      const classButtons = (
+      const genderButtons = (
         [
-          { id: 'swordsman', label: 'Swordsman' },
-          { id: 'archer', label: 'Archer' },
-          { id: 'battlemage', label: 'Battlemage' }
+          { id: 'male', label: 'Male' },
+          { id: 'female', label: 'Female' }
         ] as const
       )
         .map(
-          (c) =>
-            `<button type="button" class="drawer-chip ${state.starterClass === c.id ? 'is-active' : ''}" data-action="set-class" data-id="${c.id}">${c.label}</button>`
+          (g) =>
+            `<button type="button" class="drawer-chip ${app.gender === g.id ? 'is-active' : ''}" data-action="set-gender" data-id="${g.id}">${g.label}</button>`
         )
         .join('');
       const hairButtons = (
@@ -2407,8 +2406,8 @@ export class HudController {
               <label class="section-cap" for="hero-name-input">Hero Name (2–16)</label>
               <input id="hero-name-input" type="text" class="hero-name-input" data-role="hero-name-input" value="${escapeHtml(this.draftHeroName)}" minlength="2" maxlength="16" aria-label="Hero Name" />
               ${noteHtml}
-              <div class="section-cap">Starter Class</div>
-              <div class="modal-subtabs">${classButtons}</div>
+              <div class="section-cap">Gender</div>
+              <div class="modal-subtabs">${genderButtons}</div>
               <div class="section-cap">Hair Style &amp; Gear</div>
               <div class="modal-subtabs">${hairButtons}${headgearChips}</div>
               <div class="section-cap">Hair Color</div>
