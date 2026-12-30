@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/engine/game';
-import { addItem, countItem, findItemSlot } from '../src/engine/items';
+import { ALL_ITEMS, addItem, countItem, findItemSlot } from '../src/engine/items';
 import { createMemoryStorage } from '../src/engine/persistence';
+import { type SkillId } from '../src/engine/types';
+import { MAX_LEVEL, xpForLevel } from '../src/engine/xp';
 import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/orientation';
 import { HudController } from '../src/ui/HudController';
 
@@ -677,3 +679,191 @@ describe('Station modal: wait for explicit recipe choice', () => {
     root.remove();
   });
 });
+
+describe('Developer/Tester Sandbox (dev mode only)', () => {
+  const ORIGINAL_SEARCH = window.location.search;
+
+  function setDevUrl(enabled: boolean): void {
+    // pushState updates location without triggering jsdom's "navigation not implemented".
+    window.history.pushState(null, '', enabled ? '?dev=eldoria2393' : '');
+  }
+
+  afterEach(() => {
+    window.history.pushState(null, '', ORIGINAL_SEARCH);
+  });
+
+  function makeHud(storage = createMemoryStorage()) {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    const hud = new HudController({ root, engine, storage });
+    return { root, engine, hud, storage };
+  }
+
+  it('shows no dev controls to normal players without the secret URL', () => {
+    setDevUrl(false);
+    const { root, hud } = makeHud();
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    expect(root.querySelector('[data-role="tester-sandbox-btn"]')).toBeNull();
+    expect(root.querySelector('[data-role="lock-dev-mode-btn"]')).toBeNull();
+    expect(hud['devModeUnlocked']).toBe(false);
+    hud.dispose();
+    root.remove();
+  });
+
+  it('unlocks dev mode via ?dev=eldoria2393 and shows the Tester Sandbox button', () => {
+    setDevUrl(true);
+    const { root, hud, storage } = makeHud();
+    expect(hud['devModeUnlocked']).toBe(true);
+    expect(storage.getItem('eldoria_dev_mode_v1')).toBe('1');
+
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    const sandboxBtn = root.querySelector('[data-role="tester-sandbox-btn"]') as HTMLButtonElement;
+    const lockBtn = root.querySelector('[data-role="lock-dev-mode-btn"]') as HTMLButtonElement;
+    expect(sandboxBtn).not.toBeNull();
+    expect(lockBtn).not.toBeNull();
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('Lock Dev Mode hides dev controls and clears the persisted flag', () => {
+    setDevUrl(true);
+    const { root, hud, storage } = makeHud();
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    (root.querySelector('[data-role="lock-dev-mode-btn"]') as HTMLButtonElement).click();
+
+    expect(hud['devModeUnlocked']).toBe(false);
+    expect(storage.getItem('eldoria_dev_mode_v1')).toBeNull();
+    expect(root.querySelector('[data-role="tester-sandbox-btn"]')).toBeNull();
+    expect(root.querySelector('[data-role="lock-dev-mode-btn"]')).toBeNull();
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('keeps dev mode unlocked in standalone mode via the persisted flag (no URL param)', () => {
+    setDevUrl(false);
+    const storage = createMemoryStorage();
+    storage.setItem('eldoria_dev_mode_v1', '1');
+    const { root, hud } = makeHud(storage);
+    expect(hud['devModeUnlocked']).toBe(true);
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    expect(root.querySelector('[data-role="tester-sandbox-btn"]')).not.toBeNull();
+    hud.dispose();
+    root.remove();
+  });
+
+  it('opens the Tester Sandbox modal with all sections', () => {
+    setDevUrl(true);
+    const { root, hud } = makeHud();
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-role="tester-sandbox-btn"]') as HTMLButtonElement).click();
+    const modal = root.querySelector('[data-role="sandbox-modal"]');
+    expect(modal).not.toBeNull();
+    expect(root.querySelector('[data-role="sandbox-search"]')).not.toBeNull();
+    expect(root.querySelector('[data-role="sandbox-item-list"]')).not.toBeNull();
+    expect(root.querySelector('[data-role="sandbox-skill-list"]')).not.toBeNull();
+    expect(root.querySelector('[data-action="full-restore"]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-action="teleport-to"]').length).toBe(3);
+    expect(root.querySelector('[data-action="spawn-gold"]')).not.toBeNull();
+
+    // Close via backdrop click
+    (root.querySelector('.sandbox-backdrop') as HTMLElement).click();
+    expect(root.querySelector('[data-role="sandbox-modal"]')).toBeNull();
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('spawns items via the Item Spawner and grants instant gold', () => {
+    setDevUrl(true);
+    const { root, engine, hud } = makeHud();
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-role="tester-sandbox-btn"]') as HTMLButtonElement).click();
+
+    const logs = ALL_ITEMS.find((it) => it.id === 'normal_logs');
+    expect(logs).not.toBeNull();
+    const qty10 = root.querySelector(
+      'button[data-action="spawn-item"][data-id="normal_logs"][data-qty="10"]'
+    ) as HTMLButtonElement;
+    expect(qty10).not.toBeNull();
+    qty10.click();
+    expect(countItem(engine.state.inventory, 'normal_logs')).toBe(10);
+
+    const goldBtn = root.querySelector('[data-action="spawn-gold"]') as HTMLButtonElement;
+    goldBtn.click();
+    expect(countItem(engine.state.inventory, 'coins')).toBeGreaterThanOrEqual(10_000);
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('sets skill level, XP, and Combat Level via the Skill Level Editor', () => {
+    setDevUrl(true);
+    const { root, engine, hud } = makeHud();
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-role="tester-sandbox-btn"]') as HTMLButtonElement).click();
+
+    const skill = 'strength' as SkillId;
+    const btn = root.querySelector(
+      `button[data-action="set-skill-level"][data-skill="${skill}"][data-level="50"]`
+    ) as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    btn.click();
+
+    expect(engine.state.skills[skill].level).toBe(50);
+    expect(engine.state.skills[skill].xp).toBe(xpForLevel(50));
+    expect(root.querySelector('[data-role="combat-level-val"]')?.textContent).toContain(
+      String(calculateCombatLevelFromState(engine.state.skills))
+    );
+
+    // Max level cap
+    const maxBtn = root.querySelector(
+      `button[data-action="set-skill-level"][data-skill="${skill}"][data-level="99"]`
+    ) as HTMLButtonElement;
+    maxBtn.click();
+    expect(engine.state.skills[skill].level).toBe(MAX_LEVEL);
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('teleports the player to sandbox destinations', () => {
+    setDevUrl(true);
+    const { root, engine, hud } = makeHud();
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-role="tester-sandbox-btn"]') as HTMLButtonElement).click();
+    const dawnport = root.querySelector('[data-action="teleport-to"][data-idx="2"]') as HTMLButtonElement;
+    dawnport.click();
+    expect(engine.state.location).toBe('Dawnport');
+    expect(engine.state.playerX).toBe(100);
+    expect(engine.state.playerZ).toBe(6);
+    hud.dispose();
+    root.remove();
+  });
+
+  it('restores HP, Prayer and Run via Full Restore', () => {
+    setDevUrl(true);
+    const { root, engine, hud } = makeHud();
+    engine.state.currentHp = 1;
+    (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
+    (root.querySelector('button[data-role="tester-sandbox-btn"]') as HTMLButtonElement).click();
+    const restoreBtn = root.querySelector('[data-action="full-restore"]') as HTMLButtonElement;
+    restoreBtn.click();
+    expect(engine.state.currentHp).toBe(Math.max(1, engine.state.skills.hitpoints.level));
+    expect(hud['isPrayerActive']).toBe(true);
+    expect(hud['isRunEnabled']).toBe(true);
+    hud.dispose();
+    root.remove();
+  });
+});
+
+function calculateCombatLevelFromState(skills: Record<string, { level: number; xp: number }>): number {
+  const base = 0.25 * (skills.defence.level + skills.hitpoints.level);
+  const melee = 0.325 * (skills.attack.level + skills.strength.level);
+  const ranged = 0.325 * Math.floor(skills.ranged.level * 1.5);
+  const magic = 0.325 * Math.floor(skills.magic.level * 1.5);
+  return Math.floor(base + Math.max(melee, ranged, magic));
+}

@@ -16,10 +16,13 @@ import { getEquipmentBonuses } from '../engine/equipment';
 import { GameEngine } from '../engine/game';
 import { createInitialGameState } from '../engine/state';
 import {
+  ALL_ITEMS,
+  addItem,
   countItem,
   getItemDef,
   getItemExamineLine,
-  getPrimaryItemAction
+  getPrimaryItemAction,
+  logEvent
 } from '../engine/items';
 import {
   deleteCharacterSlot,
@@ -47,7 +50,7 @@ import {
   Gender,
   StorageLike
 } from '../engine/types';
-import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp';
+import { MAX_LEVEL, calculateCombatLevel, levelProgress, xpForLevel, xpToNextLevel } from '../engine/xp';
 import { getEmptyEquipSlotIconSvg, getItemIconSvg } from './itemIcons';
 import { isPortraitViewport } from '../platform/orientation';
 import { getSkillIconSvg } from './skillIcons';
@@ -85,6 +88,24 @@ const ZOOM_MIN = 2.2;
 const ZOOM_MAX = 14.0;
 const ZOOM_DEFAULT = 9.4;
 const ZOOM_STEP = 1.4;
+
+// Hidden Developer/Tester Sandbox. Unlocked only when the page URL contains
+// ?dev=eldoria2393. The unlock flag is persisted to storage so it survives
+// standalone/Home Screen launches where the secret URL cannot be re-typed.
+// A "Lock Dev Mode" button clears the flag and hides all dev controls again.
+const DEV_MODE_STORAGE_KEY = 'eldoria_dev_mode_v1';
+const DEV_URL_PARAM = 'dev';
+const DEV_URL_SECRET = 'eldoria2393';
+
+// Tester Sandbox teleport destinations.
+const SANDBOX_TELEPORTS: readonly { label: string; x: number; z: number; location: string }[] = [
+  { label: 'Oakhaven Keep', x: 0, z: 4.4, location: 'Oakhaven Keep' },
+  { label: "Wilderness Road", x: 40, z: 20, location: "King's Road" },
+  { label: 'Dawnport', x: 100, z: 6, location: 'Dawnport' }
+];
+
+// Skill levels offered as one-tap presets in the Skill Level Editor.
+const SANDBOX_SKILL_PRESETS: readonly number[] = [1, 15, 30, 50, 75, 99];
 
 // Hold-to-lift item drag (OSRS-style inventory/bank reordering).
 const DRAG_PRESS_MS = 350; // hold duration before an item lifts
@@ -295,6 +316,13 @@ export class HudController {
   private bankQty: 1 | 5 | 10 | 'all' = 1;
   private lastBankRenderSig = '';
 
+  // Developer/Tester Sandbox state. Hidden from normal players unless dev mode
+  // is unlocked via the secret URL (or the persisted standalone flag).
+  private devModeUnlocked = false;
+  private isSandboxModalOpen = false;
+  private sandboxSearch = '';
+  private sandboxCustomLevel = '';
+
   // The slot whose short-tap action already ran on pointerup (or whose drag
   // completed on pointerup). iOS Safari synthesizes a click on the same
   // screen position a few hundred ms later, possibly against a re-rendered
@@ -380,6 +408,11 @@ export class HudController {
     this.lastKillTotal = this.getKillTotal(this.engine.state);
     this.lastAutoSaveTick = this.engine.state.tickCount;
 
+    // Resolve dev mode: the secret URL unlocks it and persists the flag so it
+    // stays active in standalone/Home Screen mode. Without the URL (and without
+    // a persisted flag) dev mode stays off and no dev controls are rendered.
+    this.devModeUnlocked = this.resolveDevMode();
+
     this.buildShell();
     this.areaBannerEl = this.root.querySelector('[data-role="area-banner"]');
     options.stageMount?.(this.stageEl);    this.bindEvents();
@@ -407,6 +440,244 @@ export class HudController {
 
   private getKillTotal(state: GameState): number {
     return Object.values(state.killCounts).reduce((sum, n) => sum + n, 0);
+  }
+
+  // ------------------------------------------------------------------
+  // Developer/Tester Sandbox access control
+  // ------------------------------------------------------------------
+
+  /** True only when the page URL carries ?dev=eldoria2393. */
+  private devSecretInUrl(): boolean {
+    try {
+      const url = new URL(window.location.href);
+      return url.searchParams.get(DEV_URL_PARAM) === DEV_URL_SECRET;
+    } catch {
+      return typeof window !== 'undefined'
+        ? String(window.location.href).includes(`${DEV_URL_PARAM}=${DEV_URL_SECRET}`)
+        : false;
+    }
+  }
+
+  /** Persist or clear the dev-mode unlock flag in storage. */
+  private persistDevMode(enabled: boolean): void {
+    try {
+      if (enabled) {
+        this.storage.setItem(DEV_MODE_STORAGE_KEY, '1');
+      } else {
+        this.storage.removeItem(DEV_MODE_STORAGE_KEY);
+      }
+    } catch {
+      // Storage unavailable or quota-exceeded: dev mode won't survive a restart.
+    }
+  }
+
+  /** Read the persisted dev-mode unlock flag. */
+  private readPersistedDevMode(): string | null {
+    try {
+      return this.storage.getItem(DEV_MODE_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Resolve whether dev mode is unlocked. The secret URL always unlocks and
+   * persists the flag; otherwise the persisted flag keeps dev mode alive in
+   * standalone/Home Screen mode. Returns false for normal players.
+   */
+  private resolveDevMode(): boolean {
+    if (this.devSecretInUrl()) {
+      this.persistDevMode(true);
+      return true;
+    }
+    return this.readPersistedDevMode() === '1';
+  }
+
+  /** Lock dev mode: clear the persisted flag and hide all dev controls. */
+  private lockDevMode(): void {
+    this.devModeUnlocked = false;
+    this.isSandboxModalOpen = false;
+    this.persistDevMode(false);
+    this.renderRightPanel();
+    this.renderModal();
+    this.showToast('Dev mode locked');
+  }
+
+  /** Open the Tester Sandbox modal (dev mode only). */
+  private openSandboxModal(): void {
+    if (!this.devModeUnlocked) return;
+    this.isSandboxModalOpen = true;
+    this.sandboxSearch = '';
+    this.sandboxCustomLevel = '';
+    this.renderModal();
+  }
+
+  /** Close the Tester Sandbox modal. */
+  private closeSandboxModal(): void {
+    if (!this.isSandboxModalOpen) return;
+    this.isSandboxModalOpen = false;
+    this.renderModal();
+  }
+
+  /** Spawn `quantity` of `itemId` into the player inventory and persist. */
+  private spawnItem(itemId: string, quantity: number): void {
+    const res = addItem(this.engine.state.inventory, itemId, quantity);
+    if (res.ok) {
+      logEvent(this.engine.state, 'info', `[Sandbox] Spawned ${quantity}x ${getItemDef(itemId)?.name ?? itemId}.`);
+      this.handleSave(true);
+      this.renderRightPanel();
+    } else {
+      this.showToast(`Spawn failed: ${res.reason}`);
+    }
+  }
+
+  /** Add 10,000 gold coins to the player inventory and persist. */
+  private spawnGold(): void {
+    this.spawnItem('coins', 10_000);
+    logEvent(this.engine.state, 'info', '[Sandbox] Instant +10,000 Gold.');
+  }
+
+  /** Set a skill to a target level, recomputing XP and updating HP when it is Hitpoints. */
+  private setSkillLevel(skillId: SkillId, level: number): void {
+    const clamped = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
+    const state = this.engine.state;
+    const entry = state.skills[skillId];
+    entry.level = clamped;
+    entry.xp = xpForLevel(clamped);
+    if (skillId === 'hitpoints') {
+      state.currentHp = clamped;
+    }
+    this.handleSave(true);
+    this.renderTopLeftOrbs(true);
+    this.renderRightPanel();
+    this.renderModal();
+  }
+
+  /** Teleport the player to a sandbox destination (state + 3D actor). */
+  private teleportTo(x: number, z: number, location: string): void {
+    const state = this.engine.state;
+    state.playerX = x;
+    state.playerZ = z;
+    state.location = location;
+    // Move the 3D actor/camera through the public debug API so the teleport is
+    // visual and the next frame's pose sync stays consistent with state.
+    void window.__ELDORIA_DEBUG__?.setPlayerPosition?.(x, z);
+    logEvent(state, 'info', `[Sandbox] Teleported to ${location}.`);
+    this.handleSave(true);
+    this.renderTopLeftOrbs(true);
+    this.renderRightPanel();
+  }
+
+  /** Fully restore HP, Prayer and Run. */
+  private fullRestore(): void {
+    const state = this.engine.state;
+    state.currentHp = Math.max(1, state.skills.hitpoints.level);
+    this.isPrayerActive = true;
+    this.isRunEnabled = true;
+    logEvent(state, 'info', '[Sandbox] Full restore: HP, Prayer, Run.');
+    this.handleSave(true);
+    this.renderTopLeftOrbs(true);
+    this.renderRightPanel();
+  }
+
+  // ------------------------------------------------------------------
+  // Developer/Tester Sandbox modal
+  // ------------------------------------------------------------------
+
+  /** Renders the scrollable, mobile-friendly Tester Sandbox modal into the modal host. */
+  private renderSandboxModal(): void {
+    const state = this.engine.state;
+    const combatLevel = calculateCombatLevel(state.skills);
+    const maxHp = Math.max(1, state.skills.hitpoints.level);
+    const gold = countItem(state.inventory, 'coins');
+
+    // Searchable item list: filter ALL_ITEMS by name, cap the rendered set.
+    const query = this.sandboxSearch.toLowerCase();
+    const items = ALL_ITEMS.filter((it) => it.name.toLowerCase().includes(query)).slice(0, 200);
+    const itemRows = items
+      .map(
+        (it) => `
+        <div class="sandbox-item-row">
+          <span class="sandbox-item-name">${escapeHtml(it.name)}</span>
+          <span class="sandbox-item-cat">${escapeHtml(it.category)}</span>
+          <button type="button" class="sandbox-qty-btn" data-action="spawn-item" data-id="${escapeHtml(it.id)}" data-qty="1">1</button>
+          <button type="button" class="sandbox-qty-btn" data-action="spawn-item" data-id="${escapeHtml(it.id)}" data-qty="10">10</button>
+          <button type="button" class="sandbox-qty-btn" data-action="spawn-item" data-id="${escapeHtml(it.id)}" data-qty="100">100</button>
+          <button type="button" class="sandbox-qty-btn" data-action="spawn-item" data-id="${escapeHtml(it.id)}" data-qty="1000">1000</button>
+        </div>
+      `
+      )
+      .join('');
+
+    const skillRows = ALL_SKILLS.map((skillId) => {
+      const s = state.skills[skillId];
+      const name = skillId.charAt(0).toUpperCase() + skillId.slice(1);
+      const presets = SANDBOX_SKILL_PRESETS.map(
+        (lvl) =>
+          `<button type="button" class="sandbox-qty-btn" data-action="set-skill-level" data-skill="${skillId}" data-level="${lvl}">${lvl}</button>`
+      ).join('');
+      return `
+        <div class="sandbox-skill-row">
+          <span class="sandbox-skill-name">${escapeHtml(name)}</span>
+          <span class="sandbox-skill-lvl">Lv ${s.level}</span>
+          ${presets}
+          <input type="text" class="sandbox-custom-input" data-role="sandbox-custom-input" data-skill="${skillId}" placeholder="lvl" value="${escapeHtml(this.sandboxCustomLevel)}" />
+          <button type="button" class="sandbox-qty-btn" data-action="set-skill-custom" data-skill="${skillId}">Set</button>
+        </div>
+      `;
+    }).join('');
+
+    const teleportRows = SANDBOX_TELEPORTS.map(
+      (d, idx) =>
+        `<button type="button" class="btn-util btn-primary" data-action="teleport-to" data-idx="${idx}">${escapeHtml(d.label)}</button>`
+    ).join('');
+
+    this.modalHostEl.innerHTML = `
+      <div class="modal-backdrop sandbox-backdrop" role="dialog" aria-modal="true" aria-label="Tester Sandbox">
+        <div class="sandbox-modal" data-role="sandbox-modal">
+          <div class="dialogue-header sandbox-header">
+            <span class="dialogue-speaker">Tester Sandbox</span>
+            <button type="button" class="btn-util" data-action="close-sandbox">Close</button>
+          </div>
+          <div class="dialogue-body sandbox-body" data-role="sandbox-body">
+            <div class="sandbox-strip">
+              <span class="sandbox-stat">Combat Lv <strong>${combatLevel}</strong></span>
+              <span class="sandbox-stat">HP <strong>${state.currentHp}/${maxHp}</strong></span>
+              <span class="sandbox-stat" style="color:#fde047">${ICON_COIN} <strong>${gold}</strong></span>
+            </div>
+
+            <div class="sandbox-section">
+              <div class="section-cap">Item Spawner</div>
+              <input type="text" class="sandbox-search" data-role="sandbox-search" placeholder="Search items…" value="${escapeHtml(this.sandboxSearch)}" aria-label="Search items" />
+              <div class="sandbox-gold-row">
+                <button type="button" class="btn-util btn-primary" data-action="spawn-gold" data-role="sandbox-gold-btn">Instant +10,000 Gold</button>
+              </div>
+              <div class="sandbox-item-list" data-role="sandbox-item-list">
+                ${items.length ? itemRows : `<p class="inv-detail-desc">No items match.</p>`}
+              </div>
+            </div>
+
+            <div class="sandbox-section">
+              <div class="section-cap">Skill Level Editor</div>
+              <div class="sandbox-skill-list" data-role="sandbox-skill-list">
+                ${skillRows}
+              </div>
+              <p class="inv-detail-desc">Setting a level auto-fills XP to that level and updates Combat Level. Hitpoints also restores HP.</p>
+            </div>
+
+            <div class="sandbox-section">
+              <div class="section-cap">Quick Teleports</div>
+              <div class="sandbox-teleport-row">${teleportRows}</div>
+            </div>
+
+            <div class="sandbox-section">
+              <div class="section-cap">Full Restore</div>
+              <button type="button" class="btn-util" data-action="full-restore">Restore HP / Prayer / Run</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   private buildShell(): void {
@@ -514,10 +785,16 @@ export class HudController {
   private bindEvents(): void {
     const handleSliderInput = (event: Event) => {
       const target = event.target as HTMLInputElement | null;
-      if (!target || target.getAttribute('data-role') !== 'zoom-slider') return;
-      const dist = this.sliderValueToDistance(Number(target.value));
-      this.currentZoomDistance = dist;
-      this.onZoomChange?.(dist);
+      if (!target) return;
+      if (target.getAttribute('data-role') === 'zoom-slider') {
+        const dist = this.sliderValueToDistance(Number(target.value));
+        this.currentZoomDistance = dist;
+        this.onZoomChange?.(dist);
+      }
+      if (target.getAttribute('data-role') === 'sandbox-search') {
+        this.sandboxSearch = target.value ?? '';
+        if (this.isSandboxModalOpen) this.renderSandboxModal();
+      }
     };
     this.root.addEventListener('input', handleSliderInput);
     this.root.addEventListener('change', handleSliderInput);
@@ -527,6 +804,10 @@ export class HudController {
       if (clickEl && clickEl.classList.contains('modal-backdrop')) {
         if (this.isBugReportModalOpen) {
           this.closeBugReportModal();
+          return;
+        }
+        if (this.isSandboxModalOpen) {
+          this.closeSandboxModal();
           return;
         }
         if (this.activeSkillGuideModal) {
@@ -888,6 +1169,7 @@ export class HudController {
           this.activeQuestLogModal = null;
           this.isShopModalOpen = false;
           this.isBankModalOpen = false;
+          this.isSandboxModalOpen = false;
           this.bankSource = null;
           this.bankSlot = null;
           this.bankQty = 1;
@@ -1037,6 +1319,61 @@ export class HudController {
           if (res.ok) this.handleSave(true);
           this.bankSlot = null;
           if (this.isBankModalOpen) this.refreshBankGrids();
+          break;
+        }
+        case 'open-sandbox': {
+          this.openSandboxModal();
+          break;
+        }
+        case 'lock-dev-mode': {
+          this.lockDevMode();
+          break;
+        }
+        case 'close-sandbox': {
+          this.closeSandboxModal();
+          break;
+        }
+        case 'spawn-item': {
+          const itemId = target.getAttribute('data-id');
+          const qty = Number(target.getAttribute('data-qty'));
+          if (itemId && Number.isFinite(qty) && qty > 0) {
+            this.spawnItem(itemId, qty);
+          }
+          break;
+        }
+        case 'spawn-gold': {
+          this.spawnGold();
+          break;
+        }
+        case 'set-skill-level': {
+          const skillId = target.getAttribute('data-skill') as SkillId | null;
+          const level = Number(target.getAttribute('data-level'));
+          if (skillId && ALL_SKILLS.includes(skillId) && Number.isFinite(level)) {
+            this.setSkillLevel(skillId, level);
+          }
+          break;
+        }
+        case 'set-skill-custom': {
+          const skillId = target.getAttribute('data-skill') as SkillId | null;
+          if (skillId && ALL_SKILLS.includes(skillId)) {
+            const input = this.root.querySelector(
+              `[data-role="sandbox-custom-input"][data-skill="${escapeHtml(skillId)}"]`
+            ) as HTMLInputElement | null;
+            const level = Number(input?.value);
+            if (Number.isFinite(level)) {
+              this.setSkillLevel(skillId, level);
+            }
+          }
+          break;
+        }
+        case 'teleport-to': {
+          const idx = Number(target.getAttribute('data-idx'));
+          const dest = SANDBOX_TELEPORTS[idx];
+          if (dest) this.teleportTo(dest.x, dest.z, dest.location);
+          break;
+        }
+        case 'full-restore': {
+          this.fullRestore();
           break;
         }
       }
@@ -1927,6 +2264,13 @@ export class HudController {
         <div class="section-cap">DEBUG</div>
         <div class="settings-row">
           <button type="button" class="btn-util" data-action="respawn">Respawn / Unstuck</button>
+          ${this.devModeUnlocked
+            ? `
+          <button type="button" class="btn-util" data-action="open-sandbox" data-role="tester-sandbox-btn">Tester Sandbox</button>
+          <button type="button" class="btn-util btn-danger" data-action="lock-dev-mode" data-role="lock-dev-mode-btn">Lock Dev Mode</button>
+          `
+            : ''
+          }
         </div>
         <div class="section-cap">Playtest</div>
         <div class="settings-row">
@@ -2741,6 +3085,11 @@ export class HudController {
           </div>
         </div>
       `;
+      return;
+    }
+
+    if (this.isSandboxModalOpen) {
+      this.renderSandboxModal();
       return;
     }
 
