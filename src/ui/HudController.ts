@@ -428,9 +428,6 @@ export class HudController {
             <div class="drawer-footer">
               <button type="button" class="btn-util btn-audio" data-action="toggle-audio" aria-pressed="false">SFX On</button>
               <button type="button" class="btn-util btn-audio btn-music" data-action="toggle-music" aria-pressed="false">Music On</button>
-              <button type="button" class="btn-util btn-primary" data-action="save">Save</button>
-              <button type="button" class="btn-util" data-action="load">Load</button>
-              <button type="button" class="btn-util btn-danger" data-action="reset">Reset</button>
               <span class="save-badge" data-role="save-badge"></span>
             </div>
           </aside>
@@ -1901,11 +1898,8 @@ export class HudController {
           <button type="button" class="drawer-chip ${this.isRunEnabled ? 'is-active' : ''}" data-action="toggle-run">${this.isRunEnabled ? 'Run: On' : 'Walk'}</button>
           <button type="button" class="drawer-chip ${autoRet ? 'is-active' : ''}" data-action="toggle-auto-retaliate">Retaliate: ${autoRet ? 'On' : 'Off'}</button>
         </div>
-        <div class="section-cap">Chronicle Save</div>
+        <div class="section-cap">DEBUG</div>
         <div class="settings-row">
-          <button type="button" class="btn-util btn-primary" data-action="save">Save</button>
-          <button type="button" class="btn-util" data-action="load">Load</button>
-          <button type="button" class="btn-util btn-danger" data-action="reset">Reset</button>
           <button type="button" class="btn-util" data-action="respawn">Respawn / Unstuck</button>
         </div>
         <div class="section-cap">Playtest</div>

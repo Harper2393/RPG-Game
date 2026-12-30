@@ -103,20 +103,6 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     hud.renderAll();
     expect(root.querySelector('[data-role="gold-display"]')?.textContent).toContain('200');
 
-    // Save / Load / Reset
-    (root.querySelector('button[data-action="save"]') as HTMLButtonElement).click();
-    expect(storage.getItem(SAVE_KEY)).not.toBeNull();
-    expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Saved');
-
-    addItem(engine.state.inventory, 'coins', 500);
-    (root.querySelector('button[data-action="load"]') as HTMLButtonElement).click();
-    expect(countItem(engine.state.inventory, 'coins')).toBe(200);
-    expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Loaded');
-
-    (root.querySelector('button[data-action="reset"]') as HTMLButtonElement).click();
-    expect(storage.getItem(SAVE_KEY)).toBeNull();
-    expect(countItem(engine.state.inventory, 'coins')).toBe(50);
-    expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Reset');
 
     hud.dispose();
     root.remove();
