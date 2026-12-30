@@ -228,7 +228,7 @@ export function buildBugReport(ctx: BugReportContext): string {
 export function buildBugReportUrl(ctx: BugReportContext): string {
   const title = encodeURIComponent('Bug Report');
   const body = encodeURIComponent(buildBugReport(ctx));
-  return `https://github.com/Harper2393/eldoria-rpg-game/issues/new?title=${title}&body=${body}`;
+  return `https://github.com/Harper2393/RPG-Game/issues/new?title=${title}&body=${body}`;
 }
 
 export class HudController {
