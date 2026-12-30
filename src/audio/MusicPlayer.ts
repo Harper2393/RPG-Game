@@ -9,14 +9,19 @@
  *  - French-horn / cello bass drone: warm low sine drone with slow swell.
  *  - medieval hand-drum: low sine pulse with fast decay.
  *
- * Four zone themes at ~120 BPM, each with 2-3 polyphonic voices:
+ * Five zone themes at ~100-120 BPM, each with 2-4 polyphonic voices:
+ *  - Menu/Title:     heroic "Scape Main" theme — noble French-horn/brass
+ *    swells, rolling Celtic harp arpeggios, timpani/hand-drum accents, and an
+ *    uplifting medieval whistle melody (plays on the loading and character
+ *    selection screens)
  *  - Oakhaven Keep:  flute lead + rolling harp + bass drone (Shire/Hyrule)
  *  - Wilderness Road: horn lead + brisk lute + bass drone (Fellowship/Hyrule Field)
  *  - Dawnport:       whistle lead + lute + bass drone (OSRS sea-shanty)
  *  - Combat:         minor-key battle ostinato + bass drone + hand drums
  *
  * The sequencer smoothly crossfades between zone themes based on the player's
- * world zone and combat state.
+ * world zone and combat state. The menu theme fades into the active world zone
+ * theme the moment the player enters the game.
  *
  * Audio output: this player does NOT own an AudioContext. It routes through the
  * shared AudioEngine (one AudioContext + one master output, also used by the
@@ -28,7 +33,7 @@ import { getAudioEngine } from './AudioEngine';
 import type { GameState } from '../engine/types';
 import { isInDawnportRegion } from '../data/dawnportRegion';
 
-export type MusicZone = 'oakhaven' | 'dawnport' | 'wilderness' | 'combat';
+export type MusicZone = 'menu' | 'oakhaven' | 'dawnport' | 'wilderness' | 'combat';
 
 export type Instrument = 'lute' | 'harp' | 'flute' | 'horn' | 'bass' | 'drums' | 'combat';
 
@@ -119,6 +124,104 @@ function buildThemeEvents(theme: ThemeDef): ThemeEvent[] {
  * sequencer can repeat them indefinitely. Every theme is 2-3 part polyphony.
  */
 export const THEMES: Record<MusicZone, ThemeDef> = {
+  // Heroic "Scape Main" title/menu theme: OSRS main-menu grandeur meets
+  // LotR-fellowship nobility. C major, stately 120 BPM heroic march, 16-beat loop.
+  // Chord progression: C – G – Am – F (I–V–vi–IV).
+  menu: {
+    bpm: 120,
+    volume: 0.10,
+    loopBeats: 16,
+    parts: [
+      {
+        // Noble French-horn/brass swells: sustained root notes with a slow,
+        // warm swell, one chord per bar.
+        instrument: 'horn',
+        volume: 1.0,
+        notes: [
+          { midi: 60, beats: 0, durBeats: 4 },   // C4
+          { midi: 67, beats: 4, durBeats: 4 },   // G4
+          { midi: 69, beats: 4, durBeats: 4 },   // A4
+          { midi: 65, beats: 4, durBeats: 4 },   // F4
+        ],
+      },
+      {
+        // Rolling Celtic harp arpeggios across each chord.
+        instrument: 'harp',
+        volume: 0.75,
+        notes: [
+          // C major (beats 0-4)
+          { midi: 60, beats: 0, durBeats: 0.5 },  // C4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 67, beats: 0.5, durBeats: 0.5 }, // G4
+          { midi: 72, beats: 0.5, durBeats: 0.5 }, // C5
+          { midi: 67, beats: 0.5, durBeats: 0.5 }, // G4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 60, beats: 0.5, durBeats: 0.5 }, // C4
+          { midi: 60, beats: 0.5, durBeats: 1 },   // C4
+          // G major (beats 4-8)
+          { midi: 67, beats: 0, durBeats: 0.5 },  // G4
+          { midi: 71, beats: 0.5, durBeats: 0.5 }, // B4
+          { midi: 74, beats: 0.5, durBeats: 0.5 }, // D5
+          { midi: 79, beats: 0.5, durBeats: 0.5 }, // G5
+          { midi: 74, beats: 0.5, durBeats: 0.5 }, // D5
+          { midi: 71, beats: 0.5, durBeats: 0.5 }, // B4
+          { midi: 67, beats: 0.5, durBeats: 0.5 }, // G4
+          { midi: 67, beats: 0.5, durBeats: 1 },   // G4
+          // A minor (beats 8-12)
+          { midi: 57, beats: 0, durBeats: 0.5 },  // A3
+          { midi: 60, beats: 0.5, durBeats: 0.5 }, // C4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 69, beats: 0.5, durBeats: 0.5 }, // A4
+          { midi: 64, beats: 0.5, durBeats: 0.5 }, // E4
+          { midi: 60, beats: 0.5, durBeats: 0.5 }, // C4
+          { midi: 57, beats: 0.5, durBeats: 0.5 }, // A3
+          { midi: 57, beats: 0.5, durBeats: 1 },   // A3
+          // F major (beats 12-16)
+          { midi: 65, beats: 0, durBeats: 0.5 },  // F4
+          { midi: 69, beats: 0.5, durBeats: 0.5 }, // A4
+          { midi: 72, beats: 0.5, durBeats: 0.5 }, // C5
+          { midi: 77, beats: 0.5, durBeats: 0.5 }, // F5
+          { midi: 72, beats: 0.5, durBeats: 0.5 }, // C5
+          { midi: 69, beats: 0.5, durBeats: 0.5 }, // A4
+          { midi: 65, beats: 0.5, durBeats: 0.5 }, // F4
+          { midi: 65, beats: 0.5, durBeats: 1 },   // F4
+        ],
+      },
+      {
+        // Uplifting medieval whistle (tin whistle) lead melody.
+        instrument: 'flute',
+        volume: 1.0,
+        notes: [
+          { midi: 60, beats: 0, durBeats: 2 },   // C4
+          { midi: 62, beats: 2, durBeats: 1 },   // D4
+          { midi: 64, beats: 1, durBeats: 1 },   // E4
+          { midi: 67, beats: 1, durBeats: 2 },   // G4
+          { midi: 69, beats: 2, durBeats: 2 },   // A4
+          { midi: 67, beats: 2, durBeats: 2 },   // G4
+          { midi: 64, beats: 2, durBeats: 1 },   // E4
+          { midi: 62, beats: 1, durBeats: 1 },   // D4
+          { midi: 60, beats: 1, durBeats: 2 },   // C4
+          { midi: 64, beats: 2, durBeats: 1 },   // E4
+          { midi: 60, beats: 1, durBeats: 1 },   // C4
+        ],
+      },
+      {
+        // Timpani/hand-drum accents on the downbeats and offbeats.
+        instrument: 'drums',
+        volume: 0.55,
+        notes: [
+          { midi: 36, beats: 0, durBeats: 0.2 },   // timpani downbeat
+          { midi: 40, beats: 2, durBeats: 0.2 },   // hand drum
+          { midi: 36, beats: 4, durBeats: 0.2 },   // timpani
+          { midi: 40, beats: 6, durBeats: 0.2 },
+          { midi: 36, beats: 8, durBeats: 0.2 },   // timpani
+          { midi: 40, beats: 10, durBeats: 0.2 },  // hand drum
+          { midi: 36, beats: 12, durBeats: 0.2 },  // timpani
+          { midi: 40, beats: 14, durBeats: 0.2 },
+        ],
+      },
+    ],
+  },
   oakhaven: {
     // Peaceful regal theme: lyrical flute over rolling Celtic harp, warm bass.
     // C major, Shire / Hyrule Castle feel.
