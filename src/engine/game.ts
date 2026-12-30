@@ -34,7 +34,7 @@ import {
 } from './combat';
 import { equipItem, unequipItem } from './equipment';
 import { startGathering, stepGatheringTick } from './gathering';
-import { addItem, canFitItems, countItem, dropItemFromSlot, findItemSlot, getItemDef, logEvent, removeItem } from './items';
+import { addItem, canFitItems, countItem, dropItemFromSlot, findItemSlot, getFreeSlots, getItemDef, logEvent, removeItem } from './items';
 import { chooseDialogueOption, getDialogueView, getQuestJournal } from './quests';
 import { buyFromShop, sellToShop } from './shop';
 import { createInitialGameState } from './state';
@@ -317,7 +317,12 @@ export class GameEngine {
     if (idx === -1) {
       return { ok: false, reason: `Not enough ${def.name} in bank.` };
     }
-    const qty = Math.min(requested, state.bank[idx].quantity);
+    const freeSlots = getFreeSlots(state.inventory);
+    const hasExisting = findItemSlot(state.inventory, itemId) !== -1;
+    const availableInventoryCapacity = def.stackable
+      ? (hasExisting || freeSlots > 0 ? Infinity : 0)
+      : freeSlots;
+    const qty = Math.min(requested, state.bank[idx].quantity, availableInventoryCapacity);
     if (qty <= 0) {
       return { ok: false, reason: `Not enough ${def.name} in bank.` };
     }
