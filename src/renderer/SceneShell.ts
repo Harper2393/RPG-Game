@@ -41,6 +41,7 @@ import { TerrainEdgeBlender, sampleTerrainColorGrid, type TerrainEdgePatch } fro
 import { buildDawnportExpansion, type GrassKeepout } from '../world/dawnportExpansion';
 import {
   buildEcosystemClusters,
+  ORE_VEIN_DEFS,
   rebakeNavigationGrid
 } from '../world/ecosystemClusters';
 import {
@@ -114,6 +115,31 @@ const WALK_SPEED = 3.3;
 
 const SUN_DIR = TWILIGHT_SUN_DIR;
 const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
+
+/**
+ * Canonical ore-vein materials for SceneShell's hand-built outcrops. The
+ * colors come from ORE_VEIN_DEFS and the physical response mirrors
+ * `createOreMaterials` in ecosystemClusters.ts so the decorative nodes and
+ * the ecosystem-builder nodes cannot drift apart.
+ */
+function createOreVeinMaterial(type: 'copper' | 'tin'): THREE.MeshStandardMaterial {
+  const def = ORE_VEIN_DEFS[type];
+  const isCopper = type === 'copper';
+  const material = new THREE.MeshStandardMaterial({
+    color: def.color,
+    emissive: isCopper ? '#b45309' : '#94a3b8',
+    emissiveIntensity: isCopper ? 0.38 : 0.22,
+    roughness: isCopper ? 0.3 : 0.28,
+    metalness: isCopper ? 0.72 : 0.78
+  });
+  applyTwilightShader(material, { rimStrength: 0.55, shadowStrength: 0.3 });
+  return material;
+}
+
+const ORE_VEIN_MATERIALS: Record<'copper' | 'tin', THREE.MeshStandardMaterial> = {
+  copper: createOreVeinMaterial('copper'),
+  tin: createOreVeinMaterial('tin')
+};
 
 export interface SceneInteraction {
   type:
@@ -3585,19 +3611,13 @@ export class SceneShell {
     }
 
     // 6. Quarry Mining Outcrops (sculpted noise-displaced boulders + crystalline ore veins)
-    const makeOreRock = (x: number, z: number, color: string, nodeId: string, name: string) => {
+    const makeOreRock = (x: number, z: number, type: 'copper' | 'tin', name: string) => {
       const rockGroup = new THREE.Group();
       rockGroup.position.set(x, getTerrainHeight(x, z), z);
       const baseRock = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(0.95, 2, x * 1.3 + z), stoneMat));
       baseRock.position.y = 0.54;
       baseRock.scale.set(1.22, 0.85, 1.08);
-      const oreMat = new THREE.MeshStandardMaterial({
-        color,
-        roughness: 0.28,
-        metalness: 0.74,
-        flatShading: false
-      });
-      applyTwilightShader(oreMat, { rimStrength: 0.55, shadowStrength: 0.3 });
+      const oreMat = ORE_VEIN_MATERIALS[type];
       const v1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 1), oreMat);
       v1.position.set(0.26, 0.86, 0.24);
       const v2 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 1), oreMat);
@@ -3607,12 +3627,12 @@ export class SceneShell {
       rockGroup.add(baseRock, v1, v2, v3);
       rockGroup.scale.setScalar(1.06);
       this.scene.add(rockGroup);
-      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', nodeId);
-      this.registerInteractive(rockGroup, { type: 'gathering', id: nodeId, name });
+      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', ORE_VEIN_DEFS[type].nodeId);
+      this.registerInteractive(rockGroup, { type: 'gathering', id: ORE_VEIN_DEFS[type].nodeId, name });
     };
     // Generously spaced starter Mining Outcrop along east side of Smithy Plaza (SE district)
-    makeOreRock(16.2, 4.4, '#f59e0b', 'copper_rock', 'Copper Vein');
-    makeOreRock(18.2, 6.8, '#e2e8f0', 'tin_rock', 'Tin Vein');
+    makeOreRock(16.2, 4.4, 'copper', 'Copper Vein');
+    makeOreRock(18.2, 6.8, 'tin', 'Tin Vein');
     // Oakhaven Keep is a starter area: no Iron or Coal veins here. The
     // ecosystem populator places the starter Copper/Tin pair at the deeper
     // alcove positions and all higher-tier ore in the Dawnport coastal quarry.
@@ -4642,18 +4662,17 @@ export class SceneShell {
       this.addGlowHalo(new THREE.Vector3(cx, cy + 1.4, cz), hex, 2.3, cx + cz);
     }
 
-    // 12+ Ironcrag Ridge mining rock outcrops (ALL with matching visual-radius colliders)
-    const makeNorthOreNode = (x: number, z: number, nodeId: string, name: string, veinHex: string) => {
+    // 12 Copper/Tin ore veins across Whisperwood & Ironcrag Ridge. Iron/Coal are
+    // reserved for the grouped Dawnport coastal quarry, so the Keep, King's
+    // Road and Whisperwood contain zero higher-tier ore nodes.
+    const makeNorthOreNode = (x: number, z: number, type: 'copper' | 'tin', name: string) => {
+      const def = ORE_VEIN_DEFS[type];
       const node = new THREE.Group();
       node.position.set(x, getTerrainHeight(x, z), z);
       const body = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(0.95, 2, x * 1.3 + z), darkStoneMat));
       body.scale.set(1.2, 0.85, 1.05);
       body.position.y = 0.48;
-      const veinMat = new THREE.MeshStandardMaterial({
-        color: veinHex,
-        roughness: 0.32,
-        metalness: 0.65
-      });
+      const veinMat = ORE_VEIN_MATERIALS[type];
       for (const [vx, vy, vz] of [
         [-0.35, 0.68, 0.42],
         [0.42, 0.56, 0.25],
@@ -4665,21 +4684,21 @@ export class SceneShell {
       }
       node.add(body, makeHitBox(2.2, 1.6, 2.2, 0.75));
       this.scene.add(node);
-      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', nodeId);
-      this.registerInteractive(node, { type: 'gathering', id: nodeId, name });
+      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', def.nodeId);
+      this.registerInteractive(node, { type: 'gathering', id: def.nodeId, name });
     };
-    makeNorthOreNode(14.5, -36.0, 'iron_rock', 'Ironcrag Iron Vein', '#38bdf8');
-    makeNorthOreNode(18.0, -43.5, 'coal_rock', 'Ironcrag Coal Seam', '#334155');
-    makeNorthOreNode(-15.5, -49.0, 'copper_rock', 'Ironcrag Copper Vein', '#f59e0b');
-    makeNorthOreNode(15.5, -53.0, 'iron_rock', 'Ironcrag Ridge Iron Vein', '#38bdf8');
-    makeNorthOreNode(-10.8, -50.2, 'coal_rock', 'Deep Coal Seam', '#334155');
-    makeNorthOreNode(-18.2, -41.0, 'iron_rock', 'Whisperwood Iron Vein', '#38bdf8');
-    makeNorthOreNode(12.2, -56.2, 'tin_rock', 'High Ridge Tin Vein', '#e2e8f0');
-    makeNorthOreNode(-8.2, -56.8, 'copper_rock', 'Crag Copper Vein', '#f59e0b');
-    makeNorthOreNode(10.8, -33.2, 'tin_rock', 'Silver Tin Vein', '#e2e8f0');
-    makeNorthOreNode(-17.8, -32.2, 'coal_rock', 'Twilight Coal Seam', '#334155');
-    makeNorthOreNode(18.6, -49.8, 'iron_rock', 'Crag Iron Vein', '#38bdf8');
-    makeNorthOreNode(-12.4, -56.0, 'coal_rock', 'North Coal Seam', '#334155');
+    makeNorthOreNode(14.5, -36.0, 'copper', 'Copper Vein');
+    makeNorthOreNode(18.0, -43.5, 'tin', 'Tin Vein');
+    makeNorthOreNode(-15.5, -49.0, 'copper', 'Copper Vein');
+    makeNorthOreNode(15.5, -53.0, 'copper', 'Copper Vein');
+    makeNorthOreNode(-10.8, -50.2, 'tin', 'Tin Vein');
+    makeNorthOreNode(-18.2, -41.0, 'copper', 'Copper Vein');
+    makeNorthOreNode(12.2, -56.2, 'tin', 'Tin Vein');
+    makeNorthOreNode(-8.2, -56.8, 'copper', 'Copper Vein');
+    makeNorthOreNode(10.8, -33.2, 'tin', 'Tin Vein');
+    makeNorthOreNode(-17.8, -32.2, 'tin', 'Tin Vein');
+    makeNorthOreNode(18.6, -49.8, 'copper', 'Copper Vein');
+    makeNorthOreNode(-12.4, -56.0, 'tin', 'Tin Vein');
 
     // Ambient rugged crag boulders flanking Ironcrag Ridge (with colliders)
     for (const [bx, bz, bs] of [
@@ -4887,27 +4906,27 @@ export class SceneShell {
     // 5. Silverbrook Valley Mining Outcrops (Copper/Tin only). Iron/Coal stay in
     // the grouped Dawnport coastal quarry so the starter keep and the King's
     // Road corridor never expose higher-tier ore.
-    const addEastRock = (x: number, z: number, nodeId: string, label: string, veinColor: string) => {
+    const addEastRock = (x: number, z: number, type: 'copper' | 'tin', label: string) => {
       const y = getTerrainHeight(x, z);
       const grp = new THREE.Group();
       grp.position.set(x, y, z);
       const boulder = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.88, 1), darkStoneMat));
       boulder.scale.set(1.15, 0.78, 1.0);
       boulder.position.y = 0.52;
-      const veinMat = new THREE.MeshStandardMaterial({ color: veinColor, roughness: 0.35, metalness: 0.55 });
+      const veinMat = ORE_VEIN_MATERIALS[type];
       const vein = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), veinMat);
       vein.position.set(0.32, 0.68, 0.45);
       grp.add(boulder, vein);
       this.scene.add(grp);
-      this.worldCollision.addCircle(x, z, 0.92, 'ore', nodeId);
-      this.registerInteractive(grp, { type: 'gathering', id: nodeId, name: label });
+      this.worldCollision.addCircle(x, z, 0.92, 'ore', ORE_VEIN_DEFS[type].nodeId);
+      this.registerInteractive(grp, { type: 'gathering', id: ORE_VEIN_DEFS[type].nodeId, name: label });
     };
 
-    addEastRock(35.0, -9.2, 'copper_rock', 'Valley Copper Vein', '#f59e0b');
-    addEastRock(41.8, 13.5, 'tin_rock', 'Silverbrook Tin Vein', '#e2e8f0');
-    addEastRock(62.8, 11.2, 'tin_rock', 'Eastbank Tin Seam', '#e2e8f0');
-    addEastRock(75.5, 11.0, 'copper_rock', 'Dawnport Copper Vein', '#f59e0b');
-    addEastRock(68.2, -16.8, 'copper_rock', 'Silverbrook Copper Vein', '#f59e0b');
+    addEastRock(35.0, -9.2, 'copper', 'Copper Vein');
+    addEastRock(41.8, 13.5, 'tin', 'Tin Vein');
+    addEastRock(62.8, 11.2, 'tin', 'Tin Vein');
+    addEastRock(75.5, 11.0, 'copper', 'Copper Vein');
+    addEastRock(68.2, -16.8, 'copper', 'Copper Vein');
 
     // Mossy Wayfarer Ruins in Silverbrook Valley
     for (const [rx, rz] of [
