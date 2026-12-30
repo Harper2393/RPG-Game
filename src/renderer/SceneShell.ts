@@ -4884,7 +4884,9 @@ export class SceneShell {
     addEastTree(39.5, -15.5, 'magic_tree', 'Magic Tree', 'magic');
     addEastTree(72.0, -2.5, 'magic_tree', 'Magic Tree', 'magic');
 
-    // 5. Silverbrook Valley Mining Outcrops (Iron, Silver, Coal, Gold, Mithril)
+    // 5. Silverbrook Valley Mining Outcrops (Copper/Tin only). Iron/Coal stay in
+    // the grouped Dawnport coastal quarry so the starter keep and the King's
+    // Road corridor never expose higher-tier ore.
     const addEastRock = (x: number, z: number, nodeId: string, label: string, veinColor: string) => {
       const y = getTerrainHeight(x, z);
       const grp = new THREE.Group();
@@ -4901,11 +4903,11 @@ export class SceneShell {
       this.registerInteractive(grp, { type: 'gathering', id: nodeId, name: label });
     };
 
-    addEastRock(35.0, -9.2, 'iron_rock', 'Valley Iron Vein', '#38bdf8');
+    addEastRock(35.0, -9.2, 'copper_rock', 'Valley Copper Vein', '#f59e0b');
     addEastRock(41.8, 13.5, 'tin_rock', 'Silverbrook Tin Vein', '#e2e8f0');
-    addEastRock(62.8, 11.2, 'coal_rock', 'Eastbank Coal Seam', '#334155');
+    addEastRock(62.8, 11.2, 'tin_rock', 'Eastbank Tin Seam', '#e2e8f0');
     addEastRock(75.5, 11.0, 'copper_rock', 'Dawnport Copper Vein', '#f59e0b');
-    addEastRock(68.2, -16.8, 'iron_rock', 'Silverbrook Iron Vein', '#38bdf8');
+    addEastRock(68.2, -16.8, 'copper_rock', 'Silverbrook Copper Vein', '#f59e0b');
 
     // Mossy Wayfarer Ruins in Silverbrook Valley
     for (const [rx, rz] of [

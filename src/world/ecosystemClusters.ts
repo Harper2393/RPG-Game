@@ -14,6 +14,10 @@ import type { NavGrid } from './NavGrid';
  *   - Silverbrook river + Dawnport coastal Willow groves.
  *   - King's Road / Dawnport approach Maple groves.
  *
+ * Iron/Coal are never placed in the keep or the King's Road corridor; the
+ * grouped higher-tier crag is Dawnport coastal. Ironcrag Ridge keeps its
+ * historical scattered iron/coal outcrops outside those starter areas.
+ *
  * Ore veins are standardized on the four OSRS-tier ores only, with distinct
  * vein materials, Mining level/XP data matching src/data/skillsData.ts, a
  * grounded contact shadow, a rotated-free WorldCollision AABB, and registration
@@ -894,8 +898,22 @@ function createBoulder(
   return mesh;
 }
 
-function buildZone(ctx: BuilderContext, zone: EcosystemZoneSpec, manifest: EcosystemBuildManifest): void {
-  zone.oreVeins.forEach((placement, index) => {
+/**
+ * The starter keep is Copper/Tin only. Filtering keeps that invariant even if
+ * a higher-tier vein is ever added to an oakhaven zone by data drift.
+ */
+function safeStarterOreVeins(zone: EcosystemZoneSpec): readonly OreVeinPlacement[] {
+  if (zone.region !== 'oakhaven') return zone.oreVeins;
+  return zone.oreVeins.filter((vein) => vein.type === 'copper' || vein.type === 'tin');
+}
+
+function buildZone(
+  ctx: BuilderContext,
+  zone: EcosystemZoneSpec,
+  oreVeins: readonly OreVeinPlacement[],
+  manifest: EcosystemBuildManifest
+): void {
+  oreVeins.forEach((placement, index) => {
     createOreVein(ctx, zone, placement, index);
     manifest.oreVeins.push({
       id: `${zone.id}_${getOreVeinDef(placement.type).nodeId}_${index}`,
@@ -995,12 +1013,13 @@ export function buildEcosystemClusters(ctx: EcosystemClusterContext): EcosystemB
   };
 
   for (const zone of ECOSYSTEM_ZONES) {
-    buildZone(builderCtx, zone, manifest);
+    const oreVeins = safeStarterOreVeins(zone);
+    buildZone(builderCtx, zone, oreVeins, manifest);
     manifest.zones.push({
       id: zone.id,
       name: zone.name,
       region: zone.region,
-      oreVeinCount: zone.oreVeins.length,
+      oreVeinCount: oreVeins.length,
       treeCount: zone.trees.length,
       boulderCount: zone.boulders.length
     });
