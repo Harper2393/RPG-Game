@@ -1498,6 +1498,15 @@ button.btn-danger {
   overflow: hidden;
 }
 
+.station-qty-footer {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px;
+  background: rgba(24, 19, 26, 0.96);
+  border-top: 1px solid var(--border-iron);
+  flex-shrink: 0;
+}
+
 .modal-backdrop.is-dialogue .dialogue-modal {
   width: min(540px, 84vw);
   max-height: 44dvh;

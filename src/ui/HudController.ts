@@ -231,6 +231,7 @@ export class HudController {
   // station or switching sub-tabs clears it; nothing is cooked/smithed/crafted
   // until the player taps the Make/Cook/Smith button for this recipe.
   private selectedStationRecipe: { sub: ArtisanSubTab; id: string } | null = null;
+  private stationQty: number = 1;
   private activeSkillGuideModal: SkillId | null = null;
   private activeQuestLogModal: string | null = null;
   private isShopModalOpen = false;
@@ -603,10 +604,23 @@ export class HudController {
           }
           break;
         }
+        case 'station-qty': {
+          const q = target.getAttribute('data-id');
+          if (q === '1' || q === '5' || q === '10' || q === 'All') {
+            this.stationQty = q === 'All' ? 999 : Number(q);
+            this.renderModal();
+          }
+          break;
+        }
         case 'select-station-recipe': {
           const recipeId = target.getAttribute('data-id');
-          if (recipeId && this.activeStationModal) {
-            this.selectedStationRecipe = { sub: this.activeStationModal, id: recipeId };
+          const sub = this.activeStationModal;
+          if (recipeId && sub) {
+            if (sub === 'cooking') this.engine.startCooking(recipeId);
+            else if (sub === 'smithing') this.engine.startSmithing(recipeId);
+            else this.engine.startCrafting(recipeId);
+            this.activeStationModal = null;
+            this.selectedStationRecipe = null;
             this.renderModal();
           }
           break;
@@ -2312,8 +2326,11 @@ export class HudController {
             <div class="dialogue-body">
               ${tabsHtml}
               <div class="modal-item-grid" data-role="station-grid">${cards}</div>
-              <div class="station-make-row">
-                <button type="button" class="btn-primary" data-action="${makeAction}" ${!canMake ? 'disabled' : ''}>${makeLabel}</button>
+              <div class="station-qty-footer">
+                <button type="button" class="drawer-chip ${this.stationQty === 1 ? 'is-active' : ''}" data-action="station-qty" data-id="1">1</button>
+                <button type="button" class="drawer-chip ${this.stationQty === 5 ? 'is-active' : ''}" data-action="station-qty" data-id="5">5</button>
+                <button type="button" class="drawer-chip ${this.stationQty === 10 ? 'is-active' : ''}" data-action="station-qty" data-id="10">10</button>
+                <button type="button" class="drawer-chip ${this.stationQty === 999 ? 'is-active' : ''}" data-action="station-qty" data-id="All">All</button>
               </div>
             </div>
           </div>
