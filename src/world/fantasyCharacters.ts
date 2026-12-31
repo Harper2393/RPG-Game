@@ -16,15 +16,19 @@ import {
   animatePlayer,
   applyPlayerAppearance,
   applyShadowRecursive,
+  buildSculptedHairStyles,
+  buildStarterKnightHelm,
   cowMaps,
   createArticulatedMonster,
   createDetailedCapeGeometry,
+  createSculptedHairStrandGeo,
   createSculptedHand,
   createSculptedHeadGeometry,
   createTaperedHairLockGeo,
   fabricMaps,
   makeHitCylinder,
   setShadow,
+  skullSurfacePoint,
   woodMaps
 } from '../renderer/ActorModels';
 import { ProceduralTextureLibrary } from '../renderer/ProceduralTextures';
@@ -442,39 +446,42 @@ export function createSculptedPlayer(textures: ProceduralTextureLibrary): Articu
   const fab = fabricMaps(textures);
   const timber = woodMaps(textures, 'timber');
 
-  const darkSteelMat = actorMat({ color: '#4d5665', metalness: 0.78, roughness: 0.3 }, 0.54, 0.36);
-  const goldMat = actorMat({ color: '#e8bc52', metalness: 0.82, roughness: 0.24 }, 0.66, 0.28);
+  const darkSteelMat = actorMat({ color: '#4d5665', metalness: 0.36, roughness: 0.8 }, 0.3, 0.34, 0.09);
+  const goldMat = actorMat({ color: '#e8bc52', metalness: 0.38, roughness: 0.78 }, 0.32, 0.3, 0.1);
   const tunicMat = actorMat(
     {
       color: DEFAULT_CHARACTER_APPEARANCE.tunicColor,
-      roughness: 0.76,
+      roughness: 0.89,
       side: THREE.DoubleSide,
       ...fab
     },
-    0.6,
-    0.4
+    0.28,
+    0.34,
+    0.03
   );
-  const underShirtMat = actorMat({ color: '#dfd6c4', roughness: 0.86, ...fab }, 0.45, 0.4);
-  const trouserMat = actorMat({ color: '#cfc5b4', roughness: 0.85, ...fab }, 0.42, 0.42);
-  const leatherMat = actorMat({ color: '#58351e', roughness: 0.78, ...timber }, 0.48, 0.4);
-  const cuffLeatherMat = actorMat({ color: '#6b4226', roughness: 0.74, ...timber }, 0.5, 0.38);
+  const underShirtMat = actorMat({ color: '#dfd6c4', roughness: 0.9, ...fab }, 0.24, 0.34, 0.02);
+  const trouserMat = actorMat({ color: '#cfc5b4', roughness: 0.9, ...fab }, 0.24, 0.34, 0.02);
+  const leatherMat = actorMat({ color: '#58351e', roughness: 0.85, ...timber }, 0.26, 0.34, 0.05);
+  const cuffLeatherMat = actorMat({ color: '#6b4226', roughness: 0.83, ...timber }, 0.26, 0.34, 0.05);
   const capeMat = actorMat(
     {
       color: DEFAULT_CHARACTER_APPEARANCE.capeColor,
-      roughness: 0.84,
+      roughness: 0.91,
       side: THREE.DoubleSide,
       ...fab
     },
-    0.62,
-    0.42
+    0.28,
+    0.34,
+    0.03
   );
   const skinMat = actorMat(
-    { color: DEFAULT_CHARACTER_APPEARANCE.skinColor, roughness: 0.6 },
-    0.54,
-    0.34
+    { color: DEFAULT_CHARACTER_APPEARANCE.skinColor, roughness: 0.8 },
+    0.26,
+    0.3,
+    0.03
   );
-  const hairMat = actorMat({ color: DEFAULT_CHARACTER_APPEARANCE.hairColor, roughness: 0.7 }, 0.52, 0.38, 0.24);
-  const bootMat = actorMat({ color: '#3b2416', roughness: 0.74, ...timber }, 0.44, 0.42);
+  const hairMat = actorMat({ color: DEFAULT_CHARACTER_APPEARANCE.hairColor, roughness: 0.84 }, 0.28, 0.32, 0.06);
+  const bootMat = actorMat({ color: '#3b2416', roughness: 0.84, ...timber }, 0.24, 0.34, 0.04);
   const crystalMat = new THREE.MeshStandardMaterial({
     color: '#67e8f9',
     emissive: '#06b6d4',
@@ -690,29 +697,36 @@ export function createSculptedPlayer(textures: ProceduralTextureLibrary): Articu
   headPivot.add(neck, headMesh);
   const { browMat, chinMesh, eyeLids } = addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
 
-  // Temple locks framing the cheekbones
+  // Temple locks framing cheekbones cleanly when wearing Ranger Hood
   const templeLocksGroup = new THREE.Group();
   templeLocksGroup.name = 'templeLocksGroup';
   for (const side of [-1, 1] as const) {
-    const lockCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.105, 0.34, 0.115),
-      new THREE.Vector3(side * 0.128, 0.24, 0.095),
-      new THREE.Vector3(side * 0.124, 0.125, 0.07),
-      new THREE.Vector3(side * 0.106, 0.03, 0.055)
-    ]);
-    templeLocksGroup.add(new THREE.Mesh(createTaperedHairLockGeo(lockCurve, 0.052, 0.034, 12), hairMat));
+    templeLocksGroup.add(
+      new THREE.Mesh(
+        createSculptedHairStrandGeo(
+          [
+            skullSurfacePoint(0.35, side * 0.74, 0.02),
+            skullSurfacePoint(0.24, side * 0.9, 0.026),
+            skullSurfacePoint(0.13, side * 0.96, 0.02),
+            skullSurfacePoint(0.055, side * 0.92, 0.014)
+          ],
+          { width: 0.054, thickness: 0.032, tubularSegs: 10, radialSegs: 8 }
+        ),
+        hairMat
+      )
+    );
   }
   headPivot.add(templeLocksGroup);
 
-  // Switchable Headgear 1: Adventurer's Pointed Hood
+  // Switchable Headgear 1: Adventurer's Pointed Hood (Ranger Hood)
   const hoodGroup = new THREE.Group();
   const hoodLiningMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(DEFAULT_CHARACTER_APPEARANCE.tunicColor).multiplyScalar(0.75),
     emissive: new THREE.Color(DEFAULT_CHARACTER_APPEARANCE.tunicColor).multiplyScalar(0.3),
-    roughness: 0.9,
+    roughness: 0.92,
     side: THREE.BackSide
   });
-  applyTwilightShader(hoodLiningMat, { rimStrength: 0.36, shadowStrength: 0.48, celSpecular: 0.08 });
+  applyTwilightShader(hoodLiningMat, { rimStrength: 0.24, shadowStrength: 0.42, celSpecular: 0.03 });
   const hoodPts = [
     new THREE.Vector2(0.18, 0.06),
     new THREE.Vector2(0.222, 0.16),
@@ -730,18 +744,25 @@ export function createSculptedPlayer(textures: ProceduralTextureLibrary): Articu
   hoodLiner.scale.set(0.93, 0.985, 1.04);
   hoodLiner.position.set(0, 0.03, -0.012);
 
-  for (const [fx0, fy0, fz0, fx1, fy1, fz1] of [
-    [-0.1, 0.365, 0.115, -0.115, 0.285, 0.15],
-    [-0.03, 0.375, 0.125, -0.045, 0.305, 0.162],
-    [0.045, 0.375, 0.122, 0.075, 0.3, 0.158],
-    [0.1, 0.365, 0.115, 0.115, 0.285, 0.148]
+  for (const [az0, az1, yEnd] of [
+    [-0.44, -0.5, 0.285],
+    [-0.18, -0.24, 0.295],
+    [0.14, 0.22, 0.292],
+    [0.42, 0.48, 0.284]
   ]) {
-    const fc = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(fx0, fy0, fz0),
-      new THREE.Vector3((fx0 + fx1) * 0.5, (fy0 + fy1) * 0.5 + 0.015, (fz0 + fz1) * 0.5 + 0.012),
-      new THREE.Vector3(fx1, fy1, fz1)
-    ]);
-    hoodGroup.add(new THREE.Mesh(createTaperedHairLockGeo(fc, 0.038, 0.022, 10), hairMat));
+    hoodGroup.add(
+      new THREE.Mesh(
+        createSculptedHairStrandGeo(
+          [
+            skullSurfacePoint(0.385, az0, 0.018),
+            skullSurfacePoint(0.34, (az0 + az1) * 0.5, 0.03),
+            skullSurfacePoint(yEnd, az1, 0.024)
+          ],
+          { width: 0.056, thickness: 0.028, tubularSegs: 8, radialSegs: 8 }
+        ),
+        hairMat
+      )
+    );
   }
 
   const cowl = new THREE.Mesh(new THREE.TorusGeometry(0.192, 0.05, 12, 24), tunicMat);
@@ -773,109 +794,26 @@ export function createSculptedPlayer(textures: ProceduralTextureLibrary): Articu
   hoodGroup.add(hoodShell, hoodLiner, cowl, hoodTail, hoodTrim);
   headPivot.add(hoodGroup);
 
-  // Switchable Headgear 2: Empty helmGroup hosting dynamic headSocket
+  // Switchable Headgear 2: helmGroup hosting empty headSocket + cosmetic Knight Helm sibling
   const helmGroup = new THREE.Group();
   helmGroup.name = 'helmGroup';
   const headSocket = new THREE.Group();
   headSocket.name = 'headSocket';
-  helmGroup.add(headSocket);
+  const knightHelmCosmetic = buildStarterKnightHelm(darkSteelMat, goldMat);
+  knightHelmCosmetic.visible = false;
+  helmGroup.add(headSocket, knightHelmCosmetic);
   helmGroup.visible = false;
   headPivot.add(helmGroup);
 
-  // Switchable Headgear 3: 4 Expressive FFX / Twilight Princess Sculpted Hairstyles
+  // Switchable Headgear 3: 9 Expressive Sculpted Multi-Layered 3D Hairstyles
   const hairGroup = new THREE.Group();
-  const addLocks = (
-    parent: THREE.Group,
-    specs: Array<{ pts: Array<[number, number, number]>; w: number; t: number }>
-  ): void => {
-    for (const s of specs) {
-      const c = new THREE.CatmullRomCurve3(s.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-      parent.add(new THREE.Mesh(createTaperedHairLockGeo(c, s.w, s.t, 12), hairMat));
-    }
-  };
-  const makeCrownDome = (thetaLen = Math.PI * 0.46, yPos = 0.278): THREE.Mesh => {
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.208, 22, 16, 0, Math.PI * 2, 0, thetaLen),
-      hairMat
-    );
-    dome.position.set(0, yPos, -0.022);
-    dome.scale.set(0.98, 1.0, 1.08);
-    return dome;
-  };
-
-  const hairSwept = new THREE.Group();
-  const sweptCrown = makeCrownDome(Math.PI * 0.49, 0.275);
-  sweptCrown.scale.set(1.01, 1.05, 1.1);
-  hairSwept.add(sweptCrown);
-  const sweptBand = new THREE.Mesh(new THREE.TorusGeometry(0.197, 0.014, 10, 26), goldMat);
-  sweptBand.rotation.x = Math.PI / 2 - 0.14;
-  sweptBand.position.set(0, 0.336, 0.0);
-  hairSwept.add(sweptBand);
-  addLocks(hairSwept, [
-    { pts: [[-0.01, 0.435, 0.095], [-0.075, 0.365, 0.178], [-0.128, 0.258, 0.192]], w: 0.112, t: 0.044 },
-    { pts: [[0.015, 0.44, 0.098], [0.072, 0.37, 0.18], [0.126, 0.264, 0.19]], w: 0.112, t: 0.044 },
-    { pts: [[0, 0.442, 0.105], [-0.018, 0.372, 0.192], [-0.048, 0.282, 0.196]], w: 0.098, t: 0.04 },
-    { pts: [[-0.125, 0.385, 0.08], [-0.176, 0.28, 0.138], [-0.15, 0.12, 0.114]], w: 0.082, t: 0.036 },
-    { pts: [[0.125, 0.385, 0.08], [0.176, 0.28, 0.138], [0.15, 0.12, 0.114]], w: 0.082, t: 0.036 },
-    { pts: [[-0.125, 0.39, -0.08], [-0.162, 0.24, -0.198], [-0.126, 0.05, -0.228]], w: 0.105, t: 0.046 },
-    { pts: [[0, 0.42, -0.09], [0, 0.24, -0.218], [0, 0.03, -0.255]], w: 0.122, t: 0.05 },
-    { pts: [[0.125, 0.39, -0.08], [0.162, 0.24, -0.198], [0.126, 0.05, -0.228]], w: 0.105, t: 0.046 }
-  ]);
-
-  const hairShort = new THREE.Group();
-  hairShort.add(makeCrownDome(Math.PI * 0.44, 0.284));
-  addLocks(hairShort, [
-    { pts: [[-0.08, 0.43, 0.05], [-0.095, 0.398, 0.148], [-0.062, 0.322, 0.188]], w: 0.084, t: 0.04 },
-    { pts: [[0, 0.44, 0.055], [0.012, 0.408, 0.154], [0.028, 0.328, 0.192]], w: 0.088, t: 0.04 },
-    { pts: [[0.08, 0.43, 0.05], [0.098, 0.392, 0.142], [0.098, 0.312, 0.182]], w: 0.082, t: 0.038 },
-    { pts: [[-0.05, 0.43, -0.02], [-0.02, 0.478, -0.105], [0, 0.418, -0.19]], w: 0.098, t: 0.046 },
-    { pts: [[0.05, 0.43, -0.02], [0.094, 0.46, -0.092], [0.094, 0.39, -0.18]], w: 0.09, t: 0.042 },
-    { pts: [[-0.145, 0.34, 0.04], [-0.168, 0.25, 0.075], [-0.15, 0.165, 0.06]], w: 0.052, t: 0.028 },
-    { pts: [[0.145, 0.34, 0.04], [0.168, 0.25, 0.075], [0.15, 0.165, 0.06]], w: 0.052, t: 0.028 },
-    { pts: [[-0.09, 0.34, -0.12], [-0.1, 0.22, -0.188], [-0.08, 0.135, -0.178]], w: 0.088, t: 0.04 },
-    { pts: [[0.09, 0.34, -0.12], [0.1, 0.22, -0.188], [0.08, 0.135, -0.178]], w: 0.088, t: 0.04 }
-  ]);
-
-  const hairLong = new THREE.Group();
-  hairLong.add(makeCrownDome(Math.PI * 0.48, 0.278));
-  const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.198, 0.015, 10, 26), goldMat);
-  circlet.rotation.x = Math.PI / 2 - 0.1;
-  circlet.position.set(0, 0.332, -0.002);
-  const circletGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), crystalMat);
-  circletGem.position.set(0, 0.342, 0.198);
-  hairLong.add(circlet, circletGem);
-  addLocks(hairLong, [
-    { pts: [[-0.01, 0.425, 0.09], [-0.095, 0.35, 0.165], [-0.168, 0.22, 0.142], [-0.168, 0.01, 0.1]], w: 0.086, t: 0.036 },
-    { pts: [[0.01, 0.425, 0.09], [0.095, 0.35, 0.165], [0.168, 0.22, 0.142], [0.168, 0.01, 0.1]], w: 0.086, t: 0.036 },
-    { pts: [[-0.14, 0.36, -0.06], [-0.188, 0.18, -0.172], [-0.195, -0.075, -0.215]], w: 0.115, t: 0.046 },
-    { pts: [[-0.06, 0.385, -0.11], [-0.08, 0.16, -0.22], [-0.078, -0.12, -0.26]], w: 0.125, t: 0.048 },
-    { pts: [[0.06, 0.385, -0.11], [0.08, 0.16, -0.22], [0.078, -0.12, -0.26]], w: 0.125, t: 0.048 },
-    { pts: [[0.14, 0.36, -0.06], [0.188, 0.18, -0.172], [0.195, -0.075, -0.215]], w: 0.115, t: 0.046 }
-  ]);
-
-  const hairPonytail = new THREE.Group();
-  hairPonytail.add(makeCrownDome(Math.PI * 0.46, 0.28));
-  const tailCuff = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.018, 10, 18), goldMat);
-  tailCuff.position.set(0, 0.295, -0.22);
-  tailCuff.rotation.x = 0.25;
-  hairPonytail.add(tailCuff);
-  addLocks(hairPonytail, [
-    { pts: [[-0.08, 0.39, 0.11], [-0.06, 0.435, -0.02], [-0.02, 0.31, -0.21]], w: 0.082, t: 0.036 },
-    { pts: [[0.08, 0.39, 0.11], [0.06, 0.435, -0.02], [0.02, 0.31, -0.21]], w: 0.082, t: 0.036 },
-    { pts: [[-0.12, 0.37, 0.09], [-0.16, 0.26, 0.135], [-0.138, 0.14, 0.1]], w: 0.058, t: 0.028 },
-    { pts: [[0.12, 0.37, 0.09], [0.16, 0.26, 0.135], [0.138, 0.14, 0.1]], w: 0.058, t: 0.028 },
-    { pts: [[0, 0.3, -0.22], [0, 0.285, -0.345], [0, 0.11, -0.405], [0, -0.095, -0.385]], w: 0.13, t: 0.06 },
-    { pts: [[-0.025, 0.29, -0.22], [-0.085, 0.22, -0.335], [-0.105, 0.03, -0.365]], w: 0.086, t: 0.04 },
-    { pts: [[0.025, 0.29, -0.22], [0.085, 0.22, -0.335], [0.105, 0.03, -0.365]], w: 0.086, t: 0.04 }
-  ]);
-
-  const hairStyles: Record<HairStyle, THREE.Group> = {
-    swept: hairSwept,
-    short: hairShort,
-    long: hairLong,
-    ponytail: hairPonytail
-  };
-  hairGroup.add(hairSwept, hairShort, hairLong, hairPonytail);
+  const hairStyles: Record<HairStyle, THREE.Group> = buildSculptedHairStyles(
+    hairMat,
+    goldMat,
+    leatherMat,
+    crystalMat
+  );
+  hairGroup.add(...Object.values(hairStyles));
   headPivot.add(hairGroup);
   torsoPivot.add(headPivot);
 
@@ -1046,14 +984,14 @@ export function createSculptedNpc(
   const bark = woodMaps(textures, 'bark');
 
   const hash = spec.id.split('').reduce((a, c) => a + c.charCodeAt(0) * 31, 0);
-  const robeMat = actorMat({ color: spec.robe, roughness: 0.8, side: THREE.DoubleSide, ...fab }, 0.58, 0.4);
-  const trimMat = actorMat({ color: spec.trim, roughness: 0.5, metalness: 0.24, side: THREE.DoubleSide }, 0.54, 0.34);
-  const skinMat = actorMat({ color: hash % 5 === 0 ? '#d2ab88' : '#e4c4a6', roughness: 0.62 }, 0.52, 0.34);
-  const darkMat = actorMat({ color: '#2f241d', roughness: 0.82, side: THREE.DoubleSide, ...timber }, 0.44, 0.42);
-  const woodMat = actorMat({ color: '#734b2b', roughness: 0.78, ...timber }, 0.46, 0.38);
-  const gnarlMat = actorMat({ color: '#5f3f26', roughness: 0.88, ...bark }, 0.44, 0.42);
-  const steelMat = actorMat({ color: '#bcc6d4', metalness: 0.82, roughness: 0.25 }, 0.62, 0.32);
-  const goldMat = actorMat({ color: '#e5b84c', metalness: 0.8, roughness: 0.26 }, 0.64, 0.3);
+  const robeMat = actorMat({ color: spec.robe, roughness: 0.89, side: THREE.DoubleSide, ...fab }, 0.28, 0.34, 0.03);
+  const trimMat = actorMat({ color: spec.trim, roughness: 0.8, metalness: 0.2, side: THREE.DoubleSide }, 0.28, 0.32, 0.07);
+  const skinMat = actorMat({ color: hash % 5 === 0 ? '#d2ab88' : '#e4c4a6', roughness: 0.8 }, 0.26, 0.3, 0.03);
+  const darkMat = actorMat({ color: '#2f241d', roughness: 0.86, side: THREE.DoubleSide, ...timber }, 0.24, 0.34, 0.04);
+  const woodMat = actorMat({ color: '#734b2b', roughness: 0.86, ...timber }, 0.24, 0.34, 0.04);
+  const gnarlMat = actorMat({ color: '#5f3f26', roughness: 0.9, ...bark }, 0.24, 0.36, 0.03);
+  const steelMat = actorMat({ color: '#bcc6d4', metalness: 0.36, roughness: 0.79 }, 0.3, 0.32, 0.09);
+  const goldMat = actorMat({ color: '#e5b84c', metalness: 0.38, roughness: 0.78 }, 0.32, 0.3, 0.1);
 
   // Subtle cuffed boots peeking cleanly beneath robe hem
   for (const side of [-1, 1] as const) {
@@ -1184,14 +1122,14 @@ export function createSculptedNpc(
         14,
         10
       ),
-      actorMat({ color: '#9f2a2a', roughness: 0.72, ...fab })
+      actorMat({ color: '#9f2a2a', roughness: 0.88, ...fab }, 0.26, 0.34, 0.03)
     );
     headPivot.add(helm, plume);
 
     capePivot = new THREE.Group();
     capePivot.position.set(0, 0.45, -0.19);
     const { geo } = createDetailedCapeGeometry(0.58, 0.9);
-    const cape = new THREE.Mesh(geo, actorMat({ color: '#1e3a8a', roughness: 0.82, side: THREE.DoubleSide, ...fab }));
+    const cape = new THREE.Mesh(geo, actorMat({ color: '#1e3a8a', roughness: 0.9, side: THREE.DoubleSide, ...fab }, 0.28, 0.34, 0.03));
     cape.position.y = -0.43;
     capePivot.add(cape);
     torsoPivot.add(capePivot);
@@ -1211,7 +1149,7 @@ export function createSculptedNpc(
     halberdTip.position.set(0.05, 1.4, 0.14);
     rightArmPivot.add(halberdShaft, halberdHead, halberdTip);
   } else if (spec.id === 'torin') {
-    const beardMat = actorMat({ color: '#4d3726', roughness: 0.88 }, 0.38, 0.4);
+    const beardMat = actorMat({ color: '#4d3726', roughness: 0.9 }, 0.24, 0.34, 0.04);
     const beardLock = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0.11, 0.135),
       new THREE.Vector3(0, -0.02, 0.175),
@@ -1249,7 +1187,7 @@ export function createSculptedNpc(
     torsoPivot.add(shawl, shawlEdge);
 
     // Properly seated hair dome covering crown & forehead with soft framing locks
-    const hairMat = actorMat({ color: '#5d3a22', roughness: 0.76 }, 0.5, 0.38, 0.2);
+    const hairMat = actorMat({ color: '#5d3a22', roughness: 0.84 }, 0.28, 0.32, 0.05);
     const hair = new THREE.Mesh(new THREE.SphereGeometry(0.205, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat);
     hair.scale.set(1.0, 1.02, 1.08);
     hair.position.set(0, 0.24, -0.012);
@@ -1396,7 +1334,7 @@ export function createSculptedNpc(
   } else {
     // Varied sculpted hair / cap / hood for Dawnport & ambient townsfolk
     const hairPalette = ['#4a2e1a', '#6e4926', '#26201c', '#8a5a30', '#5a4d42'];
-    const hMat = actorMat({ color: hairPalette[Math.abs(hash) % hairPalette.length], roughness: 0.78 }, 0.48, 0.38);
+    const hMat = actorMat({ color: hairPalette[Math.abs(hash) % hairPalette.length], roughness: 0.85 }, 0.26, 0.32, 0.05);
     const style = Math.abs(hash) % 3;
     if (style === 0) {
       const cap = new THREE.Mesh(new THREE.SphereGeometry(0.215, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54), trimMat);
@@ -1471,12 +1409,12 @@ function buildSculptedCow(
   legs: THREE.Group[],
   textures: ProceduralTextureLibrary
 ): { tailPivot: THREE.Group; animParts: MonsterAnimParts } {
-  const hideMat = actorMat({ color: '#f9f6f0', roughness: 0.86, ...cowMaps(textures, 'cow') }, 0.52, 0.42);
-  const spotMat = actorMat({ color: '#1b1817', roughness: 0.9 }, 0.42, 0.44);
-  const muzzleMat = actorMat({ color: '#dfb2a6', roughness: 0.78, ...cowMaps(textures, 'cowAccent') }, 0.48, 0.36);
-  const nostrilMat = actorMat({ color: '#2b1b18', roughness: 0.6 }, 0.25, 0.4);
-  const hornMat = actorMat({ color: '#e5d6b5', roughness: 0.48 }, 0.56, 0.32);
-  const hoofMat = actorMat({ color: '#2a221d', roughness: 0.65 }, 0.38, 0.42);
+  const hideMat = actorMat({ color: '#f9f6f0', roughness: 0.88, ...cowMaps(textures, 'cow') }, 0.28, 0.34, 0.04);
+  const spotMat = actorMat({ color: '#1b1817', roughness: 0.92 }, 0.22, 0.36, 0.03);
+  const muzzleMat = actorMat({ color: '#dfb2a6', roughness: 0.84, ...cowMaps(textures, 'cowAccent') }, 0.24, 0.32, 0.04);
+  const nostrilMat = actorMat({ color: '#2b1b18', roughness: 0.82 }, 0.18, 0.32, 0.02);
+  const hornMat = actorMat({ color: '#e5d6b5', roughness: 0.78 }, 0.28, 0.3, 0.06);
+  const hoofMat = actorMat({ color: '#2a221d', roughness: 0.84 }, 0.2, 0.34, 0.03);
   const eyeMat = new THREE.MeshBasicMaterial({ color: '#140e0c' });
   const catchMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
 
@@ -1745,10 +1683,10 @@ function buildSculptedChicken(
   headPivot: THREE.Group,
   legs: THREE.Group[]
 ): { tailPivot: THREE.Group; animParts: MonsterAnimParts } {
-  const featherMat = actorMat({ color: '#f4efe5', roughness: 0.84 }, 0.56, 0.36);
-  const creamMat = actorMat({ color: '#e6d8c0', roughness: 0.86 }, 0.48, 0.38);
-  const combMat = actorMat({ color: '#c82b24', roughness: 0.56 }, 0.5, 0.32);
-  const beakMat = actorMat({ color: '#e3a229', roughness: 0.48 }, 0.48, 0.32);
+  const featherMat = actorMat({ color: '#f4efe5', roughness: 0.88 }, 0.28, 0.32, 0.04);
+  const creamMat = actorMat({ color: '#e6d8c0', roughness: 0.9 }, 0.24, 0.34, 0.03);
+  const combMat = actorMat({ color: '#c82b24', roughness: 0.82 }, 0.26, 0.3, 0.04);
+  const beakMat = actorMat({ color: '#e3a229', roughness: 0.8 }, 0.26, 0.3, 0.05);
   const eyeMat = new THREE.MeshBasicMaterial({ color: '#140e0c' });
   const catchMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
 
@@ -1930,12 +1868,12 @@ function buildSculptedGoblin(
 ): { weaponPivot: THREE.Group } {
   const fab = fabricMaps(textures);
   const timber = woodMaps(textures, 'timber');
-  const skinMat = actorMat({ color: isRaider ? '#4e6f2c' : '#5e8238', roughness: 0.78 }, 0.56, 0.42);
-  const clothMat = actorMat({ color: isRaider ? '#5a2d24' : '#6c4829', roughness: 0.9, side: THREE.DoubleSide, ...fab }, 0.42, 0.44);
-  const wrapMat = actorMat({ color: '#a5947a', roughness: 0.88, ...fab }, 0.4, 0.4);
-  const ironMat = actorMat({ color: '#464d59', metalness: 0.78, roughness: 0.36 }, 0.54, 0.38);
-  const woodMat = actorMat({ color: '#6b4528', roughness: 0.82, ...timber }, 0.44, 0.4);
-  const toothMat = actorMat({ color: '#ece3cc', roughness: 0.45 }, 0.4, 0.3);
+  const skinMat = actorMat({ color: isRaider ? '#4e6f2c' : '#5e8238', roughness: 0.84 }, 0.28, 0.34, 0.04);
+  const clothMat = actorMat({ color: isRaider ? '#5a2d24' : '#6c4829', roughness: 0.91, side: THREE.DoubleSide, ...fab }, 0.24, 0.36, 0.02);
+  const wrapMat = actorMat({ color: '#a5947a', roughness: 0.9, ...fab }, 0.24, 0.34, 0.02);
+  const ironMat = actorMat({ color: '#464d59', metalness: 0.36, roughness: 0.8 }, 0.3, 0.34, 0.08);
+  const woodMat = actorMat({ color: '#6b4528', roughness: 0.86, ...timber }, 0.24, 0.34, 0.04);
+  const toothMat = actorMat({ color: '#ece3cc', roughness: 0.78 }, 0.24, 0.28, 0.05);
   const eyeMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
 
   // Forward-hunched muscular rib/shoulder torso
@@ -2194,12 +2132,12 @@ function buildSculptedRat(
   headPivot: THREE.Group,
   legs: THREE.Group[]
 ): { tailPivot: THREE.Group } {
-  const furMat = actorMat({ color: '#6e5a48', roughness: 0.9 }, 0.5, 0.42);
-  const darkFurMat = actorMat({ color: '#45382c', roughness: 0.92 }, 0.42, 0.44);
-  const bellyMat = actorMat({ color: '#9c8672', roughness: 0.88 }, 0.42, 0.4);
-  const pinkMat = actorMat({ color: '#c88e88', roughness: 0.72 }, 0.48, 0.36);
-  const hornMat = actorMat({ color: '#2b221e', roughness: 0.5 }, 0.55, 0.34);
-  const toothMat = actorMat({ color: '#f3ebd4', roughness: 0.4 }, 0.38, 0.28);
+  const furMat = actorMat({ color: '#6e5a48', roughness: 0.91 }, 0.26, 0.34, 0.03);
+  const darkFurMat = actorMat({ color: '#45382c', roughness: 0.92 }, 0.22, 0.36, 0.02);
+  const bellyMat = actorMat({ color: '#9c8672', roughness: 0.9 }, 0.24, 0.34, 0.02);
+  const pinkMat = actorMat({ color: '#c88e88', roughness: 0.84 }, 0.26, 0.32, 0.04);
+  const hornMat = actorMat({ color: '#2b221e', roughness: 0.8 }, 0.28, 0.32, 0.05);
+  const toothMat = actorMat({ color: '#f3ebd4', roughness: 0.78 }, 0.24, 0.28, 0.05);
   const eyeMat = new THREE.MeshBasicMaterial({ color: '#dc2626' });
 
   // Arched dorsal spine hunched body
@@ -2394,10 +2332,10 @@ function buildSculptedSkeleton(
 ): { weaponPivot: THREE.Group } {
   const fab = fabricMaps(textures);
   const timber = woodMaps(textures, 'timber');
-  const boneMat = actorMat({ color: '#dfd6c4', roughness: 0.66 }, 0.6, 0.36);
-  const darkBoneMat = actorMat({ color: '#aba08b', roughness: 0.78 }, 0.42, 0.44);
-  const ragMat = actorMat({ color: '#33303d', roughness: 0.9, side: THREE.DoubleSide, ...fab }, 0.46, 0.44);
-  const woodMat = actorMat({ color: '#64422a', roughness: 0.82, ...timber }, 0.44, 0.4);
+  const boneMat = actorMat({ color: '#dfd6c4', roughness: 0.84 }, 0.28, 0.32, 0.05);
+  const darkBoneMat = actorMat({ color: '#aba08b', roughness: 0.88 }, 0.24, 0.36, 0.03);
+  const ragMat = actorMat({ color: '#33303d', roughness: 0.92, side: THREE.DoubleSide, ...fab }, 0.24, 0.36, 0.02);
+  const woodMat = actorMat({ color: '#64422a', roughness: 0.86, ...timber }, 0.24, 0.34, 0.04);
   const eyeMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
   const socketMat = new THREE.MeshBasicMaterial({ color: '#141118' });
 
@@ -2615,11 +2553,11 @@ export function createSculptedEnt(
   root.add(bodyPivot);
 
   const barkMaps = woodMaps(textures, 'bark');
-  const barkMat = actorMat({ color: '#4d3a2c', roughness: 0.92, ...barkMaps }, 0.46, 0.48, 0.12);
-  const darkBarkMat = actorMat({ color: '#33251b', roughness: 0.94, ...barkMaps }, 0.36, 0.5, 0.08);
-  const mossMat = actorMat({ color: '#3d6e35', roughness: 0.88 }, 0.54, 0.38, 0.15);
-  const leafDarkMat = actorMat({ color: '#274d2c', roughness: 0.86 }, 0.52, 0.42, 0.14);
-  const leafGlowMat = actorMat({ color: '#5fa346', roughness: 0.8 }, 0.6, 0.32, 0.18);
+  const barkMat = actorMat({ color: '#4d3a2c', roughness: 0.92, ...barkMaps }, 0.26, 0.38, 0.03);
+  const darkBarkMat = actorMat({ color: '#33251b', roughness: 0.94, ...barkMaps }, 0.22, 0.4, 0.02);
+  const mossMat = actorMat({ color: '#3d6e35', roughness: 0.9 }, 0.28, 0.34, 0.04);
+  const leafDarkMat = actorMat({ color: '#274d2c', roughness: 0.88 }, 0.26, 0.36, 0.04);
+  const leafGlowMat = actorMat({ color: '#5fa346', roughness: 0.84 }, 0.3, 0.3, 0.05);
   const glowEyeMat = new THREE.MeshStandardMaterial({
     color: '#a7f3d0',
     emissive: '#34d399',
