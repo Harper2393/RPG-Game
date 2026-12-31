@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+// post-processing disabled
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { soundEffects } from '../audio/SoundEffects';
 import { getEnemyDef } from '../data/enemiesData';
@@ -1329,20 +1328,10 @@ export class SceneShell {
   private initPostProcessing(_width: number, _height: number): void {
     if (!this.renderer) return;
     this.disposeComposer();
-    try {
-      this.composer = new EffectComposer(this.renderer);
-      const bloomRes = this.getBloomResolution(_width, _height);
-      this.bloomPass = new UnrealBloomPass(bloomRes, 1, 1, 0);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.composer.addPass(this.bloomPass);
-      this.composer.addPass(new OutputPass());
-      // EffectComposer.addPass overwrites each pass size to full resolution;
-      // re-apply the half-resolution bloom size so bloom renders at half res.
-      this.bloomPass.setSize(bloomRes.x, bloomRes.y);
-    } catch {
-      // Post-processing unavailable; fall back to direct renderer rendering.
-      this.disposeComposer();
-    }
+    // Disabled: post-processing/bloom removed to avoid NaN blackout.
+    this.composer = null;
+    this.bloomPass = null;
+    return;
   }
   private initOverheadTagSprite(): void {
     if (!canUse2DCanvas()) return;
