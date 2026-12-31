@@ -7,7 +7,7 @@ import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/or
 import { HudController } from '../src/ui/HudController';
 
 describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation', () => {
-  it('omits bottom activity strips and renders collapsible right-edge OSRS drawer with 6 tabs', () => {
+  it('omits bottom activity strips and renders collapsible right-edge OSRS drawer with 7 tabs', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
@@ -60,10 +60,10 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     expect(root.querySelectorAll('.equip-slot').length).toBe(8);
     expect(root.querySelector('.bonuses-box')?.textContent).toContain('Melee Atk');
 
-    // Settings tab (6th rail tab) with Create / Customize Character button
+    // Settings tab with Create / Customize Character button
     (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
     expect(root.querySelector('button[data-role="settings-customize-btn"]')).not.toBeNull();
-    expect(root.querySelectorAll('.rail-tab-btn').length).toBe(6);
+    expect(root.querySelectorAll('.rail-tab-btn').length).toBe(7);
 
     hud.dispose();
     root.remove();

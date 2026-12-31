@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import * as THREE from 'three';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildOakhavenCellar,
   isPointInCellar,
@@ -65,6 +66,12 @@ function ensureMockDom() {
       visibilityState: 'visible'
     };
     (globalThis as any).window = globalThis;
+    if (typeof (globalThis as any).window.addEventListener !== 'function') {
+      (globalThis as any).window.addEventListener = () => {};
+    }
+    if (typeof (globalThis as any).window.removeEventListener !== 'function') {
+      (globalThis as any).window.removeEventListener = () => {};
+    }
     (globalThis as any).ResizeObserver = class {
       observe() {}
       unobserve() {}
@@ -217,6 +224,10 @@ describe('Oakhaven Cellar — Underground Environment & Interactions', () => {
         worldCollision,
         registerInteractive: () => {}
       });
+    });
+
+    afterEach(() => {
+      cellar.dispose();
     });
 
     it('registers cellar_floor WalkableDeck at y = -18', () => {
