@@ -32,6 +32,7 @@
 import { getAudioEngine } from './AudioEngine';
 import type { GameState } from '../engine/types';
 import { isInDawnportRegion } from '../data/dawnportRegion';
+import { isPointInCellar, CELLAR_OFFSET_Y } from '../world/oakhavenCellar';
 
 export type MusicZone = 'menu' | 'oakhaven' | 'dawnport' | 'wilderness' | 'combat';
 
@@ -428,6 +429,11 @@ export function detectMusicZone(state: GameState): MusicZone {
   if (state.combat) return 'combat';
   const x = state.playerX;
   const z = state.playerZ;
+  const y = state.playerY;
+  // Underground cellar is part of Oakhaven Keep: never report it as
+  // wilderness/King's Road. The cellar sits at CELLAR_OFFSET_Y (-18) within
+  // CELLAR_BOUNDS, so check Y elevation before the Dawnport/keep tests.
+  if (y <= CELLAR_OFFSET_Y + 0.5 && isPointInCellar(x, z)) return 'oakhaven';
   // Uses the canonical Dawnport region bounds (land footprint + east pier deck)
   // so the area banner and harbor music cover the entire 2x city footprint.
   if (isInDawnportRegion(x, z)) return 'dawnport';
