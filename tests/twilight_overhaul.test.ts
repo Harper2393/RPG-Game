@@ -390,7 +390,7 @@ describe('Twilight Overhaul: SceneShell Terrain Splat, Overlays Removed, AO Skir
   });
 });
 
-describe('Twilight Overhaul: Mobile DPR, Half-Res Bloom & iOS WebGL Context Recovery', () => {
+describe('Twilight Overhaul: Mobile DPR, Direct Renderer & iOS WebGL Context Recovery', () => {
   it('caps pixel ratio to 1.5 on coarse-pointer/mobile devices and 2 on desktop', () => {
     const origDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
     const origMatchMedia = window.matchMedia;
@@ -414,7 +414,7 @@ describe('Twilight Overhaul: Mobile DPR, Half-Res Bloom & iOS WebGL Context Reco
     }
   });
 
-  it('handles webglcontextlost/webglcontextrestored, half-res bloom, listener cleanup, and composer fallback', async () => {
+  it('renders directly and handles webglcontextlost/webglcontextrestored, listener cleanup, and crisp twilight lighting', async () => {
     vi.resetModules();
 
     const rendererCalls = {
@@ -423,20 +423,13 @@ describe('Twilight Overhaul: Mobile DPR, Half-Res Bloom & iOS WebGL Context Reco
       render: 0,
       dispose: 0
     };
-    const composerInstances: Array<{
-      setPixelRatio: ReturnType<typeof vi.fn>;
-      setSize: ReturnType<typeof vi.fn>;
-      addPass: ReturnType<typeof vi.fn>;
-      render: ReturnType<typeof vi.fn>;
-      dispose: ReturnType<typeof vi.fn>;
-    }> = [];
-    const bloomInstances: Array<{
-      initWidth: number;
-      initHeight: number;
-      setSize: ReturnType<typeof vi.fn>;
-    }> = [];
-    let shouldFailComposer = false;
-    let lastRendererInstance: { shadowMap: { enabled: boolean; type: number; needsUpdate: boolean }; domElement: HTMLCanvasElement } | null = null;
+    type MockRenderer = {
+      domElement: HTMLCanvasElement;
+      toneMapping: number;
+      toneMappingExposure: number;
+      shadowMap: { enabled: boolean; type: number; needsUpdate: boolean };
+    };
+    let lastRendererInstance: MockRenderer | null = null;
     const origGetContext = HTMLCanvasElement.prototype.getContext;
     const fakeWebGL = {
       getParameter: vi.fn(),
@@ -482,52 +475,6 @@ describe('Twilight Overhaul: Mobile DPR, Half-Res Bloom & iOS WebGL Context Reco
       };
     });
 
-    vi.doMock('three/examples/jsm/postprocessing/EffectComposer.js', () => {
-      class MockEffectComposer {
-        public setPixelRatio = vi.fn();
-        public setSize = vi.fn();
-        public addPass = vi.fn((pass: { setSize?: (w: number, h: number) => void }) => {
-          // Mirror real EffectComposer.addPass calling pass.setSize at full resolution
-          pass?.setSize?.(844, 390);
-        });
-        public render = vi.fn();
-        public dispose = vi.fn();
-        constructor() {
-          if (shouldFailComposer) {
-            throw new Error('composer unavailable');
-          }
-          composerInstances.push(this);
-        }
-      }
-      return { EffectComposer: MockEffectComposer };
-    });
-
-    vi.doMock('three/examples/jsm/postprocessing/UnrealBloomPass.js', () => {
-      class MockUnrealBloomPass {
-        public initWidth: number;
-        public initHeight: number;
-        public setSize = vi.fn();
-        constructor(res: { x: number; y: number }) {
-          this.initWidth = res.x;
-          this.initHeight = res.y;
-          bloomInstances.push(this);
-        }
-      }
-      return { UnrealBloomPass: MockUnrealBloomPass };
-    });
-
-    vi.doMock('three/examples/jsm/postprocessing/RenderPass.js', () => ({
-      RenderPass: class MockRenderPass {}
-    }));
-    vi.doMock('three/examples/jsm/postprocessing/OutputPass.js', () => ({
-      OutputPass: class MockOutputPass {}
-    }));
-    vi.doMock('three/examples/jsm/postprocessing/ShaderPass.js', () => ({
-      ShaderPass: class MockShaderPass {
-        public uniforms = { uOffset: { value: 0 }, uDarkness: { value: 0 } };
-      }
-    }));
-
     const { SceneShell: MockedSceneShell } = await import('../src/renderer/SceneShell');
     const container = document.createElement('div');
     let cw = 844;
@@ -542,58 +489,49 @@ describe('Twilight Overhaul: Mobile DPR, Half-Res Bloom & iOS WebGL Context Reco
 
     try {
       expect(shell.hasWebGL).toBe(true);
-      expect(composerInstances.length).toBe(1);
-      expect(bloomInstances.length).toBe(1);
-      expect(bloomInstances[0].initWidth).toBe(422);
-      expect(bloomInstances[0].initHeight).toBe(195);
-      // Half-res re-applied after EffectComposer.addPass overwrote it to 844x390
-      expect(bloomInstances[0].setSize).toHaveBeenLastCalledWith(422, 195);
 
-      // Resize updates bloom to half of new dimensions
+      // Post-processing/bloom are intentionally disabled, so every frame must
+      // go straight to the renderer instead of an EffectComposer/UnrealBloomPass.
+      expect(rendererCalls.render).toBe(0);
+      expect(lastRendererInstance!.toneMapping).toBe(THREE.ACESFilmicToneMapping);
+      // Crisp twilight: richer contrast from the lowered exposure and haze.
+      expect(lastRendererInstance!.toneMappingExposure).toBe(1.05);
+      expect(lastRendererInstance!.shadowMap.enabled).toBe(true);
+      expect((shell.scene.fog as THREE.FogExp2).density).toBe(0.0035);
+
+      // Resize updates the direct renderer to the new canvas size.
       cw = 1001;
       ch = 501;
       shell.resize();
-      expect(bloomInstances[0].setSize).toHaveBeenLastCalledWith(500, 250);
-      expect(composerInstances[0].setSize).toHaveBeenLastCalledWith(1001, 501);
+      expect(rendererCalls.setSize.at(-1)).toEqual([1001, 501, false]);
 
-      // Normal frame renders via composer
+      // Normal frame renders directly through renderer.render.
       shell.render(16);
-      expect(composerInstances[0].render).toHaveBeenCalledTimes(1);
+      expect(rendererCalls.render).toBe(1);
 
       // Simulate webglcontextlost
       const lostEvent = new Event('webglcontextlost', { cancelable: true });
       canvas.dispatchEvent(lostEvent);
       expect(lostEvent.defaultPrevented).toBe(true);
-      expect(composerInstances[0].dispose).toHaveBeenCalledTimes(1);
+      expect(shell.isWebGLContextLost()).toBe(true);
 
       // render() while lost must be a safe no-op
       expect(() => shell.render(16)).not.toThrow();
-      expect(composerInstances[0].render).toHaveBeenCalledTimes(1);
-      expect(rendererCalls.render).toBe(0);
+      expect(rendererCalls.render).toBe(1);
 
       // Simulate webglcontextrestored
       lastRendererInstance!.shadowMap.needsUpdate = false;
       expect(() => canvas.dispatchEvent(new Event('webglcontextrestored'))).not.toThrow();
+      expect(shell.isWebGLContextLost()).toBe(false);
       expect(lastRendererInstance!.shadowMap.needsUpdate).toBe(true);
-      expect(composerInstances.length).toBe(2);
-      expect(bloomInstances.length).toBe(2);
-      expect(bloomInstances[1].initWidth).toBe(500);
-      expect(bloomInstances[1].initHeight).toBe(250);
 
-      // render() resumes cleanly through restored composer
+      // render() resumes cleanly through the direct renderer.
       shell.render(16);
-      expect(composerInstances[1].render).toHaveBeenCalledTimes(1);
-
-      // Fallback to direct renderer.render when composer init fails on restore
-      shouldFailComposer = true;
-      canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
-      expect(() => canvas.dispatchEvent(new Event('webglcontextrestored'))).not.toThrow();
-      expect(composerInstances.length).toBe(2);
-      shell.render(16);
-      expect(rendererCalls.render).toBe(1);
+      expect(rendererCalls.render).toBe(2);
 
       // dispose() removes both WebGL context listeners cleanly
       shell.dispose();
+      expect(rendererCalls.dispose).toBe(1);
       const removedEvents = removeListenerSpy.mock.calls.map((c) => c[0]);
       expect(removedEvents).toContain('webglcontextlost');
       expect(removedEvents).toContain('webglcontextrestored');
@@ -603,11 +541,6 @@ describe('Twilight Overhaul: Mobile DPR, Half-Res Bloom & iOS WebGL Context Reco
       getContextSpy.mockRestore();
       HTMLCanvasElement.prototype.getContext = origGetContext;
       vi.doUnmock('three');
-      vi.doUnmock('three/examples/jsm/postprocessing/EffectComposer.js');
-      vi.doUnmock('three/examples/jsm/postprocessing/UnrealBloomPass.js');
-      vi.doUnmock('three/examples/jsm/postprocessing/RenderPass.js');
-      vi.doUnmock('three/examples/jsm/postprocessing/OutputPass.js');
-      vi.doUnmock('three/examples/jsm/postprocessing/ShaderPass.js');
       vi.resetModules();
     }
   });
