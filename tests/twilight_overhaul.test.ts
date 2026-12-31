@@ -92,10 +92,10 @@ describe('Twilight Overhaul: Procedural Textures & Botanical Cutouts', () => {
   it('generates tileable dirt, mossy_stone, and alpha-cutout botanical textures with a mocked 2D canvas', () => {
     const spy = vi
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockImplementation(function (this: HTMLCanvasElement, id: string) {
+      .mockImplementation((function (this: HTMLCanvasElement, id: string) {
         if (id === '2d') return makeMock2DContext(this);
         return null;
-      });
+      }) as typeof HTMLCanvasElement.prototype.getContext);
     try {
       const textures = createProceduralTextures();
       expect(textures.available).toBe(true);
@@ -439,12 +439,12 @@ describe('Twilight Overhaul: Mobile DPR, Direct Renderer & iOS WebGL Context Rec
 
     const getContextSpy = vi
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockImplementation(function (this: HTMLCanvasElement, id: string) {
+      .mockImplementation((function (this: HTMLCanvasElement, id: string) {
         if (id === 'webgl' || id === 'experimental-webgl' || id === 'webgl2') {
           return fakeWebGL as unknown as RenderingContext;
         }
         return null;
-      });
+      }) as typeof HTMLCanvasElement.prototype.getContext);
 
     vi.doMock('three', async () => {
       const actual = await vi.importActual<typeof import('three')>('three');
@@ -495,7 +495,7 @@ describe('Twilight Overhaul: Mobile DPR, Direct Renderer & iOS WebGL Context Rec
       expect(rendererCalls.render).toBe(0);
       expect(lastRendererInstance!.toneMapping).toBe(THREE.ACESFilmicToneMapping);
       // Crisp twilight: richer contrast from the lowered exposure and haze.
-      expect(lastRendererInstance!.toneMappingExposure).toBe(1.05);
+      expect(lastRendererInstance!.toneMappingExposure).toBe(0.95);
       expect(lastRendererInstance!.shadowMap.enabled).toBe(true);
       expect((shell.scene.fog as THREE.FogExp2).density).toBe(0.0035);
 
