@@ -90,6 +90,8 @@ export interface HudOptions {
   /** Applies a Tester Sandbox quick teleport to the 3D scene (in production the
    * global debug hook is used when this is omitted). */
   onTeleport?: (pose: { x: number; y: number; z: number; rotY: number }) => void;
+  /** Switches back to the Character Selection screen without reloading. */
+  onSwitchCharacter?: () => void;
   initialZoomDistance?: number;
 }
 
@@ -271,6 +273,7 @@ export class HudController {
   private readonly onZoomChange?: (distance: number) => void;
   private readonly onRespawn?: () => { x: number; y: number; z: number; rotY: number } | null;
   private readonly onTeleport?: (pose: { x: number; y: number; z: number; rotY: number }) => void;
+  private readonly onSwitchCharacter?: () => void;
   private readonly characterSlotId: string | null;
   private devMode = false;
   private isTesterSandboxOpen = false;
@@ -390,6 +393,7 @@ export class HudController {
     this.onRespawn = options.onRespawn;
     this.characterSlotId = options.characterSlotId ?? null;
     this.onTeleport = options.onTeleport;
+    this.onSwitchCharacter = options.onSwitchCharacter;
     this.devMode = this.readDevMode();
     this.musicPlayer = options.musicPlayer ?? new MusicPlayer();
     this.currentZoomDistance = Math.max(
@@ -654,6 +658,11 @@ export class HudController {
           break;
         case 'reset':
           this.handleReset();
+          break;
+        case 'switch-character':
+          this.handleSave(true);
+          this.engine.stopTask?.();
+          this.onSwitchCharacter?.();
           break;
         case 'report-bug':
           this.openBugReportModal();
@@ -2061,6 +2070,7 @@ export class HudController {
     this.rightBodyEl.innerHTML = `
       <div class="settings-panel" data-panel="settings">
         <button type="button" class="btn-primary char-create-open-btn" data-action="open-char-create" data-role="settings-customize-btn">Create / Customize Character</button>
+        <button type="button" class="btn-primary" data-action="switch-character" data-role="settings-switch-character-btn">Switch Character</button>
         <div class="section-cap">Camera Zoom</div>
         <div class="settings-row">
           <button type="button" class="drawer-chip" data-action="zoom-out">Zoom Out</button>
