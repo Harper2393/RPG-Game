@@ -130,7 +130,7 @@ export const NPC_YAW_TURN_SPEED = 2.8;
 export const MONSTER_YAW_TURN_SPEED = 3.2;
 
 const FOG_COLOR_HEX = '#2d2236';
-const FOG_DENSITY = 0.0072;
+const FOG_DENSITY = 0.0035;
 const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
 
@@ -1166,7 +1166,7 @@ export class SceneShell {
         this.renderer.setSize(width, height, false);
         try {
           this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-          this.renderer.toneMappingExposure = 1.18;
+          this.renderer.toneMappingExposure = 1.05;
           this.renderer.shadowMap.enabled = true;
           const rev = Number.parseInt(THREE.REVISION, 10) || 174;
           this.renderer.shadowMap.type =
@@ -8651,7 +8651,7 @@ export class SceneShell {
       r.setSize(width, height, false);
       try {
         r.toneMapping = THREE.ACESFilmicToneMapping;
-        r.toneMappingExposure = 1.18;
+        r.toneMappingExposure = 1.05;
         r.shadowMap.enabled = true;
         const rev = Number.parseInt(THREE.REVISION, 10) || 174;
         r.shadowMap.type = rev >= 182 ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
