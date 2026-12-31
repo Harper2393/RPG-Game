@@ -26,6 +26,11 @@ function markShadow(mesh: THREE.Mesh, cast = true, receive = true): THREE.Mesh {
   return mesh;
 }
 
+/** Clamp emissive intensity so bloom/tone-mapping passes never see NaN/Inf. */
+export function clampEmissiveIntensity(value: number): number {
+  return Math.max(0, Math.min(8.0, value));
+}
+
 export interface TaperedTubeOptions {
   curve: THREE.CatmullRomCurve3;
   tubularSegments?: number;
@@ -290,6 +295,7 @@ export function createSculptedTree(opts: SculptedTreeOptions): THREE.Group {
       const tierY = (1.28 + tf * 2.48) * scale;
       const tierGeo = createEvergreenBoughTierGeo(tierR, tierH, seed + t * 2.7, t === tierCount - 1 ? 5 : 7);
       const tierMesh = markShadow(new THREE.Mesh(tierGeo, opts.foliageMat));
+      tierMesh.userData.occludable = true;
       tierMesh.position.set(
         (rng() - 0.5) * 0.09 * scale,
         tierY,
@@ -303,6 +309,7 @@ export function createSculptedTree(opts: SculptedTreeOptions): THREE.Group {
     const apexCluster = markShadow(
       new THREE.Mesh(createDisplacedCanopyClusterGeo(0.42 * scale, seed + 11.4, 1, 1.32), opts.foliageMat)
     );
+    apexCluster.userData.occludable = true;
     apexCluster.position.y = trunkH + 0.12 * scale;
     group.add(apexCluster);
     return group;
@@ -382,6 +389,7 @@ export function createSculptedTree(opts: SculptedTreeOptions): THREE.Group {
       const lobe = markShadow(
         new THREE.Mesh(createDisplacedCanopyClusterGeo(0.68 * scale, seed + i * 3.1, 2, 0.58), crownMat)
       );
+      lobe.userData.occludable = true;
       lobe.position.set(
         leanX + Math.cos(ang) * 0.72 * scale,
         2.72 * scale + (i % 2) * 0.14 * scale,
@@ -394,6 +402,7 @@ export function createSculptedTree(opts: SculptedTreeOptions): THREE.Group {
     const cap = markShadow(
       new THREE.Mesh(createDisplacedCanopyClusterGeo(0.95 * scale, seed + 21.0, 2, 0.62), crownMat)
     );
+    cap.userData.occludable = true;
     cap.position.set(leanX, 2.86 * scale, 0);
     group.add(cap);
 
@@ -403,6 +412,7 @@ export function createSculptedTree(opts: SculptedTreeOptions): THREE.Group {
       const ang = (i / frondCount) * Math.PI * 2 + rng() * 0.14;
       const rad = (0.96 + (i % 2) * 0.24) * scale;
       const frond = markShadow(new THREE.Mesh(frondGeo, frondMat), true, true);
+      frond.userData.occludable = true;
       const fs = 0.88 + rng() * 0.34;
       frond.scale.set(fs, 0.86 + rng() * 0.32, 1);
       frond.position.set(
@@ -490,6 +500,7 @@ export function createSculptedTree(opts: SculptedTreeOptions): THREE.Group {
     const [ax, ay, az, r] = branchSpecs[i];
     const clusterGeo = createDisplacedCanopyClusterGeo(r, seed + i * 3.7, 2, i === 0 ? 0.74 : 0.66);
     const cluster = markShadow(new THREE.Mesh(clusterGeo, opts.foliageMat));
+    cluster.userData.occludable = true;
     cluster.position.set(ax, ay, az);
     cluster.rotation.y = rng() * Math.PI * 2;
     group.add(cluster);
@@ -499,7 +510,7 @@ export function createSculptedTree(opts: SculptedTreeOptions): THREE.Group {
     const wispMat = new THREE.MeshStandardMaterial({
       color: '#a8e8ff',
       emissive: '#38bdf8',
-      emissiveIntensity: 1.85,
+      emissiveIntensity: clampEmissiveIntensity(1.85),
       roughness: 0.2
     });
     for (let i = 0; i < 4; i++) {
@@ -573,6 +584,7 @@ export function createOreBoulder(opts: OreBoulderOptions): THREE.Group {
 
   const rockGeo = createCragBoulderGeo(0.95 * scale, seed, 2, 0.84);
   const body = markShadow(new THREE.Mesh(rockGeo, opts.stoneMat));
+  body.userData.occludable = true;
   body.scale.set(1.18, 0.96, 1.06);
   body.position.y = 0.42 * scale;
   group.add(body);
