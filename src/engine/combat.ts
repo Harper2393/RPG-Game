@@ -1,5 +1,6 @@
 import { getEnemyDef } from '../data/enemiesData';
 import { getSpellDef } from '../data/skillsData';
+import { recordBountyKill } from './bounties';
 import { getEquipmentBonuses, getEquippedAttackSpeed } from './equipment';
 import { addItem, getItemDef, hasItems, logEvent, removeItems } from './items';
 import { refreshQuestAutoSteps } from './quests';
@@ -531,6 +532,13 @@ export function getCombatPreview(state: GameState, enemyId?: string): {
     }
   }
 
+  if (state.activePrayers?.includes('clarity_of_thought')) {
+    attackRoll = Math.floor(attackRoll * 1.15);
+  }
+  if (state.activePrayers?.includes('burst_of_strength')) {
+    maxHit = Math.max(1, Math.floor(maxHit * 1.15));
+  }
+
   return {
     category,
     maxHit,
@@ -682,6 +690,7 @@ function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
   }
 
   refreshQuestAutoSteps(state);
+  recordBountyKill(state, enemy.id);
 
   if (state.worldEnemies) {
     const key = state.combat?.spawnId ?? enemy.id;
@@ -836,6 +845,13 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
     );
   }
 
+  if (state.activePrayers?.includes('clarity_of_thought')) {
+    attackRoll = Math.floor(attackRoll * 1.15);
+  }
+  if (state.activePrayers?.includes('burst_of_strength')) {
+    maxHit = Math.max(1, Math.floor(maxHit * 1.15));
+  }
+
   // Provocation: the enemy becomes aggroed (and will retaliate) only on the
   // player's first actual attack roll, whether it hits or misses. Selecting
   // the target or walking into range does not by itself aggro a passive enemy.
@@ -951,6 +967,19 @@ function performEnemyAttack(state: GameState, enemy: EnemyDef, rng: RngFn): void
     );
   }
 
+  if (state.activePrayers?.includes('thick_skin')) {
+    playerDefRoll = Math.floor(playerDefRoll * 1.15);
+  }
+
+  if (enemy.attackCategory === 'melee' && state.activePrayers?.includes('protect_from_melee')) {
+    logEvent(
+      state,
+      'combat',
+      `Your Protect from Melee prayer completely blocks ${enemy.name}'s attack.`
+    );
+    return;
+  }
+
   const hitChance = calculateHitChance(enemyAtkRoll, playerDefRoll);
   const hit = rng() < hitChance;
   const damage = hit ? Math.max(1, Math.floor(rng() * (enemyMaxHit + 1))) : 0;
@@ -998,6 +1027,25 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
       logEvent(state, 'combat', `A fresh ${enemy.name} approaches.`);
     }
     return;
+  }
+
+  // Smooth prayer drain during combat
+  if (state.activePrayers && state.activePrayers.length > 0) {
+    state.prayerDrainAccumulator = (state.prayerDrainAccumulator ?? 0) + state.activePrayers.length;
+    while (state.prayerDrainAccumulator >= 6 && state.currentPrayer > 0) {
+      state.currentPrayer -= 1;
+      state.prayerDrainAccumulator -= 6;
+    }
+    if (state.currentPrayer <= 0) {
+      state.currentPrayer = 0;
+      state.activePrayers = [];
+      state.prayerDrainAccumulator = 0;
+      logEvent(
+        state,
+        'info',
+        'You have run out of Prayer points! All prayers have been deactivated.'
+      );
+    }
   }
 
   const playerSpeed = getPlayerAttackSpeed(state);
