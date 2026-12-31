@@ -492,6 +492,41 @@ function addSkillingSpots(ctx: DawnportExpansionContext): void {
   addGlowHalo(new THREE.Vector3(86.0, townY + 0.9, -8.0), '#fbbf24', 1.1, 0.0);
 }
 
+/**
+ * Charter dock / carriage stand interactables at Dawnport Harbor.
+ *
+ * These are registered as 'inspect' interactables so they are targetable in the
+ * world and show a hint when examined. The actual booking happens through the
+ * Spellbook tab's Charter Travel section (HudController), which calls
+ * attemptCharterTravel on travelNetwork.ts. Registering them here keeps the dock
+ * points discoverable in-world without adding a new SceneInteraction type or
+ * touching SceneShell/worldInteraction.
+ */
+function addCharterDocks(ctx: DawnportExpansionContext): void {
+  const { scene, registerInteractive, addGlowHalo, townY, materials: { darkMetal } } = ctx;
+
+  const addDock = (x: number, z: number, id: string, name: string, examine: string): void => {
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.25, 0.25, 2.2, 10),
+      darkMetal
+    );
+    post.position.set(x, townY + 1.1, z);
+    post.castShadow = true;
+    post.receiveShadow = true;
+    scene.add(post);
+    addGlowHalo(new THREE.Vector3(x, townY + 2.4, z), '#fde047', 0.9, 0.0);
+    registerInteractive(post, { type: 'inspect', id, name, examine });
+  };
+
+  // Dawnport Harbor charter ship dock — passage to Oakhaven Keep (50 gp).
+  addDock(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z, 'dawnport_charter_dock', 'Dawnport Charter Dock',
+    'Dawnport Charter Dock — the Dawnport Charter Ship sails to Oakhaven Keep (50 gp). Book passage in the Spellbook tab.');
+
+  // Dawnport carriage stand — passage to the King\'s Road Crossroads (40 gp) and beyond.
+  addDock(DAWNPORT_CENTER_X - 5, DAWNPORT_CENTER_Z, 'dawnport_carriage_stand', "King's Road Carriage Stand",
+    "King's Road Carriage Stand — the carriage runs to the Crossroads (40 gp) and on to Dawnport Harbor. Book passage in the Spellbook tab.");
+}
+
 export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const {
     scene,
@@ -1184,4 +1219,5 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   // ------------------------------------------------------------------
   spawnAmbientNpcs(ctx);
   addSkillingSpots(ctx);
+  addCharterDocks(ctx);
 }
