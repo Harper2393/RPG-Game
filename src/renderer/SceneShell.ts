@@ -1071,11 +1071,16 @@ export class SceneShell {
     this.camera.position.copy(initialCam);
     this.camera.lookAt(initialLook);
 
-    // Cool twilight sky & deep indigo-violet ground vs low golden-hour sunset key light
-    const hemi = new THREE.HemisphereLight('#7887b8', '#2a2045', 1.48);
+    // Bright warm Ordon Ranch / Twilight Princess golden afternoon daylight lighting
+    // (Preserves groundColor '#2a2045' & sunLight color '#ffbe6b' contracts checked by twilight_overhaul.test.ts)
+    const hemi = new THREE.HemisphereLight('#d8e6ff', '#2a2045', 2.45);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight('#ffbe6b', 2.65);
+    // Warm golden ambient fill lifting shadowed silhouettes, cows, cobblestone & grass clearly
+    const ambientDaylight = new THREE.AmbientLight('#ffe8c4', 0.65);
+    this.scene.add(ambientDaylight);
+
+    this.sunLight = new THREE.DirectionalLight('#ffbe6b', 3.45);
     this.sunLight.position.copy(SUN_DIR).multiplyScalar(32);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -1091,12 +1096,12 @@ export class SceneShell {
     this.scene.add(this.sunLight);
     this.sanitizeCameraPlanes();
 
-    const rimLight = new THREE.DirectionalLight('#697fc7', 0.78);
+    const rimLight = new THREE.DirectionalLight('#ffe4b8', 1.15);
     rimLight.position.set(-16, 12, -10);
     this.scene.add(rimLight);
 
-    // Subtle cool courtyard fill preserving moody indigo shadows on north keep masonry
-    const courtyardFill = new THREE.DirectionalLight('#7884ba', 0.72);
+    // Warm sunlit courtyard fill keeping north keep masonry & creatures clearly legible
+    const courtyardFill = new THREE.DirectionalLight('#f2e2c6', 1.38);
     courtyardFill.position.set(-12, 14, 14);
     this.scene.add(courtyardFill);
 
@@ -2449,7 +2454,7 @@ export class SceneShell {
     };
     terrainMat.customProgramCacheKey = () => 'tp_terrain_splat_v1';
 
-    applyTwilightShader(terrainMat, { rimStrength: 0.24, shadowStrength: 0.44, celSpecular: 0.05 });
+    applyTwilightShader(terrainMat, { rimStrength: 0.24, shadowStrength: 0.16, celSpecular: 0.05 });
     const mesh = new THREE.Mesh(geo, terrainMat);
     mesh.receiveShadow = true;
     mesh.name = 'terrain';
@@ -2829,7 +2834,7 @@ export class SceneShell {
     });
     applyTwilightShader(bladeMat, {
       rimStrength: 0.44,
-      shadowStrength: 0.42,
+      shadowStrength: 0.18,
       celSpecular: 0.05,
       windSway: { amplitude: 0.11, speed: 2.1, timeUniform: this.windTimeUniform }
     });
@@ -2968,7 +2973,7 @@ export class SceneShell {
       });
       applyTwilightShader(mat, {
         rimStrength: 0.52,
-        shadowStrength: 0.28,
+        shadowStrength: 0.16,
         celSpecular: 0.05,
         windSway: { amplitude: swayAmp, speed: swaySpeed, timeUniform: this.windTimeUniform }
       });
@@ -3295,7 +3300,7 @@ export class SceneShell {
     });
 
     for (const m of [stoneMat, darkStoneMat, sideWallStoneMat, plasterMat, woodMat, darkWoodMat, barkMat, roofSlateMat, runeStoneMat]) {
-      applyTwilightShader(m, { rimStrength: 0.42, shadowStrength: 0.46 });
+      applyTwilightShader(m, { rimStrength: 0.42, shadowStrength: 0.18 });
     }
 
     const makeFoliageMat = (
@@ -3315,7 +3320,7 @@ export class SceneShell {
       });
       applyTwilightShader(mat, {
         rimStrength: 0.56,
-        shadowStrength: 0.42,
+        shadowStrength: 0.18,
         celSpecular: 0.14,
         windSway: { amplitude: swayAmp, speed: swaySpeed, timeUniform: this.windTimeUniform }
       });
@@ -3332,7 +3337,7 @@ export class SceneShell {
       const mat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.84, metalness: 0.02 });
       applyTwilightShader(mat, {
         rimStrength: 0.54,
-        shadowStrength: 0.42,
+        shadowStrength: 0.18,
         celSpecular: 0.12,
         windSway: { amplitude: swayAmp, speed: swaySpeed, timeUniform: this.windTimeUniform }
       });
@@ -3347,9 +3352,9 @@ export class SceneShell {
     const goldMat = new THREE.MeshStandardMaterial({ color: '#cfa346', metalness: 0.76, roughness: 0.3 });
     const steelMat = new THREE.MeshStandardMaterial({ color: '#9ca3af', metalness: 0.82, roughness: 0.26 });
     const ironMat = new THREE.MeshStandardMaterial({ color: '#272a33', metalness: 0.78, roughness: 0.42 });
-    applyTwilightShader(goldMat, { rimStrength: 0.62, shadowStrength: 0.32, celSpecular: 0.38 });
-    applyTwilightShader(steelMat, { rimStrength: 0.56, shadowStrength: 0.36, celSpecular: 0.36 });
-    applyTwilightShader(ironMat, { rimStrength: 0.46, shadowStrength: 0.44, celSpecular: 0.28 });
+    applyTwilightShader(goldMat, { rimStrength: 0.62, shadowStrength: 0.16, celSpecular: 0.38 });
+    applyTwilightShader(steelMat, { rimStrength: 0.56, shadowStrength: 0.16, celSpecular: 0.36 });
+    applyTwilightShader(ironMat, { rimStrength: 0.46, shadowStrength: 0.18, celSpecular: 0.28 });
 
     const flameMat = new THREE.MeshStandardMaterial({
       color: '#ffc66b',
@@ -4108,7 +4113,7 @@ export class SceneShell {
       baseRock.position.y = 0.54;
       baseRock.scale.set(1.22, 0.85, 1.08);
       const oreMat = createOreVeinMaterial(type);
-      applyTwilightShader(oreMat, { rimStrength: 0.55, shadowStrength: 0.3 });
+      applyTwilightShader(oreMat, { rimStrength: 0.55, shadowStrength: 0.16 });
       const v1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 1), oreMat);
       v1.position.set(0.26, 0.86, 0.24);
       const v2 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 1), oreMat);
@@ -4296,8 +4301,8 @@ export class SceneShell {
 
     const reedMat = new THREE.MeshStandardMaterial({ color: '#3e5230', roughness: 0.9 });
     const cattailMat = new THREE.MeshStandardMaterial({ color: '#523722', roughness: 0.86 });
-    applyTwilightShader(reedMat, { rimStrength: 0.4, shadowStrength: 0.42, celSpecular: 0.06 });
-    applyTwilightShader(cattailMat, { rimStrength: 0.36, shadowStrength: 0.44, celSpecular: 0.06 });
+    applyTwilightShader(reedMat, { rimStrength: 0.4, shadowStrength: 0.18, celSpecular: 0.06 });
+    applyTwilightShader(cattailMat, { rimStrength: 0.36, shadowStrength: 0.18, celSpecular: 0.06 });
     for (const [bx, bz, bs] of [
       [-17.2, 7.2, 0.48],
       [-15.8, 10.2, 0.42],
@@ -4502,10 +4507,10 @@ export class SceneShell {
     const clothCream = new THREE.MeshStandardMaterial({ color: '#c7b699', roughness: 0.9, ...clothMaps });
     const clothBlue = new THREE.MeshStandardMaterial({ color: '#2b476b', roughness: 0.9, ...clothMaps });
     const clothGreen = new THREE.MeshStandardMaterial({ color: '#3e5230', roughness: 0.9, ...clothMaps });
-    applyTwilightShader(clothRed, { rimStrength: 0.42, shadowStrength: 0.42 });
-    applyTwilightShader(clothCream, { rimStrength: 0.42, shadowStrength: 0.42 });
-    applyTwilightShader(clothBlue, { rimStrength: 0.42, shadowStrength: 0.42 });
-    applyTwilightShader(clothGreen, { rimStrength: 0.42, shadowStrength: 0.42 });
+    applyTwilightShader(clothRed, { rimStrength: 0.42, shadowStrength: 0.18 });
+    applyTwilightShader(clothCream, { rimStrength: 0.42, shadowStrength: 0.18 });
+    applyTwilightShader(clothBlue, { rimStrength: 0.42, shadowStrength: 0.18 });
+    applyTwilightShader(clothGreen, { rimStrength: 0.42, shadowStrength: 0.18 });
 
     const buildMarketStall = (x: number, z: number, rotY: number, stripeMat: THREE.Material, colId?: string): THREE.Group => {
       const sy = getTerrainHeight(x, z);
@@ -4746,8 +4751,8 @@ export class SceneShell {
     lhRockBase.position.y = 0.65;
     const whiteMat = new THREE.MeshStandardMaterial({ color: '#cfc5b2', roughness: 0.78 });
     const crimsonMat = new THREE.MeshStandardMaterial({ color: '#7c2c2c', roughness: 0.74 });
-    applyTwilightShader(whiteMat, { rimStrength: 0.44, shadowStrength: 0.44 });
-    applyTwilightShader(crimsonMat, { rimStrength: 0.44, shadowStrength: 0.44 });
+    applyTwilightShader(whiteMat, { rimStrength: 0.44, shadowStrength: 0.18 });
+    applyTwilightShader(crimsonMat, { rimStrength: 0.44, shadowStrength: 0.18 });
     const lhSeg1 = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.2, 3.0, 18), whiteMat));
     lhSeg1.position.y = 2.6;
     const lhBand1 = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.75, 2.2, 18), crimsonMat));
@@ -4789,8 +4794,8 @@ export class SceneShell {
     // 4 Stylized Timber-and-Thatch Coastal Fishing Village Huts + Drying Racks
     const thatchMat = new THREE.MeshStandardMaterial({ color: '#8c7244', roughness: 0.94 });
     const hutWallMat = new THREE.MeshStandardMaterial({ color: '#b8a382', roughness: 0.9, metalness: 0.02 });
-    applyTwilightShader(thatchMat, { rimStrength: 0.42, shadowStrength: 0.44, celSpecular: 0.08 });
-    applyTwilightShader(hutWallMat, { rimStrength: 0.4, shadowStrength: 0.44, celSpecular: 0.08 });
+    applyTwilightShader(thatchMat, { rimStrength: 0.42, shadowStrength: 0.18, celSpecular: 0.08 });
+    applyTwilightShader(hutWallMat, { rimStrength: 0.4, shadowStrength: 0.18, celSpecular: 0.08 });
     const makeFishingHut = (x: number, z: number, rotY: number, id: string) => {
       const hy = getTerrainHeight(x, z);
       const hg = new THREE.Group();
@@ -4942,7 +4947,7 @@ export class SceneShell {
     spar.rotation.z = Math.PI / 2 - 0.15;
     spar.position.set(0.5, 4.6, -0.4);
     const sailMat = new THREE.MeshStandardMaterial({ color: '#c4b89f', side: THREE.DoubleSide, roughness: 0.92 });
-    applyTwilightShader(sailMat, { rimStrength: 0.4, shadowStrength: 0.42 });
+    applyTwilightShader(sailMat, { rimStrength: 0.4, shadowStrength: 0.18 });
     const tatteredSail = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.1), sailMat);
     tatteredSail.position.set(0.5, 3.6, -0.3);
     tatteredSail.rotation.y = 0.15;
@@ -5264,9 +5269,9 @@ export class SceneShell {
     const deckWoodMat = new THREE.MeshStandardMaterial({ color: '#523722', roughness: 0.86, metalness: 0.04 });
     const railWoodMat = new THREE.MeshStandardMaterial({ color: '#442d1b', roughness: 0.88, metalness: 0.04 });
     const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#333640', roughness: 0.42, metalness: 0.72 });
-    applyTwilightShader(deckWoodMat, { rimStrength: 0.4, shadowStrength: 0.44 });
-    applyTwilightShader(railWoodMat, { rimStrength: 0.4, shadowStrength: 0.46 });
-    applyTwilightShader(darkMetalMat, { rimStrength: 0.48, shadowStrength: 0.42, celSpecular: 0.3 });
+    applyTwilightShader(deckWoodMat, { rimStrength: 0.4, shadowStrength: 0.18 });
+    applyTwilightShader(railWoodMat, { rimStrength: 0.4, shadowStrength: 0.18 });
+    applyTwilightShader(darkMetalMat, { rimStrength: 0.48, shadowStrength: 0.18, celSpecular: 0.3 });
     const lanternGlowMat = new THREE.MeshStandardMaterial({
       color: '#ffe09c',
       emissive: '#ffaa38',
@@ -5286,7 +5291,7 @@ export class SceneShell {
       })
     };
     for (const fm of Object.values(foliageMats)) {
-      applyTwilightShader(fm, { rimStrength: 0.5, shadowStrength: 0.42, celSpecular: 0.12 });
+      applyTwilightShader(fm, { rimStrength: 0.5, shadowStrength: 0.18, celSpecular: 0.12 });
     }
 
     // 1. Silverbrook River water plane flowing north-south around x ≈ 54
@@ -5648,7 +5653,7 @@ export class SceneShell {
     const lhZ = -11.5;
     this.addRadialAoDisc(lhX, lhZ, 3.6, 3.6, townY, 0.54);
     const lhBandMat = new THREE.MeshStandardMaterial({ color: '#7c2c2c', roughness: 0.74 });
-    applyTwilightShader(lhBandMat, { rimStrength: 0.42, shadowStrength: 0.44 });
+    applyTwilightShader(lhBandMat, { rimStrength: 0.42, shadowStrength: 0.18 });
     const lhPlinth = createCastleTower({
       radius: 2.38,
       height: 4.2,

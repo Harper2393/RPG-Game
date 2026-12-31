@@ -2868,8 +2868,12 @@ export function createSculptedMonster(
     return createSculptedEnt(textures, enemyId);
   }
 
+  const normalizedId = enemyId.toLowerCase();
+  const normalizedName = (enemyDef?.name ?? '').toLowerCase();
+  const isCow = normalizedId.includes('cow') || normalizedName.includes('cow');
+
   const isUpgraded =
-    enemyId === 'meadow_cow' ||
+    isCow ||
     enemyId === 'chicken' ||
     enemyId === 'goblin' ||
     enemyId === 'goblin_raider' ||
@@ -2894,7 +2898,7 @@ export function createSculptedMonster(
   let tagOffsetY = 2.92;
   root.add(bodyPivot);
 
-  if (enemyId === 'meadow_cow') {
+  if (isCow) {
     root.userData.charArchetype = 'cow';
     hitRadius = 1.05;
     hitHeight = 1.45;
