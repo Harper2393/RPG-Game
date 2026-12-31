@@ -297,10 +297,10 @@ button.btn-danger {
   backdrop-filter: blur(4px);
   font-size: 9.5px;
   color: rgba(244, 232, 210, 0.92);
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
   max-width: min(240px, 44vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
 }
 
 /* 2. Top-Center Active Target / Task Pill */

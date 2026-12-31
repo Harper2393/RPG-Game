@@ -390,6 +390,7 @@ export class HudController {
 
   private statusMessage = '';
   private stageHint: string | null = null;
+  private stageHintTimer: ReturnType<typeof setTimeout> | null = null;
   private lastAutoSaveTick = 0;
   private lastKillTotal = 0;
   private topLeftBuilt = false;
@@ -3616,10 +3617,22 @@ export class HudController {
   }
 
   public setStageHint(text: string | null): void {
+    if (this.stageHintTimer) {
+      clearTimeout(this.stageHintTimer);
+      this.stageHintTimer = null;
+    }
     this.stageHint = text;
     const pill = this.topLeftEl.querySelector('[data-role="stage-hint"]');
     if (pill) {
       pill.textContent = text ?? 'Tap world to act • Drag to orbit';
+    }
+    if (text) {
+      this.stageHintTimer = setTimeout(() => {
+        this.stageHint = null;
+        const p = this.topLeftEl.querySelector('[data-role="stage-hint"]');
+        if (p) p.textContent = 'Tap world to act • Drag to orbit';
+        this.stageHintTimer = null;
+      }, 4000);
     }
     if (text && /altar|shrine/i.test(text)) {
       this.prayAtAltar();
