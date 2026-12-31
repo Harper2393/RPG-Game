@@ -802,7 +802,8 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   b3.position.set(0.3, 0, 0.3);
   const b4 = createIronBandedBarrel({ woodMat: timberMat, ironMat, scale: 1.0 });
   b4.position.set(-0.35, 0, 0.25);
-  const crStack = createIronBandedCrateStack({ woodMat: timberMat, ironMat, scale: 0.95 });
+  const crStack = createIronBandedCrateStack(timberMat, ironMat, 2);
+  crStack.scale.setScalar(0.95);
   crStack.position.set(0.1, 0, -0.3);
   seClutterGrp.add(b3, b4, crStack);
   cellarGroup.add(seClutterGrp);
@@ -924,7 +925,8 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
       { itemId: 'coins', minQty: 3, maxQty: 12, chance: 0.9 },
       { itemId: 'raw_shrimp', minQty: 1, maxQty: 1, chance: 0.45 }
     ],
-    location: 'Oakhaven Cellar'
+    location: 'Oakhaven Cellar',
+    color: '#7a6855'
   };
 
   const ratSpawns = [

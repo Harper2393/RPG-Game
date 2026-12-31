@@ -422,7 +422,9 @@ describe('Bounty Contracts System (Part A)', () => {
       state.bounties.activeContract!.completed = true;
 
       // Re-render subtab
-      bountySubTabBtn.click();
+      const currentBountySubTabBtn = root.querySelector('button[data-action="quest-subtab-bounties"]') as HTMLButtonElement;
+      expect(currentBountySubTabBtn).not.toBeNull();
+      currentBountySubTabBtn.click();
 
       // Claim button should be visible
       const claimBtn = root.querySelector('button[data-action="claim-bounty"]') as HTMLButtonElement;
