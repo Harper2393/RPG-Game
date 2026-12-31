@@ -5,7 +5,7 @@ import { ENEMIES_DATA } from '../src/data/enemiesData';
 import { startCombat, stepCombatTick } from '../src/engine/combat';
 import { createInitialGameState } from '../src/engine/state';
 import type { ProceduralTextureLibrary } from '../src/renderer/ProceduralTextures';
-import { SceneShell, type SceneInteraction } from '../src/renderer/SceneShell';
+import { SceneShell, type SceneInteraction, KEEP_HALF_X, NORTH_WALL_Z, SOUTH_WALL_Z } from '../src/renderer/SceneShell';
 import { WorldCollisionSystem, type WorldCollider } from '../src/renderer/WorldCollision';
 import {
   ALLOWED_CAMP_ENEMY_IDS,
@@ -13,6 +13,7 @@ import {
   CAMP_MONSTER_SPAWNS,
   FARMSTEAD_SPEC,
   WORLD_CAMP_SPECS,
+  type CampMonsterSpawnSpec,
   type EcosystemAmbientNpcSpec,
   type EcosystemClusterContext
 } from '../src/world/ecosystemClusters';
@@ -248,7 +249,17 @@ describe('Farmstead, inland camps & Dawnport coast — SceneShell integration', 
 
     // Structure centers themselves must be blocked in NavGrid (proving post-cluster rebake)
     expect(navGrid.isWalkable(FARMSTEAD_SPEC.farmhouse.x, FARMSTEAD_SPEC.farmhouse.z)).toBe(false);
-    expect(navGrid.isWalkable(-44.0, -42.0)).toBe(false); // Goblin campfire
+    // The Goblin Encampment moved deep into the wilds: old site near the farmstead is open,
+    // the new campfire location is blocked.
+    expect(navGrid.isWalkable(-44.0, -42.0)).toBe(true);
+    const fire = colliders.find((c) => c.id === 'goblin_camp_campfire' && c.kind === 'circle');
+    expect(fire).toBeDefined();
+    if (fire?.kind === 'circle') {
+      expect(fire.x).toBeCloseTo(-110.0);
+      expect(fire.z).toBeCloseTo(-70.0);
+      expect(navGrid.isWalkable(fire.x, fire.z)).toBe(false);
+    }
+    expect(navGrid.isWalkable(-110.0, -70.0)).toBe(false); // Goblin campfire (new wilds location)
     expect(navGrid.isWalkable(40.5, -8.2)).toBe(false); // Overturned King's Road wagon
     expect(navGrid.isWalkable(156.2, -55.4)).toBe(false); // Smuggler crate stack
   });
@@ -270,6 +281,82 @@ describe('Farmstead, inland camps & Dawnport coast — SceneShell integration', 
     expect(path!.length).toBeGreaterThan(2);
     for (const wp of path!) {
       expect(navGrid.isWalkable(wp.x, wp.z)).toBe(true);
+    }
+  });
+
+  /** Distance from a point to the farmstead fence rectangle (pens sit inside it). */
+  function distToFarmstead(x: number, z: number): number {
+    const b = FARMSTEAD_SPEC.bounds;
+    const dx = Math.max(b.minX - x, 0, x - b.maxX);
+    const dz = Math.max(b.minZ - z, 0, z - b.maxZ);
+    return Math.hypot(dx, dz);
+  }
+
+  it('keeps every hostile camp spawn well clear of the farmstead, pens, and keep gates', () => {
+    // North/south gate arches plus the east/west gatehouse positions on the keep walls.
+    const gates = [
+      { x: 0, z: NORTH_WALL_Z },
+      { x: 0, z: SOUTH_WALL_Z },
+      { x: KEEP_HALF_X, z: -0.5 },
+      { x: -KEEP_HALF_X, z: -0.5 }
+    ];
+    const hostile = CAMP_MONSTER_SPAWNS.filter(
+      (s) => s.enemyId !== 'meadow_cow' && s.enemyId !== 'chicken'
+    );
+    expect(hostile.length).toBeGreaterThan(0);
+    for (const s of hostile) {
+      // Spawn point itself is outside an 8-unit buffer around the whole farmstead.
+      expect(distToFarmstead(s.x, s.z), `${s.spawnId} clear of farmstead`).toBeGreaterThanOrEqual(8.0);
+      // Even at the edge of its roam radius it cannot reach the farmstead fence.
+      expect(distToFarmstead(s.x, s.z) - s.radius, `${s.spawnId} roam clear of farmstead`).toBeGreaterThanOrEqual(
+        5.0
+      );
+      // And well clear of every Oakhaven Keep gate.
+      for (const g of gates) {
+        expect(
+          Math.hypot(s.x - g.x, s.z - g.z),
+          `${s.spawnId} clear of keep gate`
+        ).toBeGreaterThanOrEqual(8.0);
+      }
+    }
+  });
+
+  it('spaces camp spawns apart so enemies patrol without clumping', () => {
+    const bySite = new Map<string, CampMonsterSpawnSpec[]>();
+    for (const s of CAMP_MONSTER_SPAWNS) {
+      if (s.enemyId === 'meadow_cow' || s.enemyId === 'chicken') continue;
+      const arr = bySite.get(s.siteId) ?? [];
+      arr.push(s);
+      bySite.set(s.siteId, arr);
+    }
+    expect([...bySite.keys()].sort()).toEqual([
+      'goblin_camp',
+      'kings_road_ambush',
+      'rat_warren',
+      'ruined_barrow',
+      'smugglers_cove',
+      'tide_flats',
+      'wolf_den'
+    ].sort());
+    const spacedSites = new Set([
+      'goblin_camp',
+      'ruined_barrow',
+      'wolf_den',
+      'rat_warren',
+      'kings_road_ambush',
+      'smugglers_cove'
+    ]);
+    for (const siteId of spacedSites) {
+      const spawns = bySite.get(siteId) ?? [];
+      expect(spawns.length, `site ${siteId} has spawns`).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < spawns.length; i++) {
+        for (let j = i + 1; j < spawns.length; j++) {
+          const a = spawns[i];
+          const b = spawns[j];
+          const d = Math.hypot(a.x - b.x, a.z - b.z);
+          expect(d, `${siteId}: ${a.spawnId} vs ${b.spawnId}`).toBeGreaterThanOrEqual(a.radius + b.radius + 0.5);
+        }
+      }
     }
   });
 
