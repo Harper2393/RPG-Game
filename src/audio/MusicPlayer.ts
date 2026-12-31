@@ -225,7 +225,7 @@ export const THEMES: Record<MusicZone, ThemeDef> = {
   oakhaven: {
     // Peaceful regal theme: lyrical flute over rolling Celtic harp, warm bass.
     // C major, Shire / Hyrule Castle feel.
-    bpm: 120,
+    bpm: 130,
     volume: 0.10,
     loopBeats: 8,
     parts: [
@@ -268,7 +268,7 @@ export const THEMES: Record<MusicZone, ThemeDef> = {
   wilderness: {
     // Adventurous folk melody: heroic horn over brisk lute, low drone.
     // D mixolydian, Fellowship / Hyrule Field feel.
-    bpm: 120,
+    bpm: 130,
     volume: 0.09,
     loopBeats: 8,
     parts: [
@@ -311,7 +311,7 @@ export const THEMES: Record<MusicZone, ThemeDef> = {
   dawnport: {
     // Coastal sea-shanty: jaunty whistle over strumming lute, low drone.
     // G major, Old School RuneScape Dawnport / Lumbridge feel.
-    bpm: 120,
+    bpm: 130,
     volume: 0.10,
     loopBeats: 9,
     parts: [
@@ -357,7 +357,7 @@ export const THEMES: Record<MusicZone, ThemeDef> = {
   combat: {
     // Driving minor-key battle ostinato with hand-drum pulses.
     // D minor, tense Fellowship-in-battle feel.
-    bpm: 120,
+    bpm: 130,
     volume: 0.14,
     loopBeats: 4,
     parts: [
