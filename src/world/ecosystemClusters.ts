@@ -1207,7 +1207,10 @@ export const WORLD_CAMP_SPECS: readonly WorldCampSpec[] = [
     id: 'goblin_camp',
     name: 'Goblin Encampment',
     region: 'inland',
-    center: { x: -44.0, z: -42.0 },
+    // Deep in the inland wilds, far from the Oakhaven Rural Farmstead, its
+    // pens, and the Oakhaven Keep gates — a wide peaceful buffer keeps the
+    // encampment off the farmstead perimeter.
+    center: { x: -110.0, z: -70.0 },
     enemyIds: ['goblin']
   },
   {
@@ -1270,32 +1273,33 @@ export const CAMP_MONSTER_SPAWNS: readonly CampMonsterSpawnSpec[] = [
   { spawnId: 'farm_chicken_2', enemyId: 'chicken', siteId: 'farmstead', x: -39.4, z: 8.0, radius: 3.1, speed: 0.8, phase: 2.5 },
   { spawnId: 'farm_chicken_3', enemyId: 'chicken', siteId: 'farmstead', x: -42.0, z: 9.6, radius: 3.0, speed: 0.74, phase: 4.3 },
 
-  // Goblin Encampment (3)
-  { spawnId: 'camp_goblin_1', enemyId: 'goblin', siteId: 'goblin_camp', x: -44.5, z: -35.0, radius: 5.2, speed: 0.68, phase: 0.5 },
-  { spawnId: 'camp_goblin_2', enemyId: 'goblin', siteId: 'goblin_camp', x: -34.2, z: -36.5, radius: 5.2, speed: 0.66, phase: 2.2 },
-  { spawnId: 'camp_goblin_3', enemyId: 'goblin', siteId: 'goblin_camp', x: -55.0, z: -35.5, radius: 5.2, speed: 0.7, phase: 4.0 },
+  // Goblin Encampment (3) — deep in the wilds at (-110, -70), far from the
+  // farmstead; spread around the camp perimeter so goblins patrol apart.
+  { spawnId: 'camp_goblin_1', enemyId: 'goblin', siteId: 'goblin_camp', x: -116.0, z: -64.0, radius: 5.2, speed: 0.68, phase: 0.5 },
+  { spawnId: 'camp_goblin_2', enemyId: 'goblin', siteId: 'goblin_camp', x: -98.0, z: -78.0, radius: 5.2, speed: 0.66, phase: 2.2 },
+  { spawnId: 'camp_goblin_3', enemyId: 'goblin', siteId: 'goblin_camp', x: -124.0, z: -75.0, radius: 5.2, speed: 0.70, phase: 4.0 },
 
-  // Ruined Barrow / Watchtower (2)
-  { spawnId: 'barrow_skeleton_1', enemyId: 'skeleton_archer', siteId: 'ruined_barrow', x: 33.0, z: -39.8, radius: 4.0, speed: 0.52, phase: 1.1 },
-  { spawnId: 'barrow_skeleton_2', enemyId: 'skeleton_archer', siteId: 'ruined_barrow', x: 39.2, z: -39.8, radius: 4.0, speed: 0.54, phase: 3.3 },
+  // Ruined Barrow / Watchtower (2) — spaced apart on the barrow grounds
+  { spawnId: 'barrow_skeleton_1', enemyId: 'skeleton_archer', siteId: 'ruined_barrow', x: 30.0, z: -44.0, radius: 4.0, speed: 0.52, phase: 1.1 },
+  { spawnId: 'barrow_skeleton_2', enemyId: 'skeleton_archer', siteId: 'ruined_barrow', x: 42.0, z: -44.0, radius: 4.0, speed: 0.54, phase: 3.3 },
 
-  // Whisperwood Wolf Den (3)
-  { spawnId: 'den_wolf_1', enemyId: 'dire_wolf', siteId: 'wolf_den', x: -62.0, z: -24.8, radius: 5.0, speed: 0.94, phase: 0.3 },
-  { spawnId: 'den_wolf_2', enemyId: 'dire_wolf', siteId: 'wolf_den', x: -55.5, z: -29.0, radius: 4.5, speed: 0.9, phase: 2.4 },
-  { spawnId: 'den_wolf_3', enemyId: 'dire_wolf', siteId: 'wolf_den', x: -68.5, z: -27.8, radius: 4.5, speed: 0.92, phase: 4.5 },
+  // Whisperwood Wolf Den (3) — pushed south of the den, clear of the farmstead fence line
+  { spawnId: 'den_wolf_1', enemyId: 'dire_wolf', siteId: 'wolf_den', x: -62.0, z: -41.0, radius: 5.0, speed: 0.94, phase: 0.3 },
+  { spawnId: 'den_wolf_2', enemyId: 'dire_wolf', siteId: 'wolf_den', x: -52.5, z: -35.5, radius: 4.5, speed: 0.9, phase: 2.4 },
+  { spawnId: 'den_wolf_3', enemyId: 'dire_wolf', siteId: 'wolf_den', x: -71.0, z: -35.0, radius: 4.5, speed: 0.92, phase: 4.5 },
 
-  // Rat Warren (3)
-  { spawnId: 'warren_rat_1', enemyId: 'field_rat', siteId: 'rat_warren', x: -52.2, z: 21.8, radius: 4.5, speed: 0.9, phase: 0.8 },
-  { spawnId: 'warren_rat_2', enemyId: 'field_rat', siteId: 'rat_warren', x: -53.2, z: 31.6, radius: 4.5, speed: 0.86, phase: 2.7 },
-  { spawnId: 'warren_rat_3', enemyId: 'field_rat', siteId: 'rat_warren', x: -63.8, z: 30.2, radius: 4.5, speed: 0.88, phase: 4.9 },
+  // Rat Warren (3) — north/east of the warren mounds, clear of the chicken pen and farmstead
+  { spawnId: 'warren_rat_1', enemyId: 'field_rat', siteId: 'rat_warren', x: -50.0, z: 30.0, radius: 4.0, speed: 0.9, phase: 0.8 },
+  { spawnId: 'warren_rat_2', enemyId: 'field_rat', siteId: 'rat_warren', x: -68.0, z: 28.0, radius: 4.0, speed: 0.86, phase: 2.7 },
+  { spawnId: 'warren_rat_3', enemyId: 'field_rat', siteId: 'rat_warren', x: -58.5, z: 33.5, radius: 4.0, speed: 0.88, phase: 4.9 },
 
   // King's Road Ambush (2 — flanking north shoulder, keeping road center open)
-  { spawnId: 'ambush_highwayman_1', enemyId: 'road_highwayman', siteId: 'kings_road_ambush', x: 38.0, z: -11.0, radius: 2.2, speed: 0.72, phase: 1.6 },
-  { spawnId: 'ambush_highwayman_2', enemyId: 'road_highwayman', siteId: 'kings_road_ambush', x: 44.2, z: -9.8, radius: 2.2, speed: 0.74, phase: 3.8 },
+  { spawnId: 'ambush_highwayman_1', enemyId: 'road_highwayman', siteId: 'kings_road_ambush', x: 35.5, z: -12.0, radius: 2.2, speed: 0.72, phase: 1.6 },
+  { spawnId: 'ambush_highwayman_2', enemyId: 'road_highwayman', siteId: 'kings_road_ambush', x: 45.5, z: -11.0, radius: 2.2, speed: 0.74, phase: 3.8 },
 
-  // Dawnport Coast — Smuggler's Cove (2)
-  { spawnId: 'cove_smuggler_1', enemyId: 'coast_smuggler', siteId: 'smugglers_cove', x: 149.0, z: -53.5, radius: 2.8, speed: 0.74, phase: 1.2 },
-  { spawnId: 'cove_smuggler_2', enemyId: 'coast_smuggler', siteId: 'smugglers_cove', x: 150.5, z: -48.0, radius: 2.8, speed: 0.76, phase: 3.5 },
+  // Dawnport Coast — Smuggler's Cove (2) — spread along the cove edge
+  { spawnId: 'cove_smuggler_1', enemyId: 'coast_smuggler', siteId: 'smugglers_cove', x: 148.0, z: -57.0, radius: 2.8, speed: 0.74, phase: 1.2 },
+  { spawnId: 'cove_smuggler_2', enemyId: 'coast_smuggler', siteId: 'smugglers_cove', x: 151.0, z: -50.0, radius: 2.8, speed: 0.76, phase: 3.5 },
 
   // Dawnport Coast — Sandy Tide Flats (3)
   { spawnId: 'flats_crab_1', enemyId: 'coastal_crab', siteId: 'tide_flats', x: 148.5, z: 27.5, radius: 2.6, speed: 0.84, phase: 0.6 },
@@ -2003,8 +2007,11 @@ function buildFarmstead(ctx: BuilderContext, pal: CampMaterialPalette, manifest:
 }
 
 function buildGoblinCamp(ctx: BuilderContext, pal: CampMaterialPalette, manifest: EcosystemBuildManifest): void {
-  const cx = -44.0;
-  const cz = -42.0;
+  // Deep in the inland wilds, far from the Oakhaven Rural Farmstead, its pens,
+  // and the Oakhaven Keep gates. Every prop is placed relative to (cx, cz) so
+  // its WorldCollision box moves with the camp.
+  const cx = -110.0;
+  const cz = -70.0;
   const colliderIds: string[] = [];
   let propCount = 0;
 
@@ -2017,9 +2024,9 @@ function buildGoblinCamp(ctx: BuilderContext, pal: CampMaterialPalette, manifest
 
   // 3 patched leather/canvas pitched A-frame tents facing the fire
   const tents: ReadonlyArray<[number, number, number, THREE.MeshStandardMaterial, string]> = [
-    [-50.5, -43.5, Math.PI * 0.42, pal.leatherHide, 'goblin_camp_tent_w'],
-    [-43.5, -49.2, 0.05, pal.leatherOlive, 'goblin_camp_tent_n'],
-    [-37.6, -46.2, -Math.PI * 0.36, pal.canvasCream, 'goblin_camp_tent_ne']
+    [cx - 6.5, cz - 1.5, Math.PI * 0.42, pal.leatherHide, 'goblin_camp_tent_w'],
+    [cx + 0.5, cz - 7.2, 0.05, pal.leatherOlive, 'goblin_camp_tent_n'],
+    [cx + 6.4, cz - 4.2, -Math.PI * 0.36, pal.canvasCream, 'goblin_camp_tent_ne']
   ];
   for (const [tx, tz, ry, mat, id] of tents) {
     createPitchedTent(ctx, pal, tx, tz, ry, mat, id);
@@ -2029,10 +2036,10 @@ function buildGoblinCamp(ctx: BuilderContext, pal: CampMaterialPalette, manifest
 
   // Jagged wooden stake barricades with wide open southern & eastern entry gaps
   const barricades: ReadonlyArray<[number, number, number, number, string]> = [
-    [-48.6, -49.8, 0.55, 3.8, 'goblin_camp_barricade_nw'],
-    [-37.8, -50.6, -0.52, 3.8, 'goblin_camp_barricade_ne'],
-    [-52.8, -39.2, 1.38, 3.4, 'goblin_camp_barricade_w'],
-    [-35.0, -41.8, -1.32, 3.2, 'goblin_camp_barricade_e']
+    [cx - 4.6, cz - 7.8, 0.55, 3.8, 'goblin_camp_barricade_nw'],
+    [cx + 6.2, cz - 8.6, -0.52, 3.8, 'goblin_camp_barricade_ne'],
+    [cx - 8.8, cz + 2.8, 1.38, 3.4, 'goblin_camp_barricade_w'],
+    [cx + 9.0, cz + 0.2, -1.32, 3.2, 'goblin_camp_barricade_e']
   ];
   for (const [bx, bz, ry, len, id] of barricades) {
     createStakeBarricade(ctx, pal, bx, bz, ry, len, id);
@@ -2042,15 +2049,15 @@ function buildGoblinCamp(ctx: BuilderContext, pal: CampMaterialPalette, manifest
 
   // Loot crates & iron-banded barrels tucked beside tents
   const crateStack = createIronBandedCrateStack(pal.weatheredWood, pal.iron, 2);
-  crateStack.position.set(-47.4, ctx.getTerrainHeight(-47.4, -46.5), -46.5);
+  crateStack.position.set(cx - 3.4, ctx.getTerrainHeight(cx - 3.4, cz - 4.5), cz - 4.5);
   crateStack.rotation.y = 0.4;
   ctx.scene.add(crateStack);
-  ctx.worldCollision.addBox(-47.4, -46.5, 0.82, 0.62, 'crate', 0.4, 'goblin_camp_crates');
+  ctx.worldCollision.addBox(cx - 3.4, cz - 4.5, 0.82, 0.62, 'crate', 0.4, 'goblin_camp_crates');
   colliderIds.push('goblin_camp_crates');
   const barrel = createIronBandedBarrel({ woodMat: pal.weatheredWood, ironMat: pal.iron, scale: 1.05 });
-  barrel.position.set(-40.2, ctx.getTerrainHeight(-40.2, -45.6), -45.6);
+  barrel.position.set(cx + 3.8, ctx.getTerrainHeight(cx + 3.8, cz - 3.6), cz - 3.6);
   ctx.scene.add(barrel);
-  ctx.worldCollision.addCircle(-40.2, -45.6, 0.36, 'barrel', 'goblin_camp_barrel');
+  ctx.worldCollision.addCircle(cx + 3.8, cz - 3.6, 0.36, 'barrel', 'goblin_camp_barrel');
   colliderIds.push('goblin_camp_barrel');
   propCount += 2;
 
