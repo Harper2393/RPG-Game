@@ -9,7 +9,7 @@ import {
   HairStyle
 } from '../engine/types';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
-import { applyTwilightShader } from './TwilightShader';
+import { applyTwilightShader, createContactShadowDisc } from './TwilightShader';
 
 export type WeaponAnimKind = 'melee' | 'bow' | 'staff' | 'unarmed';
 
@@ -126,7 +126,7 @@ function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
 
 function applyShadowRecursive(group: THREE.Object3D): void {
   group.traverse((child) => {
-    if (child instanceof THREE.Mesh && !child.userData.isHitVolume) {
+    if (child instanceof THREE.Mesh && !child.userData.isHitVolume && !child.userData.isContactShadow) {
       child.castShadow = true;
       child.receiveShadow = true;
     }
@@ -1570,6 +1570,7 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     roughness: 0.9,
     side: THREE.BackSide
   });
+  applyTwilightShader(hoodLiningMat, { rimStrength: 0.36, shadowStrength: 0.48, celSpecular: 0.08 });
   const hoodPts = [
     new THREE.Vector2(0.18, 0.06),
     new THREE.Vector2(0.218, 0.16),
@@ -1797,6 +1798,9 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
 
   leftArmPivot.add(lUpper, lElbow, lBracer, lTrim, lHand, leftHandSocket);
   torsoPivot.add(leftArmPivot);
+
+  const playerContactShadow = createContactShadowDisc(0.56, 0.56, 0.54, false);
+  root.add(playerContactShadow);
 
   applyShadowRecursive(root);
 
@@ -2462,6 +2466,8 @@ export function createArticulatedNpc(
     torsoPivot.add(pack);
   }
 
+  const npcContactShadow = createContactShadowDisc(0.54, 0.54, 0.52, false);
+  root.add(npcContactShadow);
   root.add(makeHitCylinder(0.62, 1.85));
   applyShadowRecursive(root);
 
@@ -3382,6 +3388,10 @@ export function createArticulatedMonster(
       arms.push(ap);
     }
   }
+
+  const shadowRadius = Math.max(0.45, Math.min(1.65, hitRadius * 1.15));
+  const monsterContactShadow = createContactShadowDisc(shadowRadius, shadowRadius, 0.52, isFloating);
+  root.add(monsterContactShadow);
 
   const hitCyl = makeHitCylinder(hitRadius, hitHeight);
   root.add(hitCyl);

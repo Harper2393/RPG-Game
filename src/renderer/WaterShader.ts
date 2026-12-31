@@ -123,28 +123,29 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     float wB = 1.0 - abs(sin(wp2.x * 4.9 - uTime * 1.6) * cos(wp2.y * 4.5 + uTime * 1.3));
     vec2 wp3 = vec2(wp.x * 0.86 + wp.y * 0.5, -wp.x * 0.5 + wp.y * 0.86);
     float wC = 1.0 - abs(sin(wp3.x * 6.4 + uTime * 1.95) * sin(wp3.y * 5.8 - uTime * 1.45));
-    float causticWeb = (pow(clamp(wA, 0.0, 1.0), 3.5) * 0.44 +
-                        pow(clamp(wB, 0.0, 1.0), 3.5) * 0.36 +
-                        pow(clamp(wC, 0.0, 1.0), 3.5) * 0.28);
-    waterColor += mix(uShallowColor, uFoamColor, 0.48) * causticWeb * (0.28 + shoreFactor * 0.18);
+    float causticWeb = (pow(clamp(wA, 0.0, 1.0), 3.8) * 0.44 +
+                        pow(clamp(wB, 0.0, 1.0), 3.8) * 0.36 +
+                        pow(clamp(wC, 0.0, 1.0), 3.8) * 0.28);
+    waterColor += mix(uShallowColor, uFoamColor, 0.38) * causticWeb * (0.14 + shoreFactor * 0.1);
 
-    // Directional sky & molten sunset horizon reflection weighted by Fresnel
-    float fresnel = pow(1.0 - max(dot(norm, viewDir), 0.0), 2.7);
+    // Directional twilight sky & focused molten sunset horizon reflection weighted by Fresnel
+    float fresnel = pow(1.0 - max(dot(norm, viewDir), 0.0), 3.0);
     vec3 reflDir = reflect(-viewDir, norm);
     float reflElev = clamp(reflDir.y, 0.0, 1.0);
-    vec3 skyIndigo = uTwilightColor * 0.72;
-    vec3 skyAmethyst = mix(uTwilightColor, uShallowColor, 0.34);
+    vec3 skyIndigo = uTwilightColor * 0.58;
+    vec3 skyAmethyst = mix(uTwilightColor * 0.82, uShallowColor * 0.65, 0.28);
     vec3 reflSky = mix(skyAmethyst, skyIndigo, smoothstep(0.08, 0.72, reflElev));
-    float sunStreak = pow(max(0.0, dot(normalize(vec3(reflDir.x, max(0.04, reflDir.y), reflDir.z)), sunDir)), 7.0);
-    vec3 horizonGlow = uSunColor * (pow(1.0 - reflElev, 2.2) * 0.36 + sunStreak * 0.92);
-    waterColor = mix(waterColor, reflSky + horizonGlow, clamp(fresnel * 0.62, 0.0, 0.7));
+    float sunStreak = pow(max(0.0, dot(normalize(vec3(reflDir.x, max(0.03, reflDir.y), reflDir.z)), sunDir)), 14.0);
+    vec3 horizonGlow = uSunColor * (pow(1.0 - reflElev, 3.2) * 0.18 + sunStreak * 0.85);
+    waterColor = mix(waterColor, reflSky + horizonGlow, clamp(fresnel * 0.46, 0.0, 0.58));
 
-    // Warm golden Blinn-Phong sun specular track
+    // Focused golden-hour Blinn-Phong sun specular track (crisp glints trigger soft bloom without milky wash)
     vec3 halfVec = normalize(sunDir + viewDir);
     float specAngle = max(dot(norm, halfVec), 0.0);
-    float spec = pow(specAngle, 42.0);
-    float specBroad = pow(specAngle, 10.0);
-    vec3 specular = uSunColor * (spec * 1.38 + specBroad * 0.19);
+    float specSharp = pow(specAngle, 96.0);
+    float specMid = pow(specAngle, 28.0);
+    float specBroad = pow(specAngle, 12.0);
+    vec3 specular = uSunColor * (specSharp * 1.9 + specMid * 0.28 + specBroad * 0.04);
 
     // Wave-crest foam + gentle animated elliptical shoreline foam ring
     float crestFoam = smoothstep(0.045, 0.105, vElevation) * 0.55;
@@ -171,7 +172,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
 
 export class WaterMesh extends THREE.Mesh {
   public override material: THREE.ShaderMaterial;
-  private readonly defaultSunDir = new THREE.Vector3(14, 15, 9).normalize();
+  private readonly defaultSunDir = new THREE.Vector3(18, 6.2, 10).normalize();
 
   constructor(options: WaterOptions = {}) {
     const width = options.width ?? 6.0;
@@ -181,7 +182,7 @@ export class WaterMesh extends THREE.Mesh {
     const geometry = new THREE.PlaneGeometry(width, depth, segments, segments);
     geometry.rotateX(-Math.PI / 2);
 
-    const defaultSunDir = new THREE.Vector3(14, 15, 9).normalize();
+    const defaultSunDir = new THREE.Vector3(18, 6.2, 10).normalize();
     const resolvedSunDir = (options.sunDirection ?? defaultSunDir).clone().normalize();
 
     const material = new THREE.ShaderMaterial({
@@ -192,9 +193,9 @@ export class WaterMesh extends THREE.Mesh {
         uDeepColor: { value: new THREE.Color(options.deepColor ?? '#103b57') },
         uShallowColor: { value: new THREE.Color(options.shallowColor ?? '#22d3ee') },
         uFoamColor: { value: new THREE.Color(options.foamColor ?? '#d4f1f4') },
-        uSunColor: { value: new THREE.Color(options.sunColor ?? '#ffd28a') },
-        uTwilightColor: { value: new THREE.Color(options.twilightColor ?? '#4c3b78') },
-        uFogColor: { value: new THREE.Color(options.fogColor ?? '#382733') },
+        uSunColor: { value: new THREE.Color(options.sunColor ?? '#ffbe6b') },
+        uTwilightColor: { value: new THREE.Color(options.twilightColor ?? '#352b6b') },
+        uFogColor: { value: new THREE.Color(options.fogColor ?? '#2d2236') },
         uFogDensity: { value: options.fogDensity ?? 0.0175 },
         uSunDirection: { value: resolvedSunDir },
         uNormalMap: { value: options.normalMap ?? getDefaultFlatNormal() },

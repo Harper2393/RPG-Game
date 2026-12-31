@@ -15,9 +15,18 @@ export type ProceduralTextureName =
   | 'bark'
   | 'slate'
   | 'runes'
-  | 'fabric';
+  | 'fabric'
+  | 'dirt'
+  | 'mossy_stone';
 
-export type FoliageTextureKind = 'oak' | 'pine' | 'willow' | 'yew';
+export type FoliageTextureKind =
+  | 'oak'
+  | 'pine'
+  | 'willow'
+  | 'yew'
+  | 'wildflower'
+  | 'fern'
+  | 'grass_cluster';
 
 export interface ProceduralTextureLibrary {
   get(name: ProceduralTextureName): TextureSet;
@@ -231,25 +240,25 @@ function buildCobbleSet(): TextureSet {
   const k = s / 512;
   const rng = mulberry32(1013);
 
-  // Dark recessed mortar base
-  cMap.ctx.fillStyle = '#26211c';
+  // Dark recessed earthy mortar base
+  cMap.ctx.fillStyle = '#231f1b';
   cMap.ctx.fillRect(0, 0, s, s);
   cBump.ctx.fillStyle = '#181818';
   cBump.ctx.fillRect(0, 0, s, s);
   cRough.ctx.fillStyle = '#efefef';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  // Lush dark-emerald moss laced along mortar crevices
+  // Desaturated mossy olive laced along mortar crevices
   for (let i = 0; i < 240; i++) {
     const mx = rng() * s;
     const my = rng() * s;
     const mr = (7 + rng() * 19) * k;
     const col =
       rng() > 0.48
-        ? 'rgba(46, 86, 42, 0.58)'
+        ? 'rgba(62, 82, 48, 0.56)'
         : rng() > 0.35
-          ? 'rgba(72, 118, 54, 0.48)'
-          : 'rgba(34, 64, 34, 0.52)';
+          ? 'rgba(82, 102, 59, 0.46)'
+          : 'rgba(44, 61, 37, 0.52)';
     drawWrapped(mx, my, mr + 2, mr + 2, s, (ox, oy) => {
       cMap.ctx.fillStyle = col;
       cMap.ctx.beginPath();
@@ -258,7 +267,7 @@ function buildCobbleSet(): TextureSet {
     });
   }
 
-  const palette = ['#7b6e61', '#8e7f6f', '#62584f', '#807264', '#6d6359', '#948370'];
+  const palette = ['#83776a', '#988b78', '#786e62', '#897d6e', '#6c6359', '#948674'];
   const rows = 8;
   const cols = 6;
   const rowH = s / rows;
@@ -320,9 +329,9 @@ function buildCobbleSet(): TextureSet {
           cMap.ctx.stroke();
         }
 
-        // Creeping emerald moss flecks along paver border
+        // Creeping muted olive moss flecks along paver border
         if (rng() > 0.45) {
-          cMap.ctx.fillStyle = 'rgba(62, 108, 48, 0.44)';
+          cMap.ctx.fillStyle = 'rgba(62, 82, 48, 0.44)';
           cMap.ctx.beginPath();
           cMap.ctx.arc(x0 + rng() * w, y0 + h - 3 * k, (4 + rng() * 7) * k, 0, Math.PI * 2);
           cMap.ctx.fill();
@@ -373,15 +382,15 @@ function buildMasonrySet(): TextureSet {
   const rng = mulberry32(2027);
 
   // Chiseled dark mortar base
-  cMap.ctx.fillStyle = '#2d2825';
+  cMap.ctx.fillStyle = '#282320';
   cMap.ctx.fillRect(0, 0, s, s);
   cBump.ctx.fillStyle = '#1c1c1c';
   cBump.ctx.fillRect(0, 0, s, s);
   cRough.ctx.fillStyle = '#ebebeb';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  // Twilight Princess weathered sandstone & slate ashlar variation
-  const ashlarPalette = ['#756960', '#817366', '#615a56', '#8a7b6c', '#575356', '#6d6664'];
+  // Twilight Princess weathered ochre-limestone & muted slate ashlar variation
+  const ashlarPalette = ['#83776a', '#988b78', '#786e62', '#8c8070', '#615c75', '#716a64'];
   const rows = 8;
   const cols = 4;
   const rowH = s / rows;
@@ -446,7 +455,7 @@ function buildMasonrySet(): TextureSet {
     }
   }
 
-  // Creeping dark-emerald moss veins & vertical dampness streaks
+  // Creeping desaturated olive moss veins & vertical dampness streaks
   for (let i = 0; i < 72; i++) {
     const sx = rng() * s;
     const sy = rng() * s;
@@ -454,9 +463,9 @@ function buildMasonrySet(): TextureSet {
     const sw = (5 + rng() * 18) * k;
     const isMoss = rng() > 0.44;
     const g = cMap.ctx.createLinearGradient(sx, sy, sx, sy + sh);
-    g.addColorStop(0, isMoss ? 'rgba(42,82,40,0)' : 'rgba(24,20,22,0)');
-    g.addColorStop(0.5, isMoss ? 'rgba(54,96,46,0.34)' : 'rgba(24,20,22,0.22)');
-    g.addColorStop(1, isMoss ? 'rgba(42,82,40,0)' : 'rgba(24,20,22,0)');
+    g.addColorStop(0, isMoss ? 'rgba(44,61,37,0)' : 'rgba(24,20,22,0)');
+    g.addColorStop(0.5, isMoss ? 'rgba(62,82,48,0.36)' : 'rgba(24,20,22,0.22)');
+    g.addColorStop(1, isMoss ? 'rgba(44,61,37,0)' : 'rgba(24,20,22,0)');
     cMap.ctx.fillStyle = g;
     cMap.ctx.fillRect(sx, sy, sw, sh);
   }
@@ -486,7 +495,7 @@ function buildTimberSet(): TextureSet {
 
   for (let p = 0; p < planks; p++) {
     const y0 = p * plankH;
-    const baseHue = ['#7a5233', '#6b462a', '#855b38', '#624026', '#724c2e'][p % 5];
+    const baseHue = ['#69462a', '#523722', '#5e3e25', '#442d1b', '#563923'][p % 5];
     cMap.ctx.fillStyle = baseHue;
     cMap.ctx.fillRect(0, y0, s, plankH);
 
@@ -504,7 +513,7 @@ function buildTimberSet(): TextureSet {
       const amp = (1.5 + rng() * 4.2) * k;
       const phase = rng() * Math.PI * 2;
       cMap.ctx.strokeStyle =
-        g % 3 === 0 ? 'rgba(38, 22, 10, 0.30)' : 'rgba(182, 134, 82, 0.18)';
+        g % 3 === 0 ? 'rgba(28, 16, 8, 0.34)' : 'rgba(138, 98, 58, 0.20)';
       cMap.ctx.lineWidth = (1.0 + rng() * 1.4) * k;
       cMap.ctx.beginPath();
       cBump.ctx.beginPath();
@@ -529,7 +538,7 @@ function buildTimberSet(): TextureSet {
     if (rng() > 0.3) {
       const kx = (60 + rng() * 390) * k;
       const ky = y0 + (22 + rng() * 42) * k;
-      cMap.ctx.strokeStyle = 'rgba(36, 20, 9, 0.5)';
+      cMap.ctx.strokeStyle = 'rgba(30, 17, 8, 0.52)';
       cMap.ctx.lineWidth = 1.8 * k;
       for (let r = 3; r <= 13; r += 3.2) {
         cMap.ctx.beginPath();
@@ -544,16 +553,16 @@ function buildTimberSet(): TextureSet {
     }
 
     // Plank seam + bevel lip
-    cMap.ctx.fillStyle = '#24150b';
+    cMap.ctx.fillStyle = '#1f1209';
     cMap.ctx.fillRect(0, y0, s, 3 * k);
-    cMap.ctx.fillStyle = 'rgba(226, 184, 132, 0.22)';
+    cMap.ctx.fillStyle = 'rgba(182, 138, 92, 0.20)';
     cMap.ctx.fillRect(0, y0 + 3 * k, s, 2 * k);
     cBump.ctx.fillStyle = '#141414';
     cBump.ctx.fillRect(0, y0, s, 4 * k);
 
     // Wrought-iron studs near cross-joint
     const seamX = Math.floor((((p * 173 + 90) % 432) + 40) * k);
-    cMap.ctx.fillStyle = '#26170d';
+    cMap.ctx.fillStyle = '#20130a';
     cMap.ctx.fillRect(seamX, y0 + 3 * k, 2.5 * k, plankH - 3 * k);
     for (const nx of [seamX - 11 * k, seamX + 13 * k]) {
       for (const ny of [y0 + 18 * k, y0 + plankH - 18 * k]) {
@@ -590,25 +599,25 @@ function buildGrassSet(): TextureSet {
   const k = s / 512;
   const rng = mulberry32(4099);
 
-  // Bright emerald-olive base so terrain vertex colors multiply richly without muddying
-  cMap.ctx.fillStyle = '#92a67a';
+  // Twilight Princess desaturated mossy olive/sage ground base
+  cMap.ctx.fillStyle = '#52663b';
   cMap.ctx.fillRect(0, 0, s, s);
   cBump.ctx.fillStyle = '#7a7a7a';
   cBump.ctx.fillRect(0, 0, s, s);
   cRough.ctx.fillStyle = '#dcdcdc';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  // Soft clover shadows & sunlit golden-olive patches
+  // Soft mossy hollows & muted golden-sage sunlit patches
   for (let i = 0; i < 160; i++) {
     const px = rng() * s;
     const py = rng() * s;
     const pr = (20 + rng() * 46) * k;
     const tone =
       i % 3 === 0
-        ? 'rgba(42, 78, 48, 0.25)'
+        ? 'rgba(44, 61, 37, 0.32)'
         : i % 3 === 1
-          ? 'rgba(154, 184, 88, 0.26)'
-          : 'rgba(72, 118, 62, 0.22)';
+          ? 'rgba(101, 117, 70, 0.28)'
+          : 'rgba(62, 82, 48, 0.26)';
     drawWrapped(px, py, pr + 2, pr + 2, s, (ox, oy) => {
       cMap.ctx.fillStyle = tone;
       cMap.ctx.beginPath();
@@ -617,8 +626,8 @@ function buildGrassSet(): TextureSet {
     });
   }
 
-  // Painterly blade tuft strokes
-  const strokePalette = ['#4b7a3d', '#679c4a', '#355c33', '#a6c466', '#2e4e34', '#c2d274'];
+  // Painterly blade tuft strokes in muted olive, sage & deep moss
+  const strokePalette = ['#3e5230', '#52663b', '#2c3d25', '#657546', '#334529', '#757d4d'];
   const bladeMargin = 28 * k;
   for (let i = 0; i < 1900; i++) {
     const bx = rng() * s;
@@ -662,7 +671,7 @@ function buildBarkSet(): TextureSet {
   const k = s / 512;
   const rng = mulberry32(5107);
 
-  cMap.ctx.fillStyle = '#473020';
+  cMap.ctx.fillStyle = '#3b281b';
   cMap.ctx.fillRect(0, 0, s, s);
   cBump.ctx.fillStyle = '#5c5c5c';
   cBump.ctx.fillRect(0, 0, s, s);
@@ -674,7 +683,7 @@ function buildBarkSet(): TextureSet {
     const x0 = (i / 150) * s + (rng() - 0.5) * 6 * k;
     const width = (3.8 + rng() * 9.5) * k;
     const isRidge = i % 2 === 0;
-    const col = isRidge ? (rng() > 0.5 ? '#644730' : '#583e2a') : '#291b11';
+    const col = isRidge ? (rng() > 0.5 ? '#523722' : '#46301f') : '#22160e';
     const bCol = isRidge ? 'rgb(208,208,208)' : 'rgb(34,34,34)';
     const phase = rng() * Math.PI * 2;
     const freq = (1 + Math.floor(rng() * 2)) * Math.PI * 2;
@@ -699,12 +708,12 @@ function buildBarkSet(): TextureSet {
     cBump.ctx.stroke();
   }
 
-  // Mossy crevice flecks
+  // Muted olive mossy crevice flecks
   for (let i = 0; i < 140; i++) {
     const mx = rng() * s;
     const my = rng() * s;
     const r = (4 + rng() * 10) * k;
-    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(58, 98, 48, 0.52)' : 'rgba(92, 128, 62, 0.36)';
+    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(62, 82, 48, 0.54)' : 'rgba(82, 102, 59, 0.38)';
     cMap.ctx.beginPath();
     cMap.ctx.ellipse(mx, my, r * 0.65, r * 1.4, 0, 0, Math.PI * 2);
     cMap.ctx.fill();
@@ -723,14 +732,14 @@ function buildSlateSet(): TextureSet {
   const k = s / 512;
   const rng = mulberry32(6133);
 
-  cMap.ctx.fillStyle = '#221e31';
+  cMap.ctx.fillStyle = '#242130';
   cMap.ctx.fillRect(0, 0, s, s);
   cBump.ctx.fillStyle = '#242424';
   cBump.ctx.fillRect(0, 0, s, s);
   cRough.ctx.fillStyle = '#c8c8c8';
   cRough.ctx.fillRect(0, 0, s, s);
 
-  const slatePalette = ['#423b58', '#544c6a', '#2e2940', '#4d4464', '#39334f'];
+  const slatePalette = ['#4b465e', '#615c75', '#3b374c', '#544f68', '#423e54'];
   const rows = 10;
   const cols = 8;
   const rowH = s / rows;
@@ -760,25 +769,25 @@ function buildSlateSet(): TextureSet {
       cMap.ctx.save();
       cMap.ctx.translate(0, 4 * k);
       drawScallop(cMap.ctx);
-      cMap.ctx.fillStyle = 'rgba(12, 10, 20, 0.56)';
+      cMap.ctx.fillStyle = 'rgba(14, 12, 22, 0.56)';
       cMap.ctx.fill();
       cMap.ctx.restore();
 
       const grad = cMap.ctx.createLinearGradient(cx, ty, cx, ty + h);
       grad.addColorStop(0, tintHex(base, -14));
       grad.addColorStop(0.52, base);
-      grad.addColorStop(1, tintHex(base, 26));
+      grad.addColorStop(1, tintHex(base, 24));
       drawScallop(cMap.ctx);
       cMap.ctx.fillStyle = grad;
       cMap.ctx.fill();
 
-      cMap.ctx.strokeStyle = 'rgba(176, 168, 214, 0.28)';
+      cMap.ctx.strokeStyle = 'rgba(176, 168, 214, 0.24)';
       cMap.ctx.lineWidth = 1.6 * k;
       cMap.ctx.stroke();
 
-      // Occasional weathered lichen edge
+      // Occasional weathered olive lichen edge
       if (rng() > 0.68) {
-        cMap.ctx.fillStyle = 'rgba(116, 148, 92, 0.34)';
+        cMap.ctx.fillStyle = 'rgba(101, 117, 70, 0.36)';
         cMap.ctx.beginPath();
         cMap.ctx.arc(cx + (rng() - 0.5) * w * 0.45, ty + h * 0.72, (4 + rng() * 6) * k, 0, Math.PI * 2);
         cMap.ctx.fill();
@@ -1031,6 +1040,215 @@ function buildFabricSet(): TextureSet {
   return finalizeSet(cMap, cBump, cRough, 1.5);
 }
 
+function buildDirtSet(): TextureSet {
+  const cMap = makeCanvas();
+  const cBump = makeCanvas();
+  const cRough = makeCanvas();
+  if (!cMap || !cBump || !cRough) return emptySet();
+
+  const s = TEX_SIZE;
+  const k = s / 512;
+  const rng = mulberry32(9511);
+
+  // Packed earthy warm umber-taupe soil base
+  cMap.ctx.fillStyle = '#5c4b3a';
+  cMap.ctx.fillRect(0, 0, s, s);
+  cBump.ctx.fillStyle = '#7e7e7e';
+  cBump.ctx.fillRect(0, 0, s, s);
+  cRough.ctx.fillStyle = '#e4e4e4';
+  cRough.ctx.fillRect(0, 0, s, s);
+
+  // Soft mottled compacted earth patches & worn dust hollows
+  for (let i = 0; i < 220; i++) {
+    const px = rng() * s;
+    const py = rng() * s;
+    const pr = (16 + rng() * 44) * k;
+    const tone =
+      i % 4 === 0
+        ? 'rgba(70, 56, 42, 0.34)'
+        : i % 4 === 1
+          ? 'rgba(116, 98, 76, 0.28)'
+          : i % 4 === 2
+            ? 'rgba(84, 68, 52, 0.28)'
+            : 'rgba(62, 74, 46, 0.16)';
+    const bVal = clampByte(i % 2 === 0 ? 105 + rng() * 28 : 138 + rng() * 28);
+    drawWrapped(px, py, pr + 2, pr + 2, s, (ox, oy) => {
+      cMap.ctx.fillStyle = tone;
+      cMap.ctx.beginPath();
+      cMap.ctx.arc(px + ox, py + oy, pr, 0, Math.PI * 2);
+      cMap.ctx.fill();
+
+      cBump.ctx.fillStyle = `rgba(${bVal},${bVal},${bVal},0.22)`;
+      cBump.ctx.beginPath();
+      cBump.ctx.arc(px + ox, py + oy, pr * 0.85, 0, Math.PI * 2);
+      cBump.ctx.fill();
+    });
+  }
+
+  // Scattered compacted pebbles & weathered grit
+  const pebbleCols = ['#83776a', '#786e62', '#6a5e52', '#988b78', '#4c433a'];
+  for (let i = 0; i < 480; i++) {
+    const px = rng() * s;
+    const py = rng() * s;
+    const rx = (2.2 + rng() * 6.5) * k;
+    const ry = rx * (0.62 + rng() * 0.38);
+    const rot = rng() * Math.PI;
+    const col = pebbleCols[Math.floor(rng() * pebbleCols.length)];
+    drawWrapped(px, py, rx + 3, rx + 3, s, (ox, oy) => {
+      cMap.ctx.save();
+      cMap.ctx.translate(px + ox, py + oy);
+      cMap.ctx.rotate(rot);
+      cMap.ctx.fillStyle = 'rgba(26, 20, 14, 0.42)';
+      cMap.ctx.beginPath();
+      cMap.ctx.ellipse(1 * k, 1.5 * k, rx, ry, 0, 0, Math.PI * 2);
+      cMap.ctx.fill();
+      cMap.ctx.fillStyle = col;
+      cMap.ctx.beginPath();
+      cMap.ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      cMap.ctx.fill();
+      cMap.ctx.restore();
+
+      cBump.ctx.fillStyle = '#cfcfcf';
+      cBump.ctx.beginPath();
+      cBump.ctx.arc(px + ox, py + oy, rx * 0.85, 0, Math.PI * 2);
+      cBump.ctx.fill();
+
+      cRough.ctx.fillStyle = '#b8b8b8';
+      cRough.ctx.beginPath();
+      cRough.ctx.arc(px + ox, py + oy, rx * 0.85, 0, Math.PI * 2);
+      cRough.ctx.fill();
+    });
+  }
+
+  // Fine sandy soil grain
+  for (let i = 0; i < 1600; i++) {
+    const gx = rng() * s;
+    const gy = rng() * s;
+    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(182, 162, 132, 0.14)' : 'rgba(34, 24, 16, 0.16)';
+    cMap.ctx.fillRect(gx, gy, 2, 2);
+  }
+
+  return finalizeSet(cMap, cBump, cRough, 3.2);
+}
+
+function buildMossyStoneSet(): TextureSet {
+  const cMap = makeCanvas();
+  const cBump = makeCanvas();
+  const cRough = makeCanvas();
+  if (!cMap || !cBump || !cRough) return emptySet();
+
+  const s = TEX_SIZE;
+  const k = s / 512;
+  const rng = mulberry32(9721);
+
+  // Deep velvety olive-moss crevice base
+  cMap.ctx.fillStyle = '#25311e';
+  cMap.ctx.fillRect(0, 0, s, s);
+  cBump.ctx.fillStyle = '#202020';
+  cBump.ctx.fillRect(0, 0, s, s);
+  cRough.ctx.fillStyle = '#ececec';
+  cRough.ctx.fillRect(0, 0, s, s);
+
+  // Thick mossy cushion mottling in crevices
+  for (let i = 0; i < 320; i++) {
+    const mx = rng() * s;
+    const my = rng() * s;
+    const mr = (8 + rng() * 22) * k;
+    const tone =
+      i % 3 === 0
+        ? 'rgba(62, 82, 48, 0.65)'
+        : i % 3 === 1
+          ? 'rgba(82, 102, 59, 0.55)'
+          : 'rgba(44, 61, 37, 0.62)';
+    drawWrapped(mx, my, mr + 2, mr + 2, s, (ox, oy) => {
+      cMap.ctx.fillStyle = tone;
+      cMap.ctx.beginPath();
+      cMap.ctx.arc(mx + ox, my + oy, mr, 0, Math.PI * 2);
+      cMap.ctx.fill();
+    });
+  }
+
+  // Irregular weathered limestone & twilight slate flagstones
+  const slabPalette = ['#786e62', '#83776a', '#6b645c', '#615c75', '#8c8070', '#5e6058'];
+  const rows = 6;
+  const cols = 5;
+  const rowH = s / rows;
+  const colW = s / cols;
+
+  for (let r = 0; r < rows; r++) {
+    const offset = (r % 2) * (colW * 0.46);
+    for (let c = 0; c < cols; c++) {
+      const cx = (c + 0.5) * colW + offset + (rng() - 0.5) * 14 * k;
+      const cy = (r + 0.5) * rowH + (rng() - 0.5) * 12 * k;
+      const w = colW * (0.64 + rng() * 0.22);
+      const h = rowH * (0.62 + rng() * 0.22);
+      const rad = (14 + rng() * 10) * k;
+      const baseColor = slabPalette[Math.floor(rng() * slabPalette.length)];
+      const bumpVal = clampByte(178 + (rng() - 0.5) * 32);
+
+      drawWrapped(cx, cy, w * 0.65 + 8 * k, h * 0.65 + 8 * k, s, (ox, oy) => {
+        const px = cx + ox;
+        const py = cy + oy;
+        const x0 = px - w / 2;
+        const y0 = py - h / 2;
+
+        cMap.ctx.fillStyle = 'rgba(20, 26, 16, 0.62)';
+        cMap.ctx.beginPath();
+        drawRoundRect(cMap.ctx, x0 - 3 * k, y0 - 2 * k, w + 6 * k, h + 6 * k, rad + 2 * k);
+        cMap.ctx.fill();
+
+        const grad = cMap.ctx.createLinearGradient(x0, y0, x0 + w * 0.3, y0 + h);
+        grad.addColorStop(0, tintHex(baseColor, 20));
+        grad.addColorStop(0.55, baseColor);
+        grad.addColorStop(1, tintHex(baseColor, -24));
+        cMap.ctx.fillStyle = grad;
+        cMap.ctx.beginPath();
+        drawRoundRect(cMap.ctx, x0, y0, w, h, rad);
+        cMap.ctx.fill();
+
+        // Overlapping moss tongues creeping onto stone rims
+        for (let m = 0; m < 3; m++) {
+          const edgeX = x0 + (0.15 + rng() * 0.7) * w;
+          const edgeY = m % 2 === 0 ? y0 + 2 * k : y0 + h - 2 * k;
+          cMap.ctx.fillStyle = rng() > 0.45 ? 'rgba(62, 82, 48, 0.72)' : 'rgba(101, 117, 70, 0.58)';
+          cMap.ctx.beginPath();
+          cMap.ctx.arc(edgeX, edgeY, (7 + rng() * 12) * k, 0, Math.PI * 2);
+          cMap.ctx.fill();
+        }
+
+        // Hairline crack
+        cMap.ctx.strokeStyle = 'rgba(28, 30, 24, 0.4)';
+        cMap.ctx.lineWidth = 1.4 * k;
+        cMap.ctx.beginPath();
+        const sx = x0 + w * (0.25 + rng() * 0.5);
+        const sy = y0 + h * 0.2;
+        cMap.ctx.moveTo(sx, sy);
+        cMap.ctx.lineTo(sx + (rng() - 0.5) * 28 * k, sy + h * 0.58);
+        cMap.ctx.stroke();
+
+        const bGrad = cBump.ctx.createRadialGradient(px, py, Math.min(w, h) * 0.12, px, py, Math.max(w, h) * 0.58);
+        bGrad.addColorStop(0, `rgb(${clampByte(bumpVal + 32)},${clampByte(bumpVal + 32)},${clampByte(bumpVal + 32)})`);
+        bGrad.addColorStop(0.76, `rgb(${bumpVal},${bumpVal},${bumpVal})`);
+        bGrad.addColorStop(1, 'rgb(70,70,70)');
+        cBump.ctx.fillStyle = bGrad;
+        cBump.ctx.beginPath();
+        drawRoundRect(cBump.ctx, x0, y0, w, h, rad);
+        cBump.ctx.fill();
+
+        const rGrad = cRough.ctx.createRadialGradient(px, py, Math.min(w, h) * 0.1, px, py, Math.max(w, h) * 0.55);
+        rGrad.addColorStop(0, 'rgb(132,132,132)');
+        rGrad.addColorStop(1, 'rgb(228,228,228)');
+        cRough.ctx.fillStyle = rGrad;
+        cRough.ctx.beginPath();
+        drawRoundRect(cRough.ctx, x0, y0, w, h, rad);
+        cRough.ctx.fill();
+      });
+    }
+  }
+
+  return finalizeSet(cMap, cBump, cRough, 4.8);
+}
+
 function buildWaterNormalMap(): THREE.CanvasTexture | null {
   // 256px heightfield -> Sobel normal -> upscaled cleanly onto 1024px canvas
   const size = WATER_NORMAL_WORK_SIZE;
@@ -1118,13 +1336,16 @@ function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | nu
     oak: 9103,
     pine: 9209,
     willow: 9311,
-    yew: 9419
+    yew: 9419,
+    wildflower: 9547,
+    fern: 9661,
+    grass_cluster: 9787
   };
   const rng = mulberry32(seedMap[kind]);
 
   if (kind === 'oak') {
-    // Organic multi-sprig rosette of ~42 overlapping lobed oak leaves with veins and sunlit olive-gold tips
-    const palette = ['#284b24', '#396930', '#4f8538', '#6ca144', '#8fb856'];
+    // Organic multi-sprig rosette of ~42 overlapping lobed oak leaves in muted olive/sage
+    const palette = ['#2c3d25', '#3e5230', '#52663b', '#657546', '#7b8753'];
     const cx = size * 0.5;
     const cy = size * 0.5;
     for (let i = 0; i < 42; i++) {
@@ -1144,7 +1365,7 @@ function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | nu
       ctx.rotate(rot);
 
       // Soft inner shadow backing leaf
-      ctx.fillStyle = 'rgba(18, 34, 18, 0.36)';
+      ctx.fillStyle = 'rgba(18, 28, 16, 0.38)';
       ctx.beginPath();
       ctx.ellipse(2, 4, len * 0.52, wid * 0.46, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -1153,7 +1374,7 @@ function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | nu
       const grad = ctx.createLinearGradient(-len * 0.5, 0, len * 0.55, 0);
       grad.addColorStop(0, palette[Math.max(0, colIdx - 1)]);
       grad.addColorStop(0.58, baseCol);
-      grad.addColorStop(1, tintHex(baseCol, colIdx >= 3 ? 28 : 14));
+      grad.addColorStop(1, tintHex(baseCol, colIdx >= 3 ? 22 : 12));
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(-len * 0.48, 0);
@@ -1167,7 +1388,7 @@ function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | nu
       ctx.fill();
 
       // Crisp midrib & side vein strokes
-      ctx.strokeStyle = 'rgba(218, 232, 148, 0.32)';
+      ctx.strokeStyle = 'rgba(186, 194, 132, 0.28)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(-len * 0.42, 0);
@@ -1186,10 +1407,10 @@ function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | nu
     }
   } else if (kind === 'pine' || kind === 'yew') {
     const isPine = kind === 'pine';
-    const dark = isPine ? '#1e4222' : '#142f26';
-    const mid = isPine ? '#28542b' : '#1c3c30';
-    const bright = isPine ? '#689947' : '#4e7c59';
-    const twig = isPine ? '#4f3723' : '#3d2c21';
+    const dark = isPine ? '#22311d' : '#19261d';
+    const mid = isPine ? '#2c3d25' : '#243528';
+    const bright = isPine ? '#52663b' : '#405642';
+    const twig = isPine ? '#442d1b' : '#352418';
     const ox = size * 0.5;
     const oy = size * 0.86;
     const ribCount = 7;
@@ -1228,24 +1449,24 @@ function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | nu
         }
       }
     }
-    // Bright needle tip accents for Twilight rim readability
+    // Muted sage needle tip accents for Twilight rim readability
     for (let k = 0; k < 65; k++) {
       const fanT = (rng() - 0.5) * 1.9;
       const angle = -Math.PI * 0.5 + fanT;
       const d = size * (0.34 + rng() * 0.36);
       const bx = ox + Math.cos(angle) * d;
       const by = oy + Math.sin(angle) * d;
-      ctx.strokeStyle = isPine ? 'rgba(148, 194, 92, 0.72)' : 'rgba(104, 162, 124, 0.66)';
+      ctx.strokeStyle = isPine ? 'rgba(101, 117, 70, 0.72)' : 'rgba(82, 108, 84, 0.64)';
       ctx.lineWidth = 3.0;
       ctx.beginPath();
       ctx.moveTo(bx, by);
       ctx.lineTo(bx + Math.cos(angle + (rng() - 0.5) * 0.5) * 24, by + Math.sin(angle) * 24);
       ctx.stroke();
     }
-  } else {
-    // 'willow': cascading curtain of ~16 slender drooping shoots lined with lancet leaves
+  } else if (kind === 'willow') {
+    // 'willow': cascading curtain of ~16 slender drooping shoots lined with desaturated olive lancet leaves
     const shoots = 16;
-    const leafCols = ['#3f6331', '#547e3c', '#6c984c', '#8ab05c'];
+    const leafCols = ['#2c3d25', '#3e5230', '#52663b', '#657546'];
     for (let sIdx = 0; sIdx < shoots; sIdx++) {
       const u = (sIdx + 0.5) / shoots;
       const startX = size * (0.06 + u * 0.88) + (rng() - 0.5) * 14;
@@ -1253,7 +1474,7 @@ function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | nu
       const endY = size * (0.78 + rng() * 0.19);
       const steps = 14;
 
-      ctx.strokeStyle = '#5a6e38';
+      ctx.strokeStyle = '#475531';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(startX, 12);
@@ -1284,6 +1505,150 @@ function buildFoliageTexture(kind: FoliageTextureKind): THREE.CanvasTexture | nu
         }
       }
     }
+  } else if (kind === 'wildflower') {
+    // Alpha-cutout cluster of olive-sage stems topped with painterly twilight wildflowers
+    const stemCols = ['#2c3d25', '#3e5230', '#52663b', '#657546'];
+    const petalSets: Array<[string, string]> = [
+      ['#d6b65c', '#8a5d1c'], // muted butter-gold
+      ['#d8ceb6', '#c29b48'], // aged ivory daisy
+      ['#8f7cb0', '#d9c27e'], // twilight lavender
+      ['#c27d5a', '#6e3d24']  // warm dusk coral
+    ];
+    // Low base grass blades grounding the flower cluster
+    for (let i = 0; i < 18; i++) {
+      const bx = size * (0.18 + rng() * 0.64);
+      const len = size * (0.22 + rng() * 0.26);
+      const sway = (rng() - 0.5) * size * 0.22;
+      ctx.strokeStyle = stemCols[i % stemCols.length];
+      ctx.lineWidth = 8 + rng() * 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx, size);
+      ctx.quadraticCurveTo(bx + sway * 0.45, size - len * 0.55, bx + sway, size - len);
+      ctx.stroke();
+    }
+    // Tall slender flower stems & painterly blossoms
+    const bloomCount = 11;
+    for (let i = 0; i < bloomCount; i++) {
+      const bx = size * (0.18 + (i / (bloomCount - 1)) * 0.64 + (rng() - 0.5) * 0.08);
+      const topY = size * (0.16 + rng() * 0.36);
+      const sway = (rng() - 0.5) * size * 0.24;
+      const tipX = Math.max(48, Math.min(size - 48, bx + sway));
+
+      ctx.strokeStyle = stemCols[(i + 1) % stemCols.length];
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx, size);
+      ctx.quadraticCurveTo(bx + sway * 0.4, (size + topY) * 0.5, tipX, topY);
+      ctx.stroke();
+
+      // Small stem leaf
+      const lx = bx + sway * 0.28;
+      const ly = size * 0.66 + (rng() - 0.5) * 32;
+      const side = rng() > 0.5 ? 1 : -1;
+      ctx.fillStyle = '#3e5230';
+      ctx.beginPath();
+      ctx.ellipse(lx + side * 14, ly, 18, 6.5, side * -0.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      const [petalCol, centerCol] = petalSets[i % petalSets.length];
+      const petals = 5 + (i % 2);
+      const pLen = 18 + rng() * 11;
+      const pWid = 9 + rng() * 5;
+      for (let p = 0; p < petals; p++) {
+        const ang = (p / petals) * Math.PI * 2 + rng() * 0.25;
+        ctx.save();
+        ctx.translate(tipX, topY);
+        ctx.rotate(ang);
+        ctx.fillStyle = petalCol;
+        ctx.beginPath();
+        ctx.ellipse(pLen * 0.65, 0, pLen * 0.62, pWid * 0.56, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = centerCol;
+      ctx.beginPath();
+      ctx.arc(tipX, topY, 8 + rng() * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'fern') {
+    // Alpha-cutout woodland fern frond rosette with arching rachis and tapered pinnae leaflets
+    const frondCount = 5;
+    const frondCols = ['#2c3d25', '#3e5230', '#52663b', '#657546'];
+    const baseX = size * 0.5;
+    const baseY = size * 0.98;
+    for (let f = 0; f < frondCount; f++) {
+      const fanT = (f / (frondCount - 1)) * 2 - 1;
+      const len = size * (0.88 - Math.abs(fanT) * 0.16);
+      const bend = fanT * size * 0.36;
+      const endX = baseX + bend;
+      const endY = baseY - len;
+      const ctrlX = baseX + bend * 0.35;
+      const ctrlY = baseY - len * 0.58;
+
+      ctx.strokeStyle = '#334628';
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(baseX, baseY);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+      ctx.stroke();
+
+      const pairs = 15;
+      for (let p = 1; p < pairs; p++) {
+        const t = p / pairs;
+        const px = (1 - t) * (1 - t) * baseX + 2 * (1 - t) * t * ctrlX + t * t * endX;
+        const py = (1 - t) * (1 - t) * baseY + 2 * (1 - t) * t * ctrlY + t * t * endY;
+        const tx = 2 * (1 - t) * (ctrlX - baseX) + 2 * t * (endX - ctrlX);
+        const ty = 2 * (1 - t) * (ctrlY - baseY) + 2 * t * (endY - ctrlY);
+        const tangentAng = Math.atan2(ty, tx);
+        const pLen = (1 - t * 0.72) * 58 * (0.88 + Math.sin(t * Math.PI) * 0.32);
+        const pWid = Math.max(5.5, (1 - t * 0.6) * 14);
+        const col = frondCols[Math.min(frondCols.length - 1, Math.floor(t * 3 + (f % 2) * 0.6))];
+
+        for (const side of [-1, 1]) {
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(tangentAng + side * (1.05 - t * 0.25));
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(pLen * 0.45, -pWid, pLen, 0);
+          ctx.quadraticCurveTo(pLen * 0.45, pWid, 0, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+  } else {
+    // 'grass_cluster': lush alpha-cutout wild tall grass tuft with tapered curved blades
+    const cols = ['#2c3d25', '#3e5230', '#52663b', '#657546', '#7b824d'];
+    const bladeCount = 24;
+    for (let i = 0; i < bladeCount; i++) {
+      const bx = size * (0.14 + (i / (bladeCount - 1)) * 0.72 + (rng() - 0.5) * 0.05);
+      const bh = size * (0.44 + rng() * 0.5);
+      const bend = (rng() - 0.5) * size * 0.34;
+      const bw = 12 + rng() * 14;
+      const colIdx = Math.floor(rng() * cols.length);
+      const tipX = Math.max(18, Math.min(size - 18, bx + bend));
+      const tipY = Math.max(16, size - bh);
+      const midX = bx + bend * 0.36;
+      const midY = size - bh * 0.56;
+
+      const grad = ctx.createLinearGradient(bx, size, tipX, tipY);
+      grad.addColorStop(0, '#23311d');
+      grad.addColorStop(0.45, cols[colIdx]);
+      grad.addColorStop(1, colIdx >= 3 ? '#928c58' : '#657546');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(bx - bw * 0.5, size);
+      ctx.quadraticCurveTo(midX - bw * 0.25, midY, tipX, tipY);
+      ctx.quadraticCurveTo(midX + bw * 0.25, midY, bx + bw * 0.5, size);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1311,7 +1676,9 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     bark: buildBarkSet,
     slate: buildSlateSet,
     runes: buildRunesSet,
-    fabric: buildFabricSet
+    fabric: buildFabricSet,
+    dirt: buildDirtSet,
+    mossy_stone: buildMossyStoneSet
   };
 
   const get = (name: ProceduralTextureName): TextureSet => {
