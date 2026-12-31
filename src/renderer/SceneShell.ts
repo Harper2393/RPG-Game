@@ -139,6 +139,148 @@ const WALK_SPEED = 3.3;
 const SUN_DIR = TWILIGHT_SUN_DIR;
 const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
 
+// ---------------------------------------------------------------------------
+// Silverbrook River / Saltmere Cove water junction
+// ---------------------------------------------------------------------------
+const RIVER_PLANE_WIDTH = 11.5;
+const RIVER_PLANE_DEPTH = 185;
+const RIVER_PLANE_CENTER_Z = -20;
+const RIVER_PLANE_MIN_X = SILVERBROOK_RIVER_X - RIVER_PLANE_WIDTH * 0.5;
+const RIVER_PLANE_MAX_X = SILVERBROOK_RIVER_X + RIVER_PLANE_WIDTH * 0.5;
+const OCEAN_PLANE_WIDTH = 148;
+const OCEAN_PLANE_DEPTH = 42;
+const OCEAN_PLANE_CENTER_Z = 52.5;
+const WATER_GRID_Z_STEP = 0.5;
+
+interface WaterGridRect {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  segmentsX: number;
+}
+
+/**
+ * Build one merged water surface for the Saltmere Cove ocean and the Silverbrook
+ * river. The ocean is split into west/east dense grids around the river channel
+ * and the river grid fills the channel through the ocean's southern apron. All
+ * grids share a common world-Z lattice, so the shared edges are collinear and
+ * continuous; world-space waves keep the ripple phase aligned across the seam.
+ * The result is a single BufferGeometry: no overlapping coplanar water, no
+ * z-fighting seam, and one continuous surface at OCEAN_WATER_Y.
+ *
+ * Coordinates are in the ocean plane's local space (x, y = OCEAN_PLANE_CENTER_Z
+ * - worldZ) before the final -PI/2 rotation, matching the ocean mesh position.
+ */
+function createUnifiedRiverOceanGeometry(): THREE.BufferGeometry {
+  const halfW = OCEAN_PLANE_WIDTH * 0.5;
+  const halfD = OCEAN_PLANE_DEPTH * 0.5;
+  const riverLocalMinY = -halfD; // worldZ = OCEAN_PLANE_MAX_Z (73.5)
+  const riverLocalMaxY =
+    OCEAN_PLANE_CENTER_Z - (RIVER_PLANE_CENTER_Z - RIVER_PLANE_DEPTH * 0.5); // worldZ = -112.5
+  const grids: WaterGridRect[] = [
+    // Ocean west of the river channel
+    { minX: -halfW, maxX: RIVER_PLANE_MIN_X, minY: -halfD, maxY: halfD, segmentsX: 64 },
+    // Ocean east of the river channel
+    { minX: RIVER_PLANE_MAX_X, maxX: halfW, minY: -halfD, maxY: halfD, segmentsX: 16 },
+    // River through the mouth, extended to the ocean's southern apron
+    {
+      minX: RIVER_PLANE_MIN_X,
+      maxX: RIVER_PLANE_MAX_X,
+      minY: riverLocalMinY,
+      maxY: riverLocalMaxY,
+      segmentsX: 32
+    }
+  ];
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let vertexOffset = 0;
+
+  for (const grid of grids) {
+    const segmentsZ = Math.max(1, Math.round((grid.maxY - grid.minY) / WATER_GRID_Z_STEP));
+    const cols = grid.segmentsX + 1;
+    const rows = segmentsZ + 1;
+    for (let j = 0; j < rows; j++) {
+      const y = grid.minY + ((grid.maxY - grid.minY) * j) / segmentsZ;
+      for (let i = 0; i < cols; i++) {
+        const x = grid.minX + ((grid.maxX - grid.minX) * i) / grid.segmentsX;
+        positions.push(x, y, 0);
+        uvs.push(i / grid.segmentsX, j / segmentsZ);
+      }
+    }
+    for (let j = 0; j < segmentsZ; j++) {
+      for (let i = 0; i < grid.segmentsX; i++) {
+        const a = vertexOffset + j * cols + i;
+        const b = a + 1;
+        const c = a + cols;
+        const d = c + 1;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+    vertexOffset += cols * rows;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+const WORLD_SPACE_WAVES_FLAG = 'worldSpaceWaterWaves';
+
+/**
+ * Sample the river/ocean ripples in world space instead of local mesh space.
+ * The merged mesh's grids live in different local ranges, so world-space waves
+ * guarantee the river mouth and the ocean apron share one continuous surface
+ * as they animate.
+ */
+function useWorldSpaceWaterWaves(mesh: WaterMesh): void {
+  const material = mesh.material as THREE.ShaderMaterial;
+  if (material.userData[WORLD_SPACE_WAVES_FLAG]) return;
+  material.vertexShader = material.vertexShader
+    .replace(
+      'float w1 = sin(pos.x * 1.45',
+      'vec4 waterWorldPos0 = modelMatrix * vec4(pos, 1.0);\n    float w1 = sin(waterWorldPos0.x * 1.45'
+    )
+    .replace(/pos\.x/g, 'waterWorldPos0.x')
+    .replace(/pos\.z/g, 'waterWorldPos0.z');
+  material.userData[WORLD_SPACE_WAVES_FLAG] = true;
+  material.needsUpdate = true;
+}
+
+/**
+ * Create the unified river + Saltmere Cove water mesh. The ocean plane has a
+ * channel for the river instead of overlapping it, so the two bodies never
+ * intersect as separate coplanar planes.
+ */
+function createUnifiedRiverOceanWaterMesh(textures: ProceduralTextureLibrary): WaterMesh {
+  const mesh = createWaterMesh({
+    width: OCEAN_PLANE_WIDTH,
+    depth: OCEAN_PLANE_DEPTH,
+    segments: 1,
+    deepColor: '#0e2842',
+    shallowColor: '#1f536e',
+    foamColor: '#6f9fae',
+    sunColor: '#ffbe6b',
+    twilightColor: '#2d2552',
+    fogColor: FOG_COLOR_HEX,
+    fogDensity: FOG_DENSITY,
+    sunDirection: SUN_DIR,
+    normalMap: textures.getWaterNormal(1, 1),
+    isOcean: true
+  });
+  mesh.geometry.dispose();
+  mesh.geometry = createUnifiedRiverOceanGeometry();
+  useWorldSpaceWaterWaves(mesh);
+  return mesh;
+}
+
 export interface SceneInteraction {
   type:
     | 'gathering'
@@ -1071,16 +1213,18 @@ export class SceneShell {
     this.camera.position.copy(initialCam);
     this.camera.lookAt(initialLook);
 
-    // Soft warm painterly Twilight Princess daylight lighting (matte wrap, zero blown highlights)
-    // (Preserves groundColor '#2a2045' & sunLight color '#ffbe6b' contracts checked by twilight_overhaul.test.ts)
-    const hemi = new THREE.HemisphereLight('#dce7f7', '#2a2045', 2.6);
+// Twilight dusk lighting: a low, warm sun with restrained hemisphere/ambient
+    // fill so cobblestone no longer blows out while lanterns stay the warmest,
+    // brightest points in the scene. (Preserves groundColor '#2a2045' and
+    // sunLight color '#ffbe6b' contracts checked by twilight_overhaul.test.ts.)
+    const hemi = new THREE.HemisphereLight('#dce7f7', '#2a2045', 2.2);
     this.scene.add(hemi);
 
-    // Warm golden ambient fill lifting shadowed silhouettes, cows, cobblestone & grass softly
-    const ambientDaylight = new THREE.AmbientLight('#ffe8c4', 0.85);
+    // Warm ambient fill lifting shadowed silhouettes without washing out stone
+    const ambientDaylight = new THREE.AmbientLight('#ffe8c4', 0.55);
     this.scene.add(ambientDaylight);
 
-    this.sunLight = new THREE.DirectionalLight('#ffbe6b', 1.45);
+    this.sunLight = new THREE.DirectionalLight('#ffbe6b', 0.95);
     this.sunLight.position.copy(SUN_DIR).multiplyScalar(32);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -1096,12 +1240,13 @@ export class SceneShell {
     this.scene.add(this.sunLight);
     this.sanitizeCameraPlanes();
 
-    const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.58);
+const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     rimLight.position.set(-16, 12, -10);
     this.scene.add(rimLight);
 
-    // Soft courtyard fill keeping north keep masonry & creatures clearly legible without harsh glare
-    const courtyardFill = new THREE.DirectionalLight('#f2e2c6', 1.0);
+    // Soft courtyard fill keeping north keep masonry & creatures clearly legible
+    // without the harsh sunlit glare
+    const courtyardFill = new THREE.DirectionalLight('#f2e2c6', 1.05);
     courtyardFill.position.set(-12, 14, 14);
     this.scene.add(courtyardFill);
 
@@ -1173,7 +1318,7 @@ export class SceneShell {
         this.renderer.setSize(width, height, false);
         try {
           this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-          this.renderer.toneMappingExposure = 1.05;
+          this.renderer.toneMappingExposure = 0.95;
           this.renderer.shadowMap.enabled = true;
           const rev = Number.parseInt(THREE.REVISION, 10) || 174;
           this.renderer.shadowMap.type =
@@ -2417,8 +2562,10 @@ export class SceneShell {
          // Subtle coastal sand & seabed tinting (Saltmere Cove, pond bed, river bed, East Harbor)
          float southBeach = smoothstep(17.0, 26.5, sp.y + fbmEdge * 1.4) * (1.0 - smoothstep(54.0, 68.0, abs(sp.x)));
          float sandMask = southBeach * (1.0 - wCobble * 0.85);
-         vec3 sandCol = vec3(0.66, 0.57, 0.41) * (0.9 + fbmMid * 0.22);
-         splatCol = mix(splatCol, sandCol, sandMask * 0.85);
+         // Warmer, lower-contrast sand keeps the river-mouth shore from blowing out
+         // to a white edge under the twilight sun.
+         vec3 sandCol = vec3(0.60, 0.51, 0.37) * (0.88 + fbmMid * 0.18);
+         splatCol = mix(splatCol, sandCol, sandMask * 0.82);
          float waterBedMask = 1.0 - smoothstep(-0.45, -0.05, spy);
          vec3 bedCol = mix(vec3(0.11, 0.22, 0.26), vec3(0.26, 0.25, 0.21), smoothstep(-0.85, -0.1, spy));
          splatCol = mix(splatCol, bedCol, waterBedMask * 0.85);
@@ -4714,24 +4861,14 @@ export class SceneShell {
     }
     // Open sky archway between the twin South Gatehouse turrets so the south camera sightline stays completely clear
 
-    // Saltmere Cove moody twilight indigo-teal ocean plane
-    this.oceanWaterMesh = createWaterMesh({
-      width: 148,
-      depth: 42,
-      segments: 56,
-      deepColor: '#0e2842',
-      shallowColor: '#1f5a73',
-      foamColor: '#9db7c4',
-      sunColor: '#ffbe6b',
-      twilightColor: '#2d2552',
-      fogColor: FOG_COLOR_HEX,
-      fogDensity: FOG_DENSITY,
-      sunDirection: SUN_DIR,
-      normalMap: this.textures.getWaterNormal(1, 1),
-      isOcean: true
-    });
-    this.oceanWaterMesh.position.set(0, OCEAN_WATER_Y, 52.5);
+    // Saltmere Cove moody twilight indigo-teal ocean plane. Its geometry has a
+    // channel for the Silverbrook River, and the river + ocean share one merged
+    // water mesh with world-space ripples, so the mouth is a single continuous
+    // surface at OCEAN_WATER_Y with no overlapping coplanar planes or seam.
+    this.oceanWaterMesh = createUnifiedRiverOceanWaterMesh(this.textures);
+    this.oceanWaterMesh.position.set(0, OCEAN_WATER_Y, OCEAN_PLANE_CENTER_Z);
     this.scene.add(this.oceanWaterMesh);
+    this.riverWaterMesh = this.oceanWaterMesh;
 
     const coveSunA = new THREE.PointLight('#ffdca0', 3.4, 38);
     coveSunA.position.set(-10, 8.5, 30);
@@ -5294,24 +5431,11 @@ export class SceneShell {
       applyTwilightShader(fm, { rimStrength: 0.32, shadowStrength: 0.18, celSpecular: 0.06 });
     }
 
-    // 1. Silverbrook River water plane flowing north-south around x ≈ 54
-    this.riverWaterMesh = createWaterMesh({
-      width: 11.5,
-      depth: 185,
-      segments: 40,
-      deepColor: '#0e2842',
-      shallowColor: '#1f536e',
-      foamColor: '#98b4c4',
-      sunColor: '#ffbe6b',
-      twilightColor: '#2d2552',
-      fogColor: FOG_COLOR_HEX,
-      fogDensity: FOG_DENSITY,
-      sunDirection: SUN_DIR,
-      normalMap: this.textures.getWaterNormal(1, 1),
-      isOcean: true
-    });
-    this.riverWaterMesh.position.set(SILVERBROOK_RIVER_X, OCEAN_WATER_Y, -20);
-    this.scene.add(this.riverWaterMesh);
+    // 1. Silverbrook River water plane. The visible surface is part of the
+    // unified river/ocean mesh created with the Saltmere Cove plane (see
+    // createUnifiedRiverOceanWaterMesh): one continuous surface at
+    // OCEAN_WATER_Y, with no overlapping coplanar planes at the harbor mouth.
+    this.riverWaterMesh = this.oceanWaterMesh;
 
     // 2. Two Wooden River Bridges with solid 3D side railings & WalkableDeck registration
     const makeRiverBridge = (
@@ -7851,8 +7975,14 @@ export class SceneShell {
     }
 
     this.waterMesh?.update(dt);
-    this.oceanWaterMesh?.update(dt);
-    this.riverWaterMesh?.update(dt);
+    if (this.oceanWaterMesh !== this.riverWaterMesh) {
+      this.oceanWaterMesh?.update(dt);
+      this.riverWaterMesh?.update(dt);
+    } else {
+      // The river and ocean share one mesh; update it exactly once per frame so
+      // its ripple time does not advance at double speed.
+      this.oceanWaterMesh?.update(dt);
+    }
     this.eastHarborWaterMesh?.update(dt);
     this.fountainWaterMesh?.update(dt);
     this.dawnportFountainWaterMesh?.update(dt);
@@ -8658,7 +8788,7 @@ export class SceneShell {
       r.setSize(width, height, false);
       try {
         r.toneMapping = THREE.ACESFilmicToneMapping;
-        r.toneMappingExposure = 1.05;
+        r.toneMappingExposure = 0.95;
         r.shadowMap.enabled = true;
         const rev = Number.parseInt(THREE.REVISION, 10) || 174;
         r.shadowMap.type = rev >= 182 ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -8711,8 +8841,12 @@ export class SceneShell {
     this.resizeObserver = null;
     this.hitsplatMgr.dispose();
     this.waterMesh?.disposeWater();
-    this.oceanWaterMesh?.disposeWater();
-    this.riverWaterMesh?.disposeWater();
+    if (this.oceanWaterMesh !== this.riverWaterMesh) {
+      this.oceanWaterMesh?.disposeWater();
+      this.riverWaterMesh?.disposeWater();
+    } else {
+      this.oceanWaterMesh?.disposeWater();
+    }
     this.eastHarborWaterMesh?.disposeWater();
     this.fountainWaterMesh?.disposeWater();
     this.dawnportFountainWaterMesh?.disposeWater();
