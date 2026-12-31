@@ -124,7 +124,7 @@ describe('mining ore veins — standardized names and materials', () => {
     const oreGroups = ctx.scene.children.filter(
       (object): object is THREE.Group => object instanceof THREE.Group && Boolean(object.userData.oreVein)
     );
-    expect(oreGroups).toHaveLength(4);
+    expect(oreGroups).toHaveLength(6);
 
     const colorsByType = new Map<OreVeinType, string>();
     for (const group of oreGroups) {
@@ -187,9 +187,7 @@ describe('mining ore veins — world placement restrictions', () => {
     const { ctx, interactions } = fakeContext();
     const manifest = buildEcosystemClusters(ctx);
 
-    // Starter grove Copper/Tin veins sit on Smithy SE cobblestone courtyard and are
-    // filtered by cobblestone keepout; Dawnport quarry (2) + Ironcrag quarry (2) remain.
-    expect(manifest.oreVeins).toHaveLength(4);
+    expect(manifest.oreVeins).toHaveLength(6);
     expect(manifest.oreVeins.filter((vein) => vein.type === 'iron' || vein.type === 'coal')).toHaveLength(2);
     expect(
       manifest.oreVeins
@@ -198,7 +196,7 @@ describe('mining ore veins — world placement restrictions', () => {
     ).toBe(true);
 
     const oreInteractions = interactions.filter((entry) => /_rock$/.test(entry.id ?? ''));
-    expect(oreInteractions).toHaveLength(4);
+    expect(oreInteractions).toHaveLength(6);
     for (const entry of manifest.oreVeins) {
       const def = ORE_VEIN_DEFS[entry.type];
       expect(entry.color).toBe(def.color);

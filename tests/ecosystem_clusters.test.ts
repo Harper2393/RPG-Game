@@ -152,23 +152,13 @@ describe('Phase 2 ecosystem clusters — data & placement', () => {
     const manifest = buildEcosystemClusters(ctx);
 
     expect(manifest.zones).toHaveLength(ECOSYSTEM_ZONES.length);
-    // Starter grove Copper/Tin veins sit on Smithy SE cobblestone courtyard and are
-    // filtered by cobblestone keepout; Dawnport quarry (2) + Ironcrag quarry (2) remain.
-    expect(manifest.oreVeins).toHaveLength(4);
+    expect(manifest.oreVeins).toHaveLength(6);
     expect(manifest.trees.length).toBe(ECOSYSTEM_ZONES.reduce((sum, zone) => sum + zone.trees.length, 0));
     expect(manifest.boulders.length).toBe(ECOSYSTEM_ZONES.reduce((sum, zone) => sum + zone.boulders.length, 0));
 
     const starter = manifest.zones.find((zone) => zone.id === 'oakhaven_starter_grove')!;
     expect(starter.oreVeinCount).toBe(2);
     expect(starter.treeCount).toBeGreaterThanOrEqual(8);
-    expect(starter.boulderCount).toBe(0);
-
-    // Starter grove Copper/Tin veins sit on Smithy SE cobblestone courtyard and are
-    // filtered by cobblestone keepout — none appear in the manifest.
-    const starterManifestVeins = manifest.oreVeins.filter(
-      (v) => v.zoneId === 'oakhaven_starter_grove'
-    );
-    expect(starterManifestVeins).toHaveLength(0);
     expect(starter.boulderCount).toBe(0);
 
     const quarryManifest = manifest.zones.find((zone) => zone.id === 'dawnport_coastal_quarry')!;
@@ -184,7 +174,7 @@ describe('Phase 2 ecosystem clusters — data & placement', () => {
 
     // Every ore vein is registered through the gathering interaction path.
     const oreInteractions = interactions.filter((entry) => /_rock$/.test(entry.id ?? ''));
-    expect(oreInteractions.length).toBeGreaterThanOrEqual(4);
+    expect(oreInteractions.length).toBeGreaterThanOrEqual(6);
     for (const type of ORE_VEIN_TYPES) {
       expect(oreInteractions.some((entry) => entry.id === `${type}_rock`)).toBe(true);
     }
@@ -227,16 +217,27 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     const isBoxOre = (c: (typeof colliders)[number]) =>
       (c.tag === 'ore_rock' || c.tag === 'ore') && c.kind === 'box';
 
-    // Starter Copper/Tin veins sit on Smithy SE cobblestone courtyard and are
-    // filtered by cobblestone keepout — they must NOT appear as colliders.
+    // Starter Copper/Tin replace the removed Iron/Coal at the deeper alcove.
     const starterCopper = colliders.find(
       (c) => c.tag === 'ore_rock' && c.kind === 'box' && c.id === 'oakhaven_starter_grove_copper_rock'
     );
     const starterTin = colliders.find(
       (c) => c.tag === 'ore_rock' && c.kind === 'box' && c.id === 'oakhaven_starter_grove_tin_rock'
     );
-    expect(starterCopper).toBeUndefined();
-    expect(starterTin).toBeUndefined();
+    expect(starterCopper).toBeDefined();
+    expect(starterTin).toBeDefined();
+    if (starterCopper?.kind === 'box') {
+      expect(starterCopper.cx).toBeCloseTo(16.2);
+      expect(starterCopper.cz).toBeCloseTo(9.6);
+      expect(starterCopper.halfW).toBeCloseTo(1.05);
+      expect(starterCopper.halfD).toBeCloseTo(1.05);
+    }
+    if (starterTin?.kind === 'box') {
+      expect(starterTin.cx).toBeCloseTo(18.2);
+      expect(starterTin.cz).toBeCloseTo(11.8);
+      expect(starterTin.halfW).toBeCloseTo(1.05);
+      expect(starterTin.halfD).toBeCloseTo(1.05);
+    }
 
     // Dawnport crag is Copper/Tin only; Iron/Coal live in the Ironcrag quarry.
     const expectedQuarry: Array<{ type: 'copper' | 'tin' | 'iron' | 'coal'; x: number; z: number }> = [
@@ -283,7 +284,7 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
         id.startsWith('ironcrag_iron_coal_quarry_')
       );
     });
-    expect(newOreBoxes).toHaveLength(4);
+    expect(newOreBoxes).toHaveLength(6);
     for (let i = 0; i < newOreBoxes.length; i++) {
       for (let j = i + 1; j < newOreBoxes.length; j++) {
         const a = newOreBoxes[i];
@@ -366,10 +367,10 @@ describe('Phase 2 ecosystem clusters — SceneShell wiring', () => {
     if (!navGrid) return;
     const colliders = shell.getColliders();
 
-    // Starter grove veins sit on cobblestone and are filtered, so they don't block NavGrid.
-    // Dawnport quarry + Ironcrag quarry veins do block navigation.
-    expect(navGrid.isWalkable(16.2, 9.6)).toBe(true);
-    expect(navGrid.isWalkable(18.2, 11.8)).toBe(true);
+    // If the grid had been baked before the ecosystem clusters, these ore
+    // centres would still read as walkable. The explicit rebake blocks them.
+    expect(navGrid.isWalkable(16.2, 9.6)).toBe(false);
+    expect(navGrid.isWalkable(18.2, 11.8)).toBe(false);
     expect(navGrid.isWalkable(149.5, 53.5)).toBe(false);
     expect(navGrid.isWalkable(-3.5, -66.0)).toBe(false);
     expect(navGrid.isWalkable(3.5, -66.0)).toBe(false);

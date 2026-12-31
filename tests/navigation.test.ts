@@ -102,17 +102,17 @@ describe('Navigation: A* pathfinding & anti-spin steering', () => {
     expect(crossedSmithy).toBe(true);
   });
 
-  it('A* routes around a ridge pine in open terrain', () => {
-    // Ridge pine at (24.6, -11.5). Walk from south of it to north of it on the
-    // same x line so the direct path cuts through the tree.
+  it('A* routes around an outdoor tree in open terrain', () => {
+    // Relocated Starter Willow at (25.0, 16.5). Walk from north of it to south
+    // of it on the same x line so the direct path cuts through the tree.
     const tree = shell
       .getColliders()
-      .find((c) => c.kind === 'circle' && c.tag === 'tree' && Math.abs(c.x - 24.6) < 0.6 && Math.abs(c.z + 11.5) < 0.6);
-    expect(tree).not.toBeNull();
+      .find((c) => c.kind === 'circle' && c.tag === 'tree' && Math.abs(c.x - 25.0) < 0.6 && Math.abs(c.z - 16.5) < 0.6);
+    expect(tree).toBeDefined();
     const treeCol = tree as Extract<WorldCollider, { kind: 'circle' }>;
 
-    shell.setPlayerPosition(24.6, -13.0);
-    shell.moveToPosition(24.6, -10.0);
+    shell.setPlayerPosition(25.0, 13.8);
+    shell.moveToPosition(25.0, 19.2);
 
     let crossedTree = false;
     let minTreeClearance = Infinity;
@@ -125,7 +125,7 @@ describe('Navigation: A* pathfinding & anti-spin steering', () => {
 
     // Never stepped inside the tree collider.
     expect(minTreeClearance).toBeGreaterThanOrEqual(treeCol.radius + ACTOR_RADIUS - 0.05);
-    // Got to the north side of the tree (went around it).
+    // Got to the south side of the tree (went around it).
     expect(crossedTree).toBe(true);
   });
 
@@ -167,6 +167,10 @@ describe('Navigation: A* pathfinding & anti-spin steering', () => {
     m.aiState = 'idle';
     m.curX = 14.0;
     m.curZ = -17.5;
+    m.homeX = 14.0;
+    m.homeZ = -17.5;
+    m.navPath = null;
+    m.idleSettleTimer = 0;
     m.leashRadius = 999;
     const wall = northWallSegment();
 

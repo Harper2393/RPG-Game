@@ -69,6 +69,7 @@ import {
   CAMP_MONSTER_SPAWNS,
   createOreVeinMaterial,
   getOreVeinDef,
+  isOnPavedRoadOrBridge,
   rebakeNavigationGrid,
   type OreVeinType
 } from '../world/ecosystemClusters';
@@ -95,7 +96,8 @@ import {
   createCastleTower,
   createCurtainWallSegment,
   createMarketStall,
-  createTimberFramedBuilding
+  createTimberFramedBuilding,
+  type MarketStallDisplayKind
 } from '../world/fantasyArchitecture';
 
 export const DEFAULT_STAGE_WIDTH = 844;
@@ -797,9 +799,17 @@ export interface WorldMonsterSpawnDef {
  * use a much larger wander radius so they are never stuck in narrow corners.
  */
 export const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
-  // Oakhaven Keep Training Yard / Pasture & Immediate Gates (non-aggressive Lv 1-3)
-  // Livestock (chickens/cows) belong strictly in the outside Rural Farmstead pens;
-  // none spawn inside the keep courtyard or training yard.
+  // Oakhaven Rural Farmstead fenced pens (relocated out of Oakhaven Keep courtyard/training yard)
+  { spawnId: 'chicken_1', enemyId: 'chicken', x: -46.2, z: 5.5, radius: 4.0, speed: 0.72, phase: 0.2 },
+  { spawnId: 'chicken_2', enemyId: 'chicken', x: -42.0, z: 5.4, radius: 4.0, speed: 0.78, phase: 1.5 },
+  { spawnId: 'chicken_3', enemyId: 'chicken', x: -37.8, z: 5.5, radius: 4.0, speed: 0.74, phase: 2.9 },
+  { spawnId: 'chicken_4', enemyId: 'chicken', x: -46.2, z: 11.4, radius: 4.0, speed: 0.8, phase: 4.1 },
+  { spawnId: 'chicken_5', enemyId: 'chicken', x: -42.0, z: 11.8, radius: 4.0, speed: 0.76, phase: 0.8 },
+  { spawnId: 'chicken_6', enemyId: 'chicken', x: -37.8, z: 11.4, radius: 4.0, speed: 0.73, phase: 3.4 },
+  { spawnId: 'cow_1', enemyId: 'meadow_cow', x: -46.0, z: -10.2, radius: 4.0, speed: 0.42, phase: 0.6 },
+  { spawnId: 'cow_2', enemyId: 'meadow_cow', x: -38.0, z: -10.4, radius: 4.0, speed: 0.38, phase: 2.2 },
+  { spawnId: 'cow_3', enemyId: 'meadow_cow', x: -45.8, z: -3.2, radius: 4.0, speed: 0.4, phase: 3.7 },
+  { spawnId: 'cow_4', enemyId: 'meadow_cow', x: -38.2, z: -3.2, radius: 4.0, speed: 0.41, phase: 1.3 },
   // Field rats / giant rats: open ground outside the keep, clear of walls & fence.
   { spawnId: 'rat_1', enemyId: 'field_rat', x: 18.0, z: -24.0, radius: 5.0, speed: 0.88, phase: 0.4 },
   { spawnId: 'rat_2', enemyId: 'field_rat', x: 30.0, z: 7.0, radius: 5.0, speed: 0.85, phase: 2.0 },
@@ -3128,7 +3138,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
          dCobble = min(dCobble, tpSdBox(sp, vec2(0.0, 0.0), vec2(21.6, 2.25)));
          dCobble = min(dCobble, tpSdBox(sp, vec2(-13.5, -7.8), vec2(6.45, 5.7)));
          dCobble = min(dCobble, tpSdBox(sp, vec2(13.6, -7.8), vec2(6.05, 5.7)));
-         dCobble = min(dCobble, tpSdBox(sp, vec2(13.8, 7.6), vec2(6.25, 5.25)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(11.2, 7.6), vec2(3.65, 5.25)));
          dCobble = min(dCobble, tpSdCircle(sp, vec2(102.0, 6.0), 11.2));
          dCobble = min(dCobble, tpSdBox(sp, vec2(102.0, 6.0), vec2(6.0, 72.0)));
          dCobble = min(dCobble, tpSdBox(sp, vec2(112.0, 6.0), vec2(48.0, 6.0)));
@@ -3164,8 +3174,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
          float dWallN = max(abs(sp.y + 16.0) - 1.75, abs(sp.x) - 22.8);
          float dWallS = max(abs(sp.y - 15.0) - 1.75, abs(sp.x) - 22.8);
          float dWallWE = max(abs(abs(sp.x) - 21.5) - 1.75, max(-17.0 - sp.y, sp.y - 16.0));
-         float dArchDawn = max(abs(sp.x - 82.0) - 2.0, abs(sp.y - 6.0) - 6.2);
-         float dMoss = min(min(dNorthRoad, dSanc), min(min(dWallN, dWallS), min(dWallWE, dArchDawn)));
+         float dMoss = min(min(dNorthRoad, dSanc), min(min(dWallN, dWallS), dWallWE));
          float wMoss = 1.0 - smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.mossFeather[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.mossFeather[1].toFixed(2)}, dMoss + fbmEdge * ${TERRAIN_SPLAT_BLEND_CONFIG.mossFbmWeight.toFixed(2)});
          float rockSlope = smoothstep(0.75, 2.55, spy + (fbmMid - 0.5) * 0.75);
          wMoss = clamp(max(wMoss, rockSlope), 0.0, 1.0);
@@ -4214,6 +4223,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       return mat;
     };
     const pineClusterMat = makeClusterFoliageMat('#2c4028', 0.032, 1.25);
+    const oakClusterMat = makeClusterFoliageMat('#3e5430', 0.038, 1.4);
+    const willowClusterMat = makeClusterFoliageMat('#4f663b', 0.045, 1.65);
     const yewClusterMat = makeClusterFoliageMat('#253924', 0.028, 1.2);
     const mapleClusterMat = makeClusterFoliageMat('#9e4c2a', 0.04, 1.5);
 
@@ -4818,6 +4829,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       name: string,
       tierCount = 5
     ) => {
+      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
       const isMaple = mat === mapleLeafMat;
       const isYew = mat === yewMat;
       const treeGroup = createSculptedTree({
@@ -4843,9 +4855,48 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       this.scene.add(treeGroup);
     };
 
-    // Southwest Grove surrounding the relocated mill pond (-13.2, 7.6)
-    // Courtyard trees removed: no trees spawn inside the Oakhaven Keep courtyard
-    // or training yard; livestock and trees belong outside in the Rural Farmstead.
+    const makeOak = (x: number, z: number, scale: number, nodeId: string, name: string) => {
+      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      const treeGroup = createSculptedTree({
+        kind: 'oak',
+        scale,
+        seed: x - z,
+        barkMat,
+        foliageMat: oakClusterMat
+      });
+      const ty = getTerrainHeight(x, z);
+      treeGroup.position.set(x, ty, z);
+      this.treeAnchorPositions.push([x, z, scale]);
+      this.addRadialAoDisc(x, z, Math.max(1.1, 1.65 * scale), Math.max(1.1, 1.65 * scale), ty, 0.5);
+      addTreeHitCyl(treeGroup, 0.95 * scale, 3.2 * scale);
+      this.scene.add(treeGroup);
+      this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
+    };
+
+    const makeWillow = (x: number, z: number, scale: number, nodeId: string, name: string) => {
+      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      const treeGroup = createSculptedTree({
+        kind: 'willow',
+        scale,
+        seed: z * 0.91 + x * 0.27,
+        barkMat,
+        foliageMat: willowMat,
+        crownFoliageMat: willowClusterMat
+      });
+      const ty = getTerrainHeight(x, z);
+      treeGroup.position.set(x, ty, z);
+      this.treeAnchorPositions.push([x, z, scale]);
+      this.addRadialAoDisc(x, z, Math.max(1.1, 1.55 * scale), Math.max(1.1, 1.55 * scale), ty, 0.48);
+      addTreeHitCyl(treeGroup, 0.95 * scale, 3.0 * scale);
+      this.scene.add(treeGroup);
+      this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
+    };
+
+    // Woodcutting nodes relocated strictly outside Oakhaven Keep walls (zero trees inside courtyard or training yard)
+    makeAlphaConifer(-28.0, 14.5, 1.05, pineMat, 'normal_tree', 'Oakhaven Pine', 5);
+    makeOak(34.5, -19.5, 1.05, 'oak_tree', 'Oak Tree');
+    makeWillow(29.5, 16.5, 1.0, 'willow_tree', 'Willow Tree');
+    makeAlphaConifer(36.5, -17.0, 1.15, yewMat, 'yew_tree', 'Ancient Yew', 5);
 
     // Scenic outer flank conifers well outside the enlarged keep walls
     const ridgePines: [number, number, number][] = [
@@ -4936,6 +4987,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
     // 6. Quarry Mining Outcrops (sculpted noise-displaced boulders + crystalline ore veins)
     const makeOreRock = (x: number, z: number, type: OreVeinType, name: string) => {
+      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
       const def = getOreVeinDef(type);
       const rockGroup = new THREE.Group();
       rockGroup.position.set(x, getTerrainHeight(x, z), z);
@@ -5343,7 +5395,14 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     applyTwilightShader(clothBlue, { rimStrength: 0.26, shadowStrength: 0.18, celSpecular: 0.04 });
     applyTwilightShader(clothGreen, { rimStrength: 0.26, shadowStrength: 0.18, celSpecular: 0.04 });
 
-    const buildMarketStall = (x: number, z: number, rotY: number, stripeMat: THREE.Material, colId?: string, stallType?: 'armory' | 'provisions' | 'apothecary' | 'ranged' | 'magic' | 'general' | 'bakery'): THREE.Group => {
+    const buildMarketStall = (
+      x: number,
+      z: number,
+      rotY: number,
+      stripeMat: THREE.Material,
+      displayKind: MarketStallDisplayKind,
+      colId?: string
+    ): THREE.Group => {
       const sy = getTerrainHeight(x, z);
       const sg = createMarketStall({
         width: 2.35,
@@ -5358,7 +5417,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         hasDisplayCrates: true,
         hasSideDrape: true,
         hasLanternHook: true,
-        stallType
+        displayKind
       });
       sg.position.set(x, sy, z);
       sg.rotation.y = rotY;
@@ -5370,7 +5429,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       return sg;
     };
 
-    const stallGroup = buildMarketStall(-12.0, -8.0, 0.0, clothRed, 'oakhaven_general', 'general');
+    const stallGroup = buildMarketStall(-12.0, -8.0, 0.0, clothRed, 'general', 'oakhaven_general');
     addCrate(-9.6, -10.9, 0.85, 0.35);
     addBarrel(-9.6, -10.1);
     this.registerInteractive(stallGroup, {
@@ -5378,9 +5437,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       id: 'oakhaven_general',
       name: 'Oakhaven General Supply'
     });
-    // Additional decorative market stalls framing NW square (Provisions & Rune/Potion)
-    buildMarketStall(-16.0, -8.0, Math.PI * 0.5, clothGreen, 'market_bakery', 'bakery');
-    buildMarketStall(-8.0, -8.0, -0.25, clothBlue, 'market_potions', 'apothecary');
+    // Additional decorative market stalls framing NW square (Provisions & Apothecary)
+    buildMarketStall(-16.0, -8.0, Math.PI * 0.5, clothGreen, 'provisions', 'market_bakery');
+    buildMarketStall(-8.0, -8.0, -0.25, clothBlue, 'apothecary', 'market_potions');
 
     // 11. All 6 Articulated NPCs with Quest Markers (spaced cleanly in their home districts)
     const npcSpecs: Array<{
@@ -6022,6 +6081,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     // 12+ Ironcrag Ridge mining rock outcrops (Copper/Tin only). Iron/Coal are
     // exclusively in the Ironcrag Ridge rocky quarry outside Dawnport.
     const makeNorthOreNode = (x: number, z: number, type: OreVeinType, name: string) => {
+      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
       const def = getOreVeinDef(type);
       const node = createOreBoulder({
         type,
@@ -6286,6 +6346,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       label: string,
       kind: keyof typeof foliageMats
     ) => {
+      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
       const y = getTerrainHeight(x, z);
       const grp = createSculptedTree({
         kind,
@@ -6308,14 +6369,15 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     addEastTree(40.0, 4.0, 'willow_tree', 'Riverbank Willow', 'willow');
     addEastTree(47.0, -14.8, 'willow_tree', 'Silverbrook Willow', 'willow');
     addEastTree(63.2, -10.5, 'maple_tree', 'Crimson Maple', 'maple');
-    addEastTree(66.5, 19.5, 'maple_tree', 'Valley Maple', 'maple');
-    addEastTree(74.0, -13.0, 'yew_tree', 'Elder Yew', 'yew');
+    addEastTree(61.5, 20.5, 'maple_tree', 'Valley Maple', 'maple');
+    addEastTree(59.5, -18.5, 'yew_tree', 'Elder Yew', 'yew');
     addEastTree(39.5, -15.5, 'magic_tree', 'Magic Tree', 'magic');
-    addEastTree(72.0, -2.5, 'magic_tree', 'Magic Tree', 'magic');
+    // Blue magic_tree at (72.0, -2.5) removed from Dawnport's West Avenue / plaza approach.
 
     // 5. Silverbrook Valley Mining Outcrops (Copper/Tin only). Iron/Coal are
     // exclusively in the Ironcrag Ridge rocky quarry outside Dawnport.
     const addEastRock = (x: number, z: number, type: OreVeinType, label: string) => {
+      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
       const def = getOreVeinDef(type);
       const y = getTerrainHeight(x, z);
       const grp = createOreBoulder({
@@ -6332,10 +6394,10 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     };
 
     addEastRock(35.0, -9.2, 'copper', 'Copper Vein');
-    addEastRock(41.8, 13.5, 'tin', 'Tin Vein');
+    addEastRock(41.8, 11.2, 'tin', 'Tin Vein');
     addEastRock(62.8, 11.2, 'tin', 'Tin Vein');
-    addEastRock(75.5, 11.0, 'copper', 'Copper Vein');
-    addEastRock(68.2, -16.8, 'copper', 'Copper Vein');
+    addEastRock(77.5, 16.5, 'copper', 'Copper Vein');
+    addEastRock(62.5, -19.5, 'copper', 'Copper Vein');
 
     // Mossy Wayfarer Ruins in Silverbrook Valley
     for (const [rx, rz] of [
@@ -6375,29 +6437,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     //    with the 2x expansion builder extending the footprint to x [44, 160], z [-64, 76])
     const townY = getTerrainHeight(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z);
 
-    // West Stone & Timber Town Archway at x = 82, z = 6
-    const dawnportWestArch = createArchedGateway({
-      openingWidth: 5.8,
-      openingHeight: 5.2,
-      depth: 1.65,
-      stoneMat,
-      darkStoneMat,
-      woodMat: timberMat,
-      darkWoodMat: railWoodMat,
-      ironMat: darkMetalMat,
-      archStyle: 'rounded',
-      hasSidePilasters: true,
-      hasParapetCrest: true,
-      hasOpenGateDoors: true,
-      bannerColor: '#2b6ca3'
-    });
-    dawnportWestArch.position.set(82.0, townY, DAWNPORT_CENTER_Z);
-    dawnportWestArch.rotation.y = Math.PI * 0.5;
-    this.scene.add(dawnportWestArch);
-    for (const sz of [-1, 1]) {
-      this.addRadialAoDisc(82.0, DAWNPORT_CENTER_Z + sz * 3.8, 1.55, 1.55, townY, 0.5);
-      this.worldCollision.addBox(82.0, DAWNPORT_CENTER_Z + sz * 3.8, 0.9, 0.9, 'keep_wall', 0, `dawnport_arch_${sz < 0 ? 'n' : 's'}`);
-    }
+    // Standalone Dawnport west archway at (82, 6) removed so the King's Road avenue stays clear and unobstructed.
 
     // Dawnport cobblestone plaza & streets are blended organically via terrain splat shader (no box/cylinder overlays!)
     const compassRing = castShadowMesh(new THREE.Mesh(new THREE.RingGeometry(2.7, 3.6, 20), darkStoneMat));
@@ -6558,7 +6598,14 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.worldCollision.addCircle(lhX, lhZ, 2.55, 'building', 'dawnport_lighthouse');
 
     // Bank Booth & Market Stalls (Chandlery & Armory shops)
-    const addMarketStall = (x: number, z: number, shopId: string, name: string, canopyColor: string, stallType?: 'armory' | 'provisions' | 'apothecary' | 'ranged' | 'magic' | 'general' | 'bakery') => {
+    const addMarketStall = (
+      x: number,
+      z: number,
+      shopId: string,
+      name: string,
+      canopyColor: string,
+      displayKind: MarketStallDisplayKind
+    ) => {
       const grp = createMarketStall({
         width: 2.8,
         depth: 1.4,
@@ -6572,7 +6619,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         hasDisplayCrates: true,
         hasSideDrape: true,
         hasLanternHook: true,
-        stallType
+        displayKind
       });
       grp.position.set(x, townY, z);
       this.addFoundationAoSkirt(x, z, 3.8, 2.4, townY, 0, 0.46);
