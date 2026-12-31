@@ -34,10 +34,17 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       },
       {
         stepIndex: 2,
-        title: 'Granary Pests',
-        description: 'Something gnaws at the granary stores beneath the keep. Clear the cellar of the field rats and report back.',
+        title: 'Cellar Infestation & Provisions',
+        description:
+          'The keep cellar stores beneath Oakhaven have been overrun by giant rats. Clear the pests and salvage preserved rations from the storage shelves before reporting back to Elara.',
         objectives: [
-          { kind: 'kill', enemyId: 'field_rat', count: 2, label: 'Defeat field rats' }
+          { kind: 'kill', enemyId: 'field_rat', count: 2, label: 'Defeat giant rats in the cellar' },
+          {
+            kind: 'items',
+            items: [{ itemId: 'cellar_provisions', quantity: 1 }],
+            consumeOnComplete: true,
+            label: 'Salvage cellar provisions'
+          }
         ],
         completeOnNpcId: 'elara'
       }
@@ -491,15 +498,19 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'turnin_hearth_rats',
-            label: 'The granary cellar is clear of pests.',
+            label: 'The cellar is cleared of pests and provisions are secured.',
             nextNodeId: 'elara_complete',
             condition: {
               questId: 'hearth_of_oakhaven',
               status: 'in_progress',
               stepIndex: 2,
-              requiresKills: { enemyId: 'field_rat', count: 2 }
+              requiresKills: { enemyId: 'field_rat', count: 2 },
+              requiresItems: [{ itemId: 'cellar_provisions', quantity: 1 }]
             },
-            effect: { completeQuestId: 'hearth_of_oakhaven' }
+            effect: {
+              completeQuestId: 'hearth_of_oakhaven',
+              deliverItems: [{ itemId: 'cellar_provisions', quantity: 1 }]
+            }
           },
           {
             id: 'remind_hearth_rats',
@@ -549,7 +560,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       elara_rats: {
         id: 'elara_rats',
         speaker: 'Elara',
-        text: 'Thank you for the provisions! One last trouble gnaws at the granary cellar. Clear it of field rats and tell me it is done.',
+        text: 'The cellar trapdoor in the keep kitchen leads down to the old granary. Giant rats have broken into the provisions! Take them down and bring back whatever rations haven\'t been spoiled.',
         choices: [{ id: 'close_rats', label: "I'll clear the cellar.", close: true }]
       },
       elara_complete: {
