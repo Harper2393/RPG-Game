@@ -65,6 +65,14 @@ import {
   createSculptedFountain,
   createSculptedTree
 } from '../world/fantasyAssets';
+import {
+  createArchedGateway,
+  createBlacksmithForge,
+  createCastleTower,
+  createCurtainWallSegment,
+  createMarketStall,
+  createTimberFramedBuilding
+} from '../world/fantasyArchitecture';
 
 export const DEFAULT_STAGE_WIDTH = 844;
 export const DEFAULT_STAGE_HEIGHT = 390;
@@ -1428,29 +1436,6 @@ export class SceneShell {
         0.1 * Math.cos(y * 3.8 + x * 1.9 + seed);
       pos.setXYZ(i, x * n, y * n, z * n);
     }
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  private createGothicButtressGeo(width: number, height: number, depth: number): THREE.ExtrudeGeometry {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 0);
-    shape.lineTo(depth, 0);
-    shape.lineTo(depth, height * 0.34);
-    shape.lineTo(depth * 0.68, height * 0.44);
-    shape.lineTo(depth * 0.62, height * 0.72);
-    shape.lineTo(depth * 0.36, height * 0.82);
-    shape.lineTo(depth * 0.3, height);
-    shape.lineTo(0, height);
-    shape.closePath();
-    const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: width,
-      bevelEnabled: true,
-      bevelSegments: 2,
-      bevelSize: 0.03,
-      bevelThickness: 0.03
-    });
-    geo.translate(0, 0, -width / 2);
     geo.computeVertexNormals();
     return geo;
   }
@@ -3453,27 +3438,52 @@ export class SceneShell {
 
     // 2. Enlarged Oakhaven Keep Stone Curtain Walls (43 x 31 units, ~1,333 sq u)
     const northWallSegW = KEEP_HALF_X - GATE_ARCH_HALF_W; // 18.3u each side
-    const leftBackWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(northWallSegW, 4.4, 1.5), darkStoneMat));
-    leftBackWall.position.set(-(GATE_ARCH_HALF_W + northWallSegW * 0.5), 2.1, NORTH_WALL_Z);
-    const rightBackWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(northWallSegW, 4.4, 1.5), darkStoneMat));
-    rightBackWall.position.set(GATE_ARCH_HALF_W + northWallSegW * 0.5, 2.1, NORTH_WALL_Z);
+    const leftBackX = -(GATE_ARCH_HALF_W + northWallSegW * 0.5);
+    const rightBackX = GATE_ARCH_HALF_W + northWallSegW * 0.5;
+    const leftBackWall = createCurtainWallSegment({
+      length: northWallSegW,
+      height: 4.4,
+      thickness: 1.5,
+      axis: 'x',
+      stoneMat,
+      darkStoneMat,
+      buttressSpacing: 6.1,
+      merlonSpacing: 2.6,
+      buttressSide: 'both'
+    });
+    leftBackWall.position.set(leftBackX, 0, NORTH_WALL_Z);
+    const rightBackWall = createCurtainWallSegment({
+      length: northWallSegW,
+      height: 4.4,
+      thickness: 1.5,
+      axis: 'x',
+      stoneMat,
+      darkStoneMat,
+      buttressSpacing: 6.1,
+      merlonSpacing: 2.6,
+      buttressSide: 'both'
+    });
+    rightBackWall.position.set(rightBackX, 0, NORTH_WALL_Z);
     this.scene.add(leftBackWall, rightBackWall);
-    this.addFoundationAoSkirt(leftBackWall.position.x, NORTH_WALL_Z, northWallSegW + 1.4, 3.6, 0, 0, 0.5);
-    this.addFoundationAoSkirt(rightBackWall.position.x, NORTH_WALL_Z, northWallSegW + 1.4, 3.6, 0, 0, 0.5);
-    this.worldCollision.addBox(leftBackWall.position.x, NORTH_WALL_Z, northWallSegW * 0.5, 0.85, 'keep_wall', 0, 'north_wall_w');
-    this.worldCollision.addBox(rightBackWall.position.x, NORTH_WALL_Z, northWallSegW * 0.5, 0.85, 'keep_wall', 0, 'north_wall_e');
-
-    for (let x = -KEEP_HALF_X + 1.4; x <= KEEP_HALF_X - 1.4; x += 2.6) {
-      if (Math.abs(x) < GATE_ARCH_HALF_W + 0.6) continue;
-      const merlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.95, 1.65), stoneMat));
-      merlon.position.set(x, 4.65, NORTH_WALL_Z);
-      this.scene.add(merlon);
-    }
+    this.addFoundationAoSkirt(leftBackX, NORTH_WALL_Z, northWallSegW + 1.4, 3.6, 0, 0, 0.5);
+    this.addFoundationAoSkirt(rightBackX, NORTH_WALL_Z, northWallSegW + 1.4, 3.6, 0, 0, 0.5);
+    this.worldCollision.addBox(leftBackX, NORTH_WALL_Z, northWallSegW * 0.5, 0.85, 'keep_wall', 0, 'north_wall_w');
+    this.worldCollision.addBox(rightBackX, NORTH_WALL_Z, northWallSegW * 0.5, 0.85, 'keep_wall', 0, 'north_wall_e');
 
     const sideWallLen = SOUTH_WALL_Z - NORTH_WALL_Z; // 31.0u
     const sideWallMidZ = (SOUTH_WALL_Z + NORTH_WALL_Z) * 0.5;
-    const leftWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, sideWallLen), sideWallStoneMat));
-    leftWall.position.set(-KEEP_HALF_X, 1.85, sideWallMidZ);
+    const leftWall = createCurtainWallSegment({
+      length: sideWallLen,
+      height: 3.8,
+      thickness: 1.5,
+      axis: 'z',
+      stoneMat,
+      darkStoneMat: sideWallStoneMat,
+      buttressSpacing: 6.2,
+      merlonSpacing: 2.8,
+      buttressSide: 'both'
+    });
+    leftWall.position.set(-KEEP_HALF_X, 0, sideWallMidZ);
     this.scene.add(leftWall);
     this.addFoundationAoSkirt(-KEEP_HALF_X, sideWallMidZ, 3.6, sideWallLen + 1.2, 0, 0, 0.5);
     this.worldCollision.addBox(-KEEP_HALF_X, sideWallMidZ, 0.85, sideWallLen * 0.5, 'keep_wall', 0, 'west_wall');
@@ -3481,49 +3491,88 @@ export class SceneShell {
     // East wall split open at z = 0 for the Silverbrook Valley Trade Gatehouse Arch
     const eastSegNLen = -EAST_ARCH_HALF_W - NORTH_WALL_Z; // 12.8u
     const eastSegNMidZ = NORTH_WALL_Z + eastSegNLen * 0.5;
-    const eastWallN = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, eastSegNLen), sideWallStoneMat));
-    eastWallN.position.set(KEEP_HALF_X, 1.85, eastSegNMidZ);
+    const eastWallN = createCurtainWallSegment({
+      length: eastSegNLen,
+      height: 3.8,
+      thickness: 1.5,
+      axis: 'z',
+      stoneMat,
+      darkStoneMat: sideWallStoneMat,
+      buttressSpacing: 6.0,
+      merlonSpacing: 2.8,
+      buttressSide: 'both'
+    });
+    eastWallN.position.set(KEEP_HALF_X, 0, eastSegNMidZ);
     const eastSegSLen = SOUTH_WALL_Z - EAST_ARCH_HALF_W; // 11.8u
     const eastSegSMidZ = EAST_ARCH_HALF_W + eastSegSLen * 0.5;
-    const eastWallS = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, eastSegSLen), sideWallStoneMat));
-    eastWallS.position.set(KEEP_HALF_X, 1.85, eastSegSMidZ);
+    const eastWallS = createCurtainWallSegment({
+      length: eastSegSLen,
+      height: 3.8,
+      thickness: 1.5,
+      axis: 'z',
+      stoneMat,
+      darkStoneMat: sideWallStoneMat,
+      buttressSpacing: 5.9,
+      merlonSpacing: 2.8,
+      buttressSide: 'both'
+    });
+    eastWallS.position.set(KEEP_HALF_X, 0, eastSegSMidZ);
     this.scene.add(eastWallN, eastWallS);
     this.addFoundationAoSkirt(KEEP_HALF_X, eastSegNMidZ, 3.6, eastSegNLen + 1.0, 0, 0, 0.5);
     this.addFoundationAoSkirt(KEEP_HALF_X, eastSegSMidZ, 3.6, eastSegSLen + 1.0, 0, 0, 0.5);
     this.worldCollision.addBox(KEEP_HALF_X, eastSegNMidZ, 0.85, eastSegNLen * 0.5, 'keep_wall', 0, 'east_wall_n');
     this.worldCollision.addBox(KEEP_HALF_X, eastSegSMidZ, 0.85, eastSegSLen * 0.5, 'keep_wall', 0, 'east_wall_s');
 
-    // Twin East Gatehouse Turrets & Arch Lintel
-    const eastArchLintel = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.45, EAST_ARCH_HALF_W * 2 + 1.4), darkStoneMat));
-    eastArchLintel.position.set(KEEP_HALF_X, 4.35, 0);
-    this.scene.add(eastArchLintel);
+    // Twin East Gatehouse Turrets & Sculpted Arched Trade Gateway
+    const eastArchGateway = createArchedGateway({
+      openingWidth: EAST_ARCH_HALF_W * 2,
+      openingHeight: 4.5,
+      depth: 1.85,
+      stoneMat,
+      darkStoneMat,
+      woodMat,
+      darkWoodMat,
+      ironMat,
+      archStyle: 'pointed',
+      hasSidePilasters: false,
+      hasPortcullis: true,
+      hasOpenGateDoors: true,
+      hasParapetCrest: true,
+      bannerColor: '#7c242b'
+    });
+    eastArchGateway.position.set(KEEP_HALF_X, 0, 0);
+    eastArchGateway.rotation.y = Math.PI * 0.5;
+    this.scene.add(eastArchGateway);
     for (const tzSide of [-1, 1]) {
-      const turret = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.55, 6.4, 10), stoneMat));
-      turret.position.set(KEEP_HALF_X, 3.1, tzSide * (EAST_ARCH_HALF_W + 0.95));
-      const turretCap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.65, 2.2, 10), roofSlateMat));
-      turretCap.position.set(KEEP_HALF_X, 7.25, tzSide * (EAST_ARCH_HALF_W + 0.95));
-      this.scene.add(turret, turretCap);
-      this.addRadialAoDisc(KEEP_HALF_X, tzSide * (EAST_ARCH_HALF_W + 0.95), 2.3, 2.3, 0, 0.52);
-      this.worldCollision.addCircle(KEEP_HALF_X, tzSide * (EAST_ARCH_HALF_W + 0.95), 1.45, 'keep_wall', `east_gate_turret_${tzSide > 0 ? 's' : 'n'}`);
+      const tz = tzSide * (EAST_ARCH_HALF_W + 0.95);
+      const turret = createCastleTower({
+        radius: 1.48,
+        height: 6.2,
+        roofHeight: 2.85,
+        stoneMat,
+        darkStoneMat,
+        roofMat: roofSlateMat,
+        windowGlowMat,
+        metalMat: ironMat,
+        goldMat,
+        bannerColor: '#7c242b',
+        bannerAngle: Math.PI * 0.5,
+        windowAngle: Math.PI * 0.5,
+        hasSpire: true,
+        hasBanner: true,
+        hasPennant: true,
+        radialSegments: 12,
+        windowCount: 2,
+        pilasterCount: 4
+      });
+      turret.position.set(KEEP_HALF_X, 0, tz);
+      this.scene.add(turret);
+      this.addRadialAoDisc(KEEP_HALF_X, tz, 2.3, 2.3, 0, 0.52);
+      this.worldCollision.addCircle(KEEP_HALF_X, tz, 1.45, 'keep_wall', `east_gate_turret_${tzSide > 0 ? 's' : 'n'}`);
     }
 
     for (const side of [-1, 1]) {
       const wx = side * KEEP_HALF_X;
-      for (let wz = NORTH_WALL_Z + 2.4; wz <= SOUTH_WALL_Z - 2.4; wz += 2.8) {
-        if (side === 1 && Math.abs(wz) < EAST_ARCH_HALF_W + 1.3) continue;
-        const sMerlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.85, 1.25), stoneMat));
-        sMerlon.position.set(wx, 4.05, wz);
-        this.scene.add(sMerlon);
-      }
-      const buttressGeo = this.createGothicButtressGeo(0.9, 3.4, 1.1);
-      for (const bz of [-10.0, -3.5, 3.0, 9.5]) {
-        if (side === 1 && Math.abs(bz) < EAST_ARCH_HALF_W + 1.0) continue;
-        const buttress = castShadowMesh(new THREE.Mesh(buttressGeo, stoneMat));
-        buttress.position.set(wx - side * 0.72, -0.1, bz);
-        if (side === 1) buttress.rotation.y = Math.PI;
-        this.scene.add(buttress);
-      }
-
       for (const tz of [-9.5, 0.0, 9.5]) {
         if (side === 1 && tz === 0.0) continue;
         const sCurve = new THREE.CatmullRomCurve3([
@@ -3547,28 +3596,32 @@ export class SceneShell {
     }
 
     const makeTower = (x: number, z: number, tag: string) => {
-      const base = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.18, 6.8, 20), stoneMat));
-      base.position.set(x, 3.25, z);
-      const collar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.16, 1.96, 0.5, 20), darkStoneMat));
-      collar.position.set(x, 6.6, z);
-      const roof = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(2.35, 3.65, 22), roofSlateMat));
-      roof.position.set(x, 6.85, z);
-      const finialPts = [
-        new THREE.Vector2(0.0, 0),
-        new THREE.Vector2(0.12, 0.14),
-        new THREE.Vector2(0.05, 0.35),
-        new THREE.Vector2(0.1, 0.58),
-        new THREE.Vector2(0.02, 1.15),
-        new THREE.Vector2(0.0, 1.2)
-      ];
-      const finial = new THREE.Mesh(new THREE.LatheGeometry(finialPts, 12), goldMat);
-      finial.position.set(x, 10.4, z);
-      const slitZ = z < 0 ? z + 1.92 : z - 1.92;
-      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.85, 0.16), windowGlowMat);
-      slit.position.set(x, 4.4, slitZ);
-      this.scene.add(base, collar, roof, finial, slit);
+      const winAng = z < 0 ? 0 : Math.PI;
+      const tower = createCastleTower({
+        radius: 2.02,
+        height: 6.65,
+        roofHeight: 3.7,
+        stoneMat,
+        darkStoneMat,
+        roofMat: roofSlateMat,
+        windowGlowMat,
+        metalMat: ironMat,
+        goldMat,
+        bannerColor: '#7c242b',
+        bannerAngle: winAng,
+        windowAngle: winAng,
+        hasSpire: true,
+        hasBanner: true,
+        hasPennant: true,
+        radialSegments: 14,
+        windowCount: 2,
+        pilasterCount: 4
+      });
+      tower.position.set(x, 0, z);
+      this.scene.add(tower);
+      const slitZ = z < 0 ? z + 2.05 : z - 2.05;
       this.addRadialAoDisc(x, z, 3.05, 3.05, 0, 0.54);
-      this.addGlowHalo(new THREE.Vector3(x, 4.4, slitZ + (z < 0 ? 0.18 : -0.18)), '#ffaa42', 1.45, x * 0.3);
+      this.addGlowHalo(new THREE.Vector3(x, 4.4, slitZ), '#ffaa42', 1.45, x * 0.3);
       this.worldCollision.addCircle(x, z, 2.2, 'watchtower', tag);
     };
     makeTower(-KEEP_HALF_X, NORTH_WALL_Z, 'tower_nw');
@@ -3577,39 +3630,51 @@ export class SceneShell {
     makeTower(KEEP_HALF_X, SOUTH_WALL_Z, 'tower_se');
 
     // Grand Twin-Bastion Gothic North Gatehouse (passable archway |x| <= 3.2)
-    const nBannerMat = new THREE.MeshStandardMaterial({ color: '#7c242b', side: THREE.DoubleSide, roughness: 0.8 });
-    applyTwilightShader(nBannerMat, { rimStrength: 0.42, shadowStrength: 0.42 });
     for (const side of [-1, 1] as const) {
       const bx = side * (GATE_ARCH_HALF_W + 1.25);
-      const bastion = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.72, 6.2, 16), stoneMat));
-      bastion.position.set(bx, 3.0, NORTH_WALL_Z + 0.15);
-      const bCollar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.58, 0.42, 16), darkStoneMat));
-      bCollar.position.set(bx, 6.0, NORTH_WALL_Z + 0.15);
-      const bCap = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.88, 2.8, 16), roofSlateMat));
-      bCap.position.set(bx, 6.22, NORTH_WALL_Z + 0.15);
-      const banner = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 2.3), nBannerMat);
-      banner.position.set(bx, 3.85, NORTH_WALL_Z + 1.76);
-      this.scene.add(bastion, bCollar, bCap, banner);
+      const bastion = createCastleTower({
+        radius: 1.62,
+        height: 6.1,
+        roofHeight: 2.9,
+        stoneMat,
+        darkStoneMat,
+        roofMat: roofSlateMat,
+        windowGlowMat,
+        metalMat: ironMat,
+        goldMat,
+        bannerColor: '#7c242b',
+        bannerAngle: 0,
+        windowAngle: 0,
+        hasSpire: true,
+        hasBanner: true,
+        hasPennant: true,
+        radialSegments: 12,
+        windowCount: 2,
+        pilasterCount: 4
+      });
+      bastion.position.set(bx, 0, NORTH_WALL_Z + 0.15);
+      this.scene.add(bastion);
       this.addRadialAoDisc(bx, NORTH_WALL_Z + 0.15, 2.45, 2.45, 0, 0.54);
       this.worldCollision.addCircle(bx, NORTH_WALL_Z + 0.15, 1.65, 'gatehouse_pier', `north_gate_pier_${side < 0 ? 'w' : 'e'}`);
     }
-    const nGateBridge = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(GATE_ARCH_HALF_W * 2 + 2.2, 1.65, 2.7), stoneMat));
-    nGateBridge.position.set(0, 5.2, NORTH_WALL_Z + 0.15);
-    this.scene.add(nGateBridge);
-    // Raised Iron Portcullis above passable arch
-    for (let px = -2.2; px <= 2.21; px += 0.55) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 1.5, 10), ironMat);
-      bar.position.set(px, 4.1, NORTH_WALL_Z + 0.65);
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.28, 6), ironMat);
-      spike.rotation.x = Math.PI;
-      spike.position.set(px, 3.25, NORTH_WALL_Z + 0.65);
-      this.scene.add(bar, spike);
-    }
-    for (const py of [3.65, 4.25]) {
-      const hBar = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.09, 0.09), ironMat);
-      hBar.position.set(0, py, NORTH_WALL_Z + 0.65);
-      this.scene.add(hBar);
-    }
+    const northGateway = createArchedGateway({
+      openingWidth: GATE_ARCH_HALF_W * 2,
+      openingHeight: 4.85,
+      depth: 2.35,
+      stoneMat,
+      darkStoneMat,
+      woodMat,
+      darkWoodMat,
+      ironMat,
+      archStyle: 'pointed',
+      hasSidePilasters: false,
+      hasPortcullis: true,
+      hasOpenGateDoors: true,
+      hasParapetCrest: true,
+      bannerColor: '#7c242b'
+    });
+    northGateway.position.set(0, 0, NORTH_WALL_Z + 0.15);
+    this.scene.add(northGateway);
 
     // Twin flickering Gatehouse braziers framing the wide North avenue
     this.addStoneBrazier(-3.3, NORTH_WALL_Z + 2.5, stoneMat, ironMat, flameMat);
@@ -3639,80 +3704,30 @@ export class SceneShell {
     guildGroup.position.set(ghX, getTerrainHeight(ghX, ghZ), ghZ);
     this.addFoundationAoSkirt(ghX + 0.35, ghZ + 0.15, 6.2, 4.9, getTerrainHeight(ghX, ghZ), 0, 0.52);
 
-    const ghPlinth = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.3, 1.0, 3.1), stoneMat));
-    ghPlinth.position.y = 0.05;
-    const ghBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.25, 2.8), plasterMat));
-    ghBody.position.y = 1.65;
-
-    for (const bx of [-1.98, -0.65, 0.65, 1.98]) {
-      const postF = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.32, 0.12), darkWoodMat));
-      postF.position.set(bx, 1.65, 1.42);
-      const postB = postF.clone();
-      postB.position.z = -1.42;
-      guildGroup.add(postF, postB);
-    }
-    for (const by of [0.62, 1.72, 2.75]) {
-      const beamF = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.12, 0.14, 0.12), darkWoodMat));
-      beamF.position.set(0, by, 1.42);
-      guildGroup.add(beamF);
-    }
-    for (const side of [-1.32, 1.32]) {
-      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.4, 0.1), darkWoodMat);
-      brace.position.set(side, 2.22, 1.42);
-      brace.rotation.z = side > 0 ? 0.55 : -0.55;
-      guildGroup.add(brace);
-    }
-    for (const bz of [-1.36, 0, 1.36]) {
-      const sidePost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.32, 0.14), darkWoodMat);
-      sidePost.position.set(2.02, 1.65, bz);
-      guildGroup.add(sidePost);
-    }
-
-    const ghRoof = castShadowMesh(
-      new THREE.Mesh(this.createConcaveGableRoofGeo(3.2, 2.15, 4.5), roofSlateMat)
-    );
-    ghRoof.rotation.y = Math.PI / 2;
-    ghRoof.position.y = 2.95;
-    const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.16, 0.18), darkWoodMat);
-    ridgeBeam.position.y = 4.92;
-    for (const rx of [-2.22, 2.22]) {
-      const bargeL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.7), darkWoodMat);
-      bargeL.position.set(rx, 3.92, 0.85);
-      bargeL.rotation.x = 0.82;
-      const bargeR = bargeL.clone();
-      bargeR.position.z = -0.85;
-      bargeR.rotation.x = -0.82;
-      guildGroup.add(bargeL, bargeR);
-    }
-    const ghButtressGeo = this.createGothicButtressGeo(0.45, 2.2, 0.55);
-    for (const bx of [-1.85, 1.85]) {
-      const gb = castShadowMesh(new THREE.Mesh(ghButtressGeo, stoneMat));
-      gb.position.set(bx, 0.05, 1.35);
-      gb.rotation.y = -Math.PI / 2;
-      guildGroup.add(gb);
-    }
-    const ghChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.95, 0.58), darkStoneMat));
-    ghChimney.position.set(-1.35, 4.45, -0.55);
-
-    const winPositions: [number, number, number, number][] = [
-      [-1.3, 1.25, 1.45, 0],
-      [1.3, 1.25, 1.45, 0],
-      [0, 2.22, 1.45, 0],
-      [2.05, 2.05, 0.65, Math.PI / 2]
-    ];
-    for (const [wx, wy, wz, wRot] of winPositions) {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.08), darkWoodMat);
-      frame.position.set(wx, wy, wz);
-      frame.rotation.y = wRot;
-      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.1), windowGlowMat);
-      pane.position.set(wx, wy, wz);
-      pane.rotation.y = wRot;
-      guildGroup.add(frame, pane);
-    }
+    const guildBuilding = createTimberFramedBuilding({
+      width: 4.3,
+      depth: 3.1,
+      height: 3.2,
+      stories: 2,
+      roofStyle: 'gable',
+      roofHeight: 2.05,
+      doorSide: 'front',
+      hasChimney: true,
+      chimneySide: -1,
+      hasWindows: true,
+      hasJetty: true,
+      wallStyle: 'timber_plaster',
+      stoneMat,
+      darkStoneMat,
+      plasterMat,
+      timberMat: woodMat,
+      darkTimberMat: darkWoodMat,
+      roofMat: roofSlateMat,
+      ironMat,
+      windowGlowMat
+    });
+    guildGroup.add(guildBuilding);
     this.addGlowHalo(new THREE.Vector3(ghX, getTerrainHeight(ghX, ghZ) + 2.1, ghZ + 1.6), '#ffaa42', 2.1, 1.2);
-    const ghDoor = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.4, 0.12), darkWoodMat);
-    ghDoor.position.set(0, 1.25, 1.44);
-    guildGroup.add(ghPlinth, ghBody, ghRoof, ridgeBeam, ghChimney, ghDoor);
 
     const awningRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.12, 2.3), roofSlateMat));
     awningRoof.position.set(2.95, 2.35, 1.05);
@@ -4120,14 +4135,21 @@ export class SceneShell {
     this.addFoundationAoSkirt(smithX - 0.15, smithZ + 0.1, 5.2, 4.4, getTerrainHeight(smithX, smithZ), 0, 0.5);
     this.worldCollision.addBox(smithX, smithZ, 2.25, 1.75, 'smithy_pavilion', 0, 'smelt_bronze_bar');
 
-    const furnace = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.05, 1.5), darkStoneMat));
-    furnace.position.set(0.35, 0.92, -0.05);
-    const chimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.88, 2.15, 0.88), stoneMat));
-    chimney.position.set(0.35, 2.95, -0.05);
-    const chimneyCap = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.2, 1.12), darkStoneMat));
-    chimneyCap.position.set(0.35, 4.08, -0.05);
-    const emberSlot = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.78, 0.88), flameMat);
-    emberSlot.position.set(-0.5, 0.76, -0.05);
+    const forge = createBlacksmithForge({
+      width: 1.55,
+      depth: 1.4,
+      height: 2.1,
+      facing: '-x',
+      stoneMat,
+      darkStoneMat,
+      woodMat,
+      darkWoodMat,
+      ironMat,
+      flameMat,
+      hasBellows: true,
+      bellowsSide: -1
+    });
+    forge.position.set(0.35, 0, -0.05);
     this.addGlowHalo(new THREE.Vector3(smithX - 0.55, getTerrainHeight(smithX, smithZ) + 0.9, smithZ), '#ff6e24', 2.2, 1.9);
 
     for (const [px, pz, ph] of [
@@ -4156,7 +4178,7 @@ export class SceneShell {
     const trough = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.46, 1.08), woodMat));
     trough.position.set(-0.08, 0.2, 1.32);
 
-    smithGroup.add(furnace, chimney, chimneyCap, emberSlot, smithRoof, stump, anvil, trough);
+    smithGroup.add(forge, smithRoof, stump, anvil, trough);
     this.scene.add(smithGroup);
     this.registerInteractive(smithGroup, {
       type: 'smithing',
@@ -4484,26 +4506,25 @@ export class SceneShell {
     applyTwilightShader(clothGreen, { rimStrength: 0.42, shadowStrength: 0.42 });
 
     const buildMarketStall = (x: number, z: number, rotY: number, stripeMat: THREE.Material, colId?: string): THREE.Group => {
-      const sg = new THREE.Group();
       const sy = getTerrainHeight(x, z);
+      const sg = createMarketStall({
+        width: 2.35,
+        depth: 1.25,
+        height: 2.15,
+        canopyMat: stripeMat,
+        stripeMat: clothCream,
+        woodMat,
+        darkWoodMat,
+        ironMat,
+        glowMat: windowGlowMat,
+        hasDisplayCrates: true,
+        hasSideDrape: true,
+        hasLanternHook: true
+      });
       sg.position.set(x, sy, z);
       sg.rotation.y = rotY;
       this.addFoundationAoSkirt(x, z, 3.2, 1.9, sy, rotY, 0.46);
-      const counter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.92, 0.95), woodMat));
-      counter.position.y = 0.44;
-      for (let i = 0; i < 5; i++) {
-        const sw = 2.6 / 5;
-        const stripe = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(sw, 0.14, 1.48), i % 2 === 0 ? stripeMat : clothCream));
-        stripe.position.set(-1.3 + sw * (i + 0.5), 2.12, 0);
-        stripe.rotation.x = 0.18;
-        sg.add(stripe);
-      }
-      for (const px of [-1.16, 1.16]) {
-        const post = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.15, 6), darkWoodMat));
-        post.position.set(px, 1.05, -0.45);
-        sg.add(post);
-      }
-      sg.add(counter, makeHitBox(2.6, 2.3, 1.6, 1.15));
+      sg.add(makeHitBox(2.6, 2.3, 1.6, 1.15));
       this.scene.add(sg);
       this.addContactShadow(() => x, () => z, 1.1);
       this.worldCollision.addBox(x, z, 1.25, 0.65, 'market_stall', rotY, colId);
@@ -4637,32 +4658,47 @@ export class SceneShell {
     // 14. Grand South Gatehouse & Enriched Saltmere Cove (South Zone, z ∈ [+16, +62])
     // South Curtain Walls connecting corner watchtowers to twin-turret South Gatehouse (|x| <= 3.2)
     const southWallSegW = KEEP_HALF_X - SOUTH_ARCH_HALF_W;
-    const sBannerMat = new THREE.MeshStandardMaterial({ color: '#1e4266', side: THREE.DoubleSide, roughness: 0.8 });
-    applyTwilightShader(sBannerMat, { rimStrength: 0.42, shadowStrength: 0.42 });
     for (const side of [-1, 1] as const) {
-      const sWall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(southWallSegW, 4.1, 1.5), sideWallStoneMat));
       const swCx = side * (SOUTH_ARCH_HALF_W + southWallSegW * 0.5);
-      sWall.position.set(swCx, 1.95, SOUTH_WALL_Z);
+      const sWall = createCurtainWallSegment({
+        length: southWallSegW,
+        height: 4.1,
+        thickness: 1.5,
+        axis: 'x',
+        stoneMat,
+        darkStoneMat: sideWallStoneMat,
+        buttressSpacing: 6.1,
+        merlonSpacing: 2.6,
+        buttressSide: 'both'
+      });
+      sWall.position.set(swCx, 0, SOUTH_WALL_Z);
       this.scene.add(sWall);
       this.addFoundationAoSkirt(swCx, SOUTH_WALL_Z, southWallSegW + 1.4, 3.6, 0, 0, 0.5);
       this.worldCollision.addBox(swCx, SOUTH_WALL_Z, southWallSegW * 0.5, 0.85, 'keep_wall', 0, `south_wall_${side < 0 ? 'w' : 'e'}`);
 
-      for (let x = SOUTH_ARCH_HALF_W + 1.8; x <= KEEP_HALF_X - 1.6; x += 2.6) {
-        const sMerlon = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.88, 1.6), stoneMat));
-        sMerlon.position.set(side * x, 4.4, SOUTH_WALL_Z);
-        this.scene.add(sMerlon);
-      }
-
       const bx = side * (SOUTH_ARCH_HALF_W + 1.25);
-      const sTurret = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.66, 5.8, 16), stoneMat));
-      sTurret.position.set(bx, 2.8, SOUTH_WALL_Z);
-      const sCollar = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.68, 1.5, 0.4, 16), darkStoneMat));
-      sCollar.position.set(bx, 5.6, SOUTH_WALL_Z);
-      const sCap = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.78, 2.6, 16), roofSlateMat));
-      sCap.position.set(bx, 5.8, SOUTH_WALL_Z);
-      const sBanner = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 2.2), sBannerMat);
-      sBanner.position.set(bx, 3.65, SOUTH_WALL_Z + 1.66);
-      this.scene.add(sTurret, sCollar, sCap, sBanner);
+      const sTurret = createCastleTower({
+        radius: 1.56,
+        height: 5.7,
+        roofHeight: 2.65,
+        stoneMat,
+        darkStoneMat,
+        roofMat: roofSlateMat,
+        windowGlowMat,
+        metalMat: ironMat,
+        goldMat,
+        bannerColor: '#2b6ca3',
+        bannerAngle: 0,
+        windowAngle: 0,
+        hasSpire: true,
+        hasBanner: true,
+        hasPennant: true,
+        radialSegments: 12,
+        windowCount: 2,
+        pilasterCount: 4
+      });
+      sTurret.position.set(bx, 0, SOUTH_WALL_Z);
+      this.scene.add(sTurret);
       this.addRadialAoDisc(bx, SOUTH_WALL_Z, 2.4, 2.4, 0, 0.54);
       this.worldCollision.addCircle(bx, SOUTH_WALL_Z, 1.6, 'gatehouse_pier', `south_gate_pier_${side < 0 ? 'w' : 'e'}`);
 
@@ -5457,18 +5493,28 @@ export class SceneShell {
     const townY = getTerrainHeight(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z);
 
     // West Stone & Timber Town Archway at x = 82, z = 6
+    const dawnportWestArch = createArchedGateway({
+      openingWidth: 5.8,
+      openingHeight: 5.2,
+      depth: 1.65,
+      stoneMat,
+      darkStoneMat,
+      woodMat: timberMat,
+      darkWoodMat: railWoodMat,
+      ironMat: darkMetalMat,
+      archStyle: 'rounded',
+      hasSidePilasters: true,
+      hasParapetCrest: true,
+      hasOpenGateDoors: true,
+      bannerColor: '#2b6ca3'
+    });
+    dawnportWestArch.position.set(82.0, townY, DAWNPORT_CENTER_Z);
+    dawnportWestArch.rotation.y = Math.PI * 0.5;
+    this.scene.add(dawnportWestArch);
     for (const sz of [-1, 1]) {
-      const pillar = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.6, 5.2, 1.6), stoneMat));
-      pillar.position.set(82.0, townY + 2.6, DAWNPORT_CENTER_Z + sz * 3.8);
-      const cap = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.45, 2.0), darkStoneMat));
-      cap.position.set(82.0, townY + 5.4, DAWNPORT_CENTER_Z + sz * 3.8);
-      this.scene.add(pillar, cap);
       this.addRadialAoDisc(82.0, DAWNPORT_CENTER_Z + sz * 3.8, 1.55, 1.55, townY, 0.5);
       this.worldCollision.addBox(82.0, DAWNPORT_CENTER_Z + sz * 3.8, 0.9, 0.9, 'keep_wall', 0, `dawnport_arch_${sz < 0 ? 'n' : 's'}`);
     }
-    const archBeam = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.85, 8.8), timberMat));
-    archBeam.position.set(82.0, townY + 5.05, DAWNPORT_CENTER_Z);
-    this.scene.add(archBeam);
 
     // Dawnport cobblestone plaza & streets are blended organically via terrain splat shader (no box/cylinder overlays!)
     const compassRing = castShadowMesh(new THREE.Mesh(new THREE.RingGeometry(2.7, 3.6, 20), darkStoneMat));
@@ -5505,55 +5551,31 @@ export class SceneShell {
     this.worldCollision.addCircle(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z, 2.5, 'prop', 'dawnport_fountain');
 
     // Half-Timbered Seafarer Tavern (The Gilded Anchor) + Interactive Cooking Range/Hearth
-    const tavern = new THREE.Group();
+    const tavern = createTimberFramedBuilding({
+      width: 9.5,
+      depth: 6.5,
+      height: 4.5,
+      stories: 2,
+      roofStyle: 'hipped',
+      doorSide: 'front',
+      doorOffset: 2.35,
+      hasChimney: true,
+      chimneySide: -1,
+      hasAwning: true,
+      hasWindows: true,
+      hasJetty: true,
+      wallStyle: 'timber_plaster',
+      stoneMat,
+      darkStoneMat,
+      plasterMat,
+      timberMat,
+      darkTimberMat: railWoodMat,
+      roofMat,
+      ironMat: darkMetalMat,
+      windowGlowMat: lanternGlowMat
+    });
     tavern.position.set(93.5, townY, -5.5);
     this.addFoundationAoSkirt(93.5, -5.5, 11.4, 8.2, townY, 0, 0.54);
-    const tavernBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.9, 6.5), stoneMat));
-    tavernBase.position.y = 0.45;
-    const tavernBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(9.2, 4.4, 6.2), plasterMat));
-    tavernBody.position.y = 2.2;
-    const tavernRoof = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(7.2, 3.0, 4), roofMat));
-    tavernRoof.rotation.y = Math.PI * 0.25;
-    tavernRoof.scale.set(1.0, 1.0, 0.72);
-    tavernRoof.position.y = 5.85;
-    tavern.add(tavernBase, tavernBody, tavernRoof);
-
-    // Timber corner posts & horizontal beams
-    for (const tx of [-4.58, 0, 4.58]) {
-      const vBeamF = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.26, 4.5, 0.24), railWoodMat));
-      vBeamF.position.set(tx, 2.25, 3.1);
-      const vBeamB = vBeamF.clone();
-      vBeamB.position.z = -3.1;
-      tavern.add(vBeamF, vBeamB);
-    }
-    for (const ty of [2.2, 4.32]) {
-      const hBeamF = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(9.35, 0.24, 0.24), railWoodMat));
-      hBeamF.position.set(0, ty, 3.1);
-      const hBeamB = hBeamF.clone();
-      hBeamB.position.z = -3.1;
-      tavern.add(hBeamF, hBeamB);
-    }
-    // Warm lit windows on front facade
-    for (const wx of [-2.4, 2.4]) {
-      for (const wy of [2.85, 1.55]) {
-        if (wy < 2.0 && Math.abs(wx) < 1.2) continue;
-        const winFrame = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.92, 0.14), railWoodMat));
-        winFrame.position.set(wx, wy, 3.12);
-        const winPane = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.68, 0.16), lanternGlowMat);
-        winPane.position.set(wx, wy, 3.13);
-        tavern.add(winFrame, winPane);
-      }
-    }
-    // Recessed front door beside hearth
-    const doorFrame = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.36, 2.05, 0.18), darkStoneMat));
-    doorFrame.position.set(2.35, 1.02, 3.14);
-    const doorLeaf = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.06, 1.88, 0.2), railWoodMat));
-    doorLeaf.position.set(2.35, 0.94, 3.16);
-    tavern.add(doorFrame, doorLeaf);
-    // Stone chimney rising through roof
-    const chimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.15, 5.2, 1.05), darkStoneMat));
-    chimney.position.set(-2.9, 5.0, -1.6);
-    tavern.add(chimney);
 
     const hearthBox = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.2, 1.1), darkStoneMat));
     hearthBox.position.set(0, 0.6, 3.6);
@@ -5566,26 +5588,27 @@ export class SceneShell {
     this.registerInteractive(hearthEmber, { type: 'cooking', id: 'cook_chicken', name: 'Gilded Anchor Range' });
 
     // Stone Artisans' Guildhall + Interactive Crafting Workbench
-    const guild = new THREE.Group();
+    const guild = createTimberFramedBuilding({
+      width: 9.4,
+      depth: 6.4,
+      height: 4.8,
+      stories: 2,
+      roofStyle: 'steep_spire',
+      doorSide: 'back',
+      hasChimney: true,
+      hasWindows: true,
+      wallStyle: 'dressed_stone',
+      stoneMat,
+      darkStoneMat,
+      plasterMat,
+      timberMat,
+      darkTimberMat: railWoodMat,
+      roofMat,
+      ironMat: darkMetalMat,
+      windowGlowMat: lanternGlowMat
+    });
     guild.position.set(93.5, townY, 17.5);
     this.addFoundationAoSkirt(93.5, 17.5, 11.4, 8.2, townY, 0, 0.54);
-    const guildBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(9.4, 4.8, 6.4), stoneMat));
-    guildBody.position.y = 2.4;
-    const guildRoof = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(7.3, 3.1, 4), roofMat));
-    guildRoof.rotation.y = Math.PI * 0.25;
-    guildRoof.scale.set(1.0, 1.0, 0.74);
-    guildRoof.position.y = 6.35;
-    guild.add(guildBody, guildRoof);
-    for (const gx of [-4.6, -1.6, 1.6, 4.6]) {
-      const pilaster = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.45, 4.85, 0.45), darkStoneMat));
-      pilaster.position.set(gx, 2.42, -3.22);
-      guild.add(pilaster);
-    }
-    for (const gwx of [-3.1, 3.1]) {
-      const gWin = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.9, 0.16), lanternGlowMat);
-      gWin.position.set(gwx, 3.05, -3.22);
-      guild.add(gWin);
-    }
     const bench = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 1.0), timberMat));
     bench.position.set(0, 0.45, -3.7);
     guild.add(bench);
@@ -5594,65 +5617,81 @@ export class SceneShell {
     this.registerInteractive(bench, { type: 'crafting', id: 'craft_arrow_shafts', name: 'Artisans’ Workbench' });
 
     // Dawnport Smithy & Blast Furnace (Interactive Furnace + Anvil)
-    const furnaceGrp = new THREE.Group();
+    const furnaceGrp = createBlacksmithForge({
+      width: 2.2,
+      depth: 1.9,
+      height: 2.6,
+      facing: '+z',
+      stoneMat,
+      darkStoneMat,
+      woodMat: timberMat,
+      darkWoodMat: railWoodMat,
+      ironMat: darkMetalMat,
+      hasBellows: true,
+      bellowsSide: 1
+    });
     furnaceGrp.position.set(109.5, townY, -5.2);
     this.addFoundationAoSkirt(109.5, -5.2, 4.2, 3.9, townY, 0, 0.5);
-    const fBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.6, 2.6), darkStoneMat));
-    fBase.position.y = 0.3;
-    const furnace = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.5, 2.2), stoneMat));
-    furnace.position.y = 1.65;
-    const fArch = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.25, 0.35), darkStoneMat));
-    fArch.position.set(0, 1.05, 1.08);
-    const furnaceGlow = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.85, 0.25), lanternGlowMat);
-    furnaceGlow.position.set(0, 0.95, 1.22);
-    const fChimney = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 2.8, 8), darkStoneMat));
-    fChimney.position.set(0, 4.1, -0.2);
-    const fBand = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.16, 2.3), darkMetalMat));
-    fBand.position.y = 2.4;
-    furnaceGrp.add(fBase, furnace, fArch, furnaceGlow, fChimney, fBand);
     this.scene.add(furnaceGrp);
     const anvil = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.85, 0.65), darkMetalMat));
     anvil.position.set(109.5, townY + 0.42, -1.6);
     this.scene.add(anvil);
     this.worldCollision.addBox(109.5, -5.2, 1.35, 1.25, 'station', 0, 'dawnport_furnace');
     this.worldCollision.addCircle(109.5, -1.6, 0.7, 'station', 'dawnport_anvil');
-    this.registerInteractive(furnace, { type: 'smithing', id: 'smelt_bronze_bar', name: 'Dawnport Blast Furnace' });
+    this.registerInteractive(furnaceGrp, { type: 'smithing', id: 'smelt_bronze_bar', name: 'Dawnport Blast Furnace' });
     this.registerInteractive(anvil, { type: 'smithing', id: 'forge_bronze_dagger', name: 'Dawnport Anvil' });
 
-    // Tall Dawnport Beacon Lighthouse
+    // Tall Dawnport Beacon Lighthouse with sculpted masonry bastion base
     const lhX = 117.5;
     const lhZ = -11.5;
     this.addRadialAoDisc(lhX, lhZ, 3.6, 3.6, townY, 0.54);
     const lhBandMat = new THREE.MeshStandardMaterial({ color: '#7c2c2c', roughness: 0.74 });
     applyTwilightShader(lhBandMat, { rimStrength: 0.42, shadowStrength: 0.44 });
-    const lhTower = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.4, 14.5, 12), plasterMat));
-    lhTower.position.set(lhX, townY + 7.25, lhZ);
+    const lhPlinth = createCastleTower({
+      radius: 2.38,
+      height: 4.2,
+      stoneMat,
+      darkStoneMat,
+      roofMat,
+      windowGlowMat: lanternGlowMat,
+      metalMat: darkMetalMat,
+      hasSpire: false,
+      hasBanner: false,
+      hasPennant: false,
+      radialSegments: 12,
+      windowCount: 2,
+      pilasterCount: 4
+    });
+    lhPlinth.position.set(lhX, townY, lhZ);
+    const lhTower = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.22, 10.5, 12), plasterMat));
+    lhTower.position.set(lhX, townY + 9.25, lhZ);
     const lhBand = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.95, 2.0, 12), lhBandMat));
     lhBand.position.set(lhX, townY + 8.5, lhZ);
     const lhCap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(2.05, 2.4, 12), roofMat));
     lhCap.position.set(lhX, townY + 16.4, lhZ);
     const lhGlow = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 1.8, 10), lanternGlowMat);
     lhGlow.position.set(lhX, townY + 14.8, lhZ);
-    this.scene.add(lhTower, lhBand, lhCap, lhGlow);
+    this.scene.add(lhPlinth, lhTower, lhBand, lhCap, lhGlow);
     this.worldCollision.addCircle(lhX, lhZ, 2.55, 'building', 'dawnport_lighthouse');
 
     // Bank Booth & Market Stalls (Chandlery & Armory shops)
     const addMarketStall = (x: number, z: number, shopId: string, name: string, canopyColor: string) => {
-      const grp = new THREE.Group();
+      const grp = createMarketStall({
+        width: 2.8,
+        depth: 1.4,
+        height: 2.4,
+        canopyColor,
+        stripeColor: '#d8cbb0',
+        woodMat: timberMat,
+        darkWoodMat: railWoodMat,
+        ironMat: darkMetalMat,
+        glowMat: lanternGlowMat,
+        hasDisplayCrates: true,
+        hasSideDrape: true,
+        hasLanternHook: true
+      });
       grp.position.set(x, townY, z);
       this.addFoundationAoSkirt(x, z, 3.8, 2.4, townY, 0, 0.46);
-      const counter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.0, 1.2), timberMat));
-      counter.position.y = 0.5;
-      for (const sx of [-1.35, 1.35]) {
-        const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 0.14), railWoodMat));
-        post.position.set(sx, 1.3, -0.55);
-        grp.add(post);
-      }
-      const canopyMat = new THREE.MeshStandardMaterial({ color: canopyColor, roughness: 0.78 });
-      applyTwilightShader(canopyMat, { rimStrength: 0.42, shadowStrength: 0.42 });
-      const canopy = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.25, 1.8), canopyMat));
-      canopy.position.y = 2.6;
-      grp.add(counter, canopy);
       this.scene.add(grp);
       this.addContactShadow(() => x, () => z, 1.1);
       this.worldCollision.addBox(x, z, 1.5, 0.85, 'prop', 0, shopId);
