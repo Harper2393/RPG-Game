@@ -1015,7 +1015,7 @@ export function getTradeRoadZ(x: number): number {
  * inflated by `margin` world units. Shared across SceneShell and ecosystemClusters
  * so trees and ore veins never spawn on walkable paved surfaces or crossings.
  */
-export function isOnPavedRoadOrBridge(x: number, z: number, margin = 0.8): boolean {
+export function isOnPathOrPlaza(x: number, z: number, margin = 1.2): boolean {
   const m = Math.max(0, margin);
   const inBox = (cx: number, cz: number, hw: number, hd: number) =>
     Math.abs(x - cx) <= hw + m && Math.abs(z - cz) <= hd + m;
@@ -1075,7 +1075,7 @@ function buildZone(
   manifest: EcosystemBuildManifest
 ): void {
   oreVeins.forEach((placement, index) => {
-    if (isOnPavedRoadOrBridge(placement.x, placement.z, 0.8)) return;
+    if (isOnPathOrPlaza(placement.x, placement.z)) return;
     createOreVein(ctx, zone, placement, index);
     manifest.oreVeins.push({
       id: `${zone.id}_${getOreVeinDef(placement.type).nodeId}_${index}`,
@@ -1092,7 +1092,7 @@ function buildZone(
 
   zone.trees.forEach((placement, index) => {
     // Global keep-out: never place trees on cobblestone plazas, roadways, bridges, or docks.
-    if (isOnPavedRoadOrBridge(placement.x, placement.z, 0.8)) return;
+    if (isOnPathOrPlaza(placement.x, placement.z)) return;
     const kind = placement.kind;
     let group: THREE.Group;
     switch (kind) {

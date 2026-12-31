@@ -12,7 +12,7 @@ import {
   ECOSYSTEM_ZONES,
   FARMSTEAD_SPEC,
   getTradeRoadZ,
-  isOnPavedRoadOrBridge
+  isOnPathOrPlaza
 } from '../src/world/ecosystemClusters';
 import {
   createMarketStall,
@@ -195,15 +195,15 @@ describe('World & Merchant Cleanup (Part A + Part B contracts)', () => {
 
   it('places ZERO trees or ore veins on any paved road, plaza, bridge, or pier', () => {
     // Pure helper sanity assertions
-    expect(isOnPavedRoadOrBridge(0, 0, 0.25)).toBe(true); // Keep plaza
-    expect(isOnPavedRoadOrBridge(54, -4, 0.25)).toBe(true); // Silverbrook main bridge
-    expect(isOnPavedRoadOrBridge(55, 15.8, 0.25)).toBe(true); // Silverbrook south footbridge
-    expect(isOnPavedRoadOrBridge(72, -2.5, 0.25)).toBe(true); // Dawnport West Avenue (old blue magic tree)
-    expect(isOnPavedRoadOrBridge(102, 6, 0.25)).toBe(true); // Dawnport central plaza
-    expect(isOnPavedRoadOrBridge(160, 6, 0.25)).toBe(true); // Dawnport pier
-    expect(isOnPavedRoadOrBridge(40, getTradeRoadZ(40), 0.25)).toBe(true); // King's Road
-    expect(isOnPavedRoadOrBridge(16.2, 9.6, 0.25)).toBe(false); // SE mining alcove stays unpaved
-    expect(isOnPavedRoadOrBridge(-110, -70, 0.25)).toBe(false); // Deep wilderness
+    expect(isOnPathOrPlaza(0, 0, 0.25)).toBe(true); // Keep plaza
+    expect(isOnPathOrPlaza(54, -4, 0.25)).toBe(true); // Silverbrook main bridge
+    expect(isOnPathOrPlaza(55, 15.8, 0.25)).toBe(true); // Silverbrook south footbridge
+    expect(isOnPathOrPlaza(72, -2.5, 0.25)).toBe(true); // Dawnport West Avenue (old blue magic tree)
+    expect(isOnPathOrPlaza(102, 6, 0.25)).toBe(true); // Dawnport central plaza
+    expect(isOnPathOrPlaza(160, 6, 0.25)).toBe(true); // Dawnport pier
+    expect(isOnPathOrPlaza(40, getTradeRoadZ(40), 0.25)).toBe(true); // King's Road
+    expect(isOnPathOrPlaza(16.2, 9.6, 0.25)).toBe(false); // SE mining alcove stays unpaved
+    expect(isOnPathOrPlaza(-110, -70, 0.25)).toBe(false); // Deep wilderness
 
     // All tree/ore colliders across the entire world
     const colliders = shell.getColliders();
@@ -211,7 +211,7 @@ describe('World & Merchant Cleanup (Part A + Part B contracts)', () => {
       if (c.tag !== 'tree' && c.tag !== 'palm_tree' && c.tag !== 'ore' && c.tag !== 'ore_rock') continue;
       const { x, z } = colliderPos(c);
       expect(
-        isOnPavedRoadOrBridge(x, z, 0.25),
+        isOnPathOrPlaza(x, z, 0.25),
         `${c.tag} collider ${c.id ?? ''} at (${x}, ${z}) sits on a paved road/plaza/bridge`
       ).toBe(false);
     }
@@ -221,7 +221,7 @@ describe('World & Merchant Cleanup (Part A + Part B contracts)', () => {
       .treeAnchorPositions;
     for (const [tx, tz] of treeAnchors) {
       expect(
-        isOnPavedRoadOrBridge(tx, tz, 0.25),
+        isOnPathOrPlaza(tx, tz, 0.25),
         `tree anchor (${tx}, ${tz}) sits on a paved road/plaza/bridge`
       ).toBe(false);
     }
@@ -237,10 +237,10 @@ describe('World & Merchant Cleanup (Part A + Part B contracts)', () => {
     // Verify all ECOSYSTEM_ZONES definitions stay clear of paved roads/bridges
     for (const zone of ECOSYSTEM_ZONES) {
       for (const tree of zone.trees) {
-        expect(isOnPavedRoadOrBridge(tree.x, tree.z, 0.25), `${zone.id} tree (${tree.x},${tree.z})`).toBe(false);
+        expect(isOnPathOrPlaza(tree.x, tree.z, 0.25), `${zone.id} tree (${tree.x},${tree.z})`).toBe(false);
       }
       for (const vein of zone.oreVeins) {
-        expect(isOnPavedRoadOrBridge(vein.x, vein.z, 0.25), `${zone.id} ore (${vein.x},${vein.z})`).toBe(false);
+        expect(isOnPathOrPlaza(vein.x, vein.z, 0.25), `${zone.id} ore (${vein.x},${vein.z})`).toBe(false);
       }
     }
   });
