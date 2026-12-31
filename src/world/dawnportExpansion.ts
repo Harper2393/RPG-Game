@@ -4,6 +4,12 @@ import type { WorldCollisionSystem } from '../renderer/WorldCollision';
 import type { SceneInteraction } from '../renderer/SceneShell';
 import type { TerrainEdgeBlender } from '../renderer/terrainEdges';
 import {
+  createIronBandedBarrel,
+  createIronBandedCrateStack,
+  createMedievalStreetlamp,
+  createSculptedFountain
+} from './fantasyAssets';
+import {
   DAWNPORT_REGION_MIN_X,
   DAWNPORT_REGION_MAX_X,
   DAWNPORT_REGION_MIN_Z,
@@ -179,19 +185,23 @@ function lanternPost(
   z: number,
   phase: number
 ): void {
-  const { scene, castShadowMesh, materials, addGlowHalo, addContactShadow, townY } = ctx;
-  const post = castShadowMesh(
-    new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 0.14), materials.railWood)
+  const { scene, materials, addGlowHalo, addContactShadow, townY } = ctx;
+  const { group, lanternOffset } = createMedievalStreetlamp({
+    ironMat: materials.darkMetal,
+    woodMat: materials.railWood,
+    glowMat: materials.lanternGlow,
+    lightColor: '#ffd984',
+    height: 2.55,
+    armReach: 0.54
+  });
+  group.position.set(x, townY, z);
+  scene.add(group);
+  addGlowHalo(
+    new THREE.Vector3(x + lanternOffset.x, townY + lanternOffset.y, z + lanternOffset.z),
+    '#ffd984',
+    1.55,
+    phase
   );
-  post.position.set(x, townY + 1.3, z);
-  const arm = castShadowMesh(
-    new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.12), materials.railWood)
-  );
-  arm.position.set(x + 0.38, townY + 2.5, z);
-  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.26), materials.lanternGlow);
-  lamp.position.set(x + 0.66, townY + 2.34, z);
-  scene.add(post, arm, lamp);
-  addGlowHalo(new THREE.Vector3(x + 0.66, townY + 2.9, z), '#ffd984', 1.4, phase);
   addContactShadow(x, z, 0.3);
   ctx.worldCollision.addCircle(x, z, 0.3, 'prop', `dawnport_lantern_${x}_${z}`);
 }
@@ -231,24 +241,10 @@ function crateStack(
   count = 2,
   id?: string
 ): void {
-  const { scene, castShadowMesh, worldCollision, townY, addContactShadow } = ctx;
+  const { scene, worldCollision, townY, addContactShadow } = ctx;
   const { timber, darkMetal } = ctx.materials;
-  const grp = new THREE.Group();
+  const grp = createIronBandedCrateStack(timber, darkMetal, count);
   grp.position.set(x, townY, z);
-  let placed = 0;
-  for (let dy = 0; dy < count && placed < 4; dy++) {
-    for (let dx = 0; dx < 2 && placed < 4; dx++) {
-      const crate = castShadowMesh(
-        new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.62), timber)
-      );
-      crate.position.set((dx - 0.5) * 0.7, 0.31 + dy * 0.64, 0);
-      grp.add(crate);
-      placed++;
-    }
-  }
-  const band = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.7), darkMetal));
-  band.position.y = 0.31 + Math.min(count, 4) * 0.64;
-  grp.add(band);
   scene.add(grp);
   addContactShadow(x, z, 0.8);
   if (id) {
@@ -262,16 +258,10 @@ function barrel(
   z: number,
   id?: string
 ): void {
-  const { scene, castShadowMesh, worldCollision, townY, addContactShadow } = ctx;
+  const { scene, worldCollision, townY, addContactShadow } = ctx;
   const { timber, darkMetal } = ctx.materials;
-  const grp = new THREE.Group();
+  const grp = createIronBandedBarrel({ woodMat: timber, ironMat: darkMetal, scale: 1.0 });
   grp.position.set(x, townY, z);
-  const cask = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.62, 10), timber));
-  cask.position.y = 0.31;
-  const hoops = castShadowMesh(new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.03, 8, 8), darkMetal));
-  hoops.rotation.x = Math.PI * 0.5;
-  hoops.position.y = 0.31;
-  grp.add(cask, hoops);
   scene.add(grp);
   addContactShadow(x, z, 0.4);
   if (id) {
@@ -894,15 +884,16 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   terraceHouse(105.0, -22.0, 3.3, 3.8, 'dawnport_exp_terrace_house_2');
   terraceHouse(95.0, -20.5, 2.5, 2.7, 'dawnport_exp_terrace_house_3', '#d8c9b4');
 
-  // Terrace fountain
-  const fountain = new THREE.Group();
-  fountain.position.set(102.0, townY, -16.5);
-  const fountainBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.5, 1.4), stone));
-  fountainBase.position.y = 0.25;
-  const fountainSpire = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.4, 1.6, 8), darkStone));
-  fountainSpire.position.set(0, 1.45, 0);
-  fountain.add(fountainBase, fountainSpire);
-  scene.add(fountain);
+  // Terrace sculpted multi-tier stone fountain
+  const terraceFountain = createSculptedFountain({
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    radius: 0.96,
+    tiers: 3
+  });
+  terraceFountain.group.position.set(102.0, townY, -16.5);
+  scene.add(terraceFountain.group);
+  addContactShadow(102.0, -16.5, 1.25);
   worldCollision.addCircle(102.0, -16.5, 1.0, 'prop', 'dawnport_exp_terrace_fountain');
 
   for (const [tx, tz, phase] of [[83.0, -21.0, 7.0], [115.0, -21.0, 8.0], [96.0, -17.5, 9.0]]) {
