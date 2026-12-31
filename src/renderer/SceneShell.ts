@@ -58,6 +58,15 @@ import {
   type NavWaypoint
 } from '../world/NavGrid';
 import { ContactShadowManager } from './ContactShadows';
+import {
+  createIronBandedBarrel,
+  createIronBandedCrate,
+  createLighthouseLanternCrown,
+  createMedievalStreetlamp,
+  createOreBoulder,
+  createSculptedFountain,
+  createSculptedTree
+} from '../world/fantasyAssets';
 
 export const DEFAULT_STAGE_WIDTH = 844;
 export const DEFAULT_STAGE_HEIGHT = 390;
@@ -1591,45 +1600,21 @@ export class SceneShell {
 
   private addLanternPost(x: number, z: number, woodMat: THREE.Material, ironMat: THREE.Material, glowMat: THREE.Material, lightColor = '#ff9b3d'): void {
     const y = getTerrainHeight(x, z);
-    const group = new THREE.Group();
+    const { group, lanternOffset } = createMedievalStreetlamp({
+      ironMat,
+      woodMat,
+      glowMat,
+      lightColor,
+      height: 2.08,
+      armReach: 0.4
+    });
     group.position.set(x, y, z);
-
-    const base = new THREE.Mesh(new THREE.LatheGeometry([
-      new THREE.Vector2(0.18, 0),
-      new THREE.Vector2(0.14, 0.14),
-      new THREE.Vector2(0.085, 0.24),
-      new THREE.Vector2(0.068, 0.45)
-    ], 14), ironMat);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.072, 1.98, 12), woodMat);
-    post.position.y = 1.05;
-    post.castShadow = true;
-
-    // Wrought-iron S-scroll bracket arm
-    const scrollCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.0, 1.56, 0),
-      new THREE.Vector3(0.14, 1.66, 0),
-      new THREE.Vector3(0.12, 1.92, 0),
-      new THREE.Vector3(0.28, 2.02, 0),
-      new THREE.Vector3(0.38, 1.92, 0)
-    ]);
-    const arm = new THREE.Mesh(new THREE.TubeGeometry(scrollCurve, 18, 0.022, 8, false), ironMat);
-    const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.34, 8), glowMat);
-    cage.position.set(0.38, 1.72, 0);
-    const capPts = [
-      new THREE.Vector2(0.22, 1.88),
-      new THREE.Vector2(0.14, 1.96),
-      new THREE.Vector2(0.05, 2.06),
-      new THREE.Vector2(0.0, 2.13)
-    ];
-    const cap = new THREE.Mesh(new THREE.LatheGeometry(capPts, 14), ironMat);
-    cap.position.x = 0.38;
-    group.add(base, post, arm, cage, cap);
     this.scene.add(group);
     this.addContactShadow(() => x, () => z, 0.25);
     this.lanternGroups.push(group);
-    this.lanternPositions.push(new THREE.Vector3(x + 0.38, y + 1.72, z));
-
-    this.addGlowHalo(new THREE.Vector3(x + 0.38, y + 1.72, z), lightColor, 1.55, x * 0.7 + z * 0.5);
+    const glowPos = new THREE.Vector3(x + lanternOffset.x, y + lanternOffset.y, z + lanternOffset.z);
+    this.lanternPositions.push(glowPos);
+    this.addGlowHalo(glowPos, lightColor, 1.6, x * 0.7 + z * 0.5);
   }
 
   private addStoneBrazier(x: number, z: number, stoneMat: THREE.Material, ironMat: THREE.Material, _flameMat: THREE.Material): void {
@@ -3333,6 +3318,22 @@ export class SceneShell {
     const yewMat = makeFoliageMat('yew', '#2c3d25', 0.04, 1.25);
     const mapleLeafMat = makeFoliageMat('oak', '#a8522b', 0.055, 1.6, true);
 
+    const makeClusterFoliageMat = (tint: string, swayAmp: number, swaySpeed: number): THREE.MeshStandardMaterial => {
+      const mat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.84, metalness: 0.02 });
+      applyTwilightShader(mat, {
+        rimStrength: 0.54,
+        shadowStrength: 0.42,
+        celSpecular: 0.12,
+        windSway: { amplitude: swayAmp, speed: swaySpeed, timeUniform: this.windTimeUniform }
+      });
+      return mat;
+    };
+    const pineClusterMat = makeClusterFoliageMat('#2c4028', 0.032, 1.25);
+    const oakClusterMat = makeClusterFoliageMat('#3e5430', 0.038, 1.4);
+    const willowClusterMat = makeClusterFoliageMat('#4f663b', 0.045, 1.65);
+    const yewClusterMat = makeClusterFoliageMat('#253924', 0.028, 1.2);
+    const mapleClusterMat = makeClusterFoliageMat('#9e4c2a', 0.04, 1.5);
+
     const goldMat = new THREE.MeshStandardMaterial({ color: '#cfa346', metalness: 0.76, roughness: 0.3 });
     const steelMat = new THREE.MeshStandardMaterial({ color: '#9ca3af', metalness: 0.82, roughness: 0.26 });
     const ironMat = new THREE.MeshStandardMaterial({ color: '#272a33', metalness: 0.78, roughness: 0.42 });
@@ -3390,47 +3391,41 @@ export class SceneShell {
       scatter: false
     });
 
-    // Central Octagonal Tiered Stone Fountain & Glowing Arcane Lodestone (`(0, 0)`)
-    const fountainGroup = new THREE.Group();
+    // Central Sculpted Multi-Tier Stone Fountain & Glowing Arcane Lodestone (`(0, 0)`)
+    const centralFountain = createSculptedFountain({
+      stoneMat,
+      darkStoneMat,
+      radius: 2.15,
+      tiers: 2
+    });
+    const fountainGroup = centralFountain.group;
     fountainGroup.position.set(0, 0, 0);
     this.addRadialAoDisc(0, 0, 2.95, 2.95, 0, 0.52);
-    const fBase = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.25, 0.34, 8), darkStoneMat));
-    fBase.position.y = 0.17;
-    const fRim = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.02, 2.02, 0.32, 8, 1, true), stoneMat));
-    fRim.position.y = 0.44;
-    const fLip = castShadowMesh(new THREE.Mesh(new THREE.TorusGeometry(1.92, 0.14, 8, 8), stoneMat));
-    fLip.rotation.x = Math.PI / 2;
-    fLip.rotation.z = Math.PI / 8;
-    fLip.position.y = 0.56;
-    const fPedestal = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 1.35, 8), darkStoneMat));
-    fPedestal.position.y = 0.88;
-    const fBowl = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.38, 0.32, 8), stoneMat));
-    fBowl.position.y = 1.48;
     const fWater = createWaterMesh({
-      width: 3.3,
-      depth: 3.3,
+      width: centralFountain.basinWaterDiameter,
+      depth: centralFountain.basinWaterDiameter,
       segments: 12,
-      deepColor: '#0e4c6b',
-      shallowColor: '#38bdf8',
-      foamColor: '#e0f2fe',
-      sunColor: '#ffe0a3',
-      twilightColor: '#4c3b78',
+      deepColor: '#0e3650',
+      shallowColor: '#256c8a',
+      foamColor: '#b7d4e2',
+      sunColor: '#ffbe6b',
+      twilightColor: '#352b6b',
       fogColor: FOG_COLOR_HEX,
       fogDensity: FOG_DENSITY,
       sunDirection: SUN_DIR,
       normalMap: this.textures.getWaterNormal(1, 1)
     });
-    fWater.position.y = 0.48;
+    fWater.position.y = centralFountain.basinWaterY;
     this.fountainWaterMesh = fWater;
     const lodestone = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), crystalMat);
     lodestone.scale.set(0.75, 1.55, 0.75);
-    lodestone.position.y = 2.45;
+    lodestone.position.y = 2.48;
     this.lodestoneCrystal = lodestone;
     const fLight = new THREE.PointLight('#5ce1ff', 2.8, 14);
     fLight.position.set(0, 2.55, 0);
-    fountainGroup.add(fBase, fRim, fLip, fPedestal, fBowl, fWater, lodestone, fLight);
+    fountainGroup.add(fWater, lodestone, fLight);
     this.scene.add(fountainGroup);
-    this.addGlowHalo(new THREE.Vector3(0, 2.45, 0), '#67e8f9', 2.2, 0.5);
+    this.addGlowHalo(new THREE.Vector3(0, 2.48, 0), '#67e8f9', 2.2, 0.5);
     this.worldCollision.addCircle(0, 0, 2.22, 'fountain', 'central_fountain');
 
     // 2. Enlarged Oakhaven Keep Stone Curtain Walls (43 x 31 units, ~1,333 sq u)
@@ -3843,18 +3838,7 @@ export class SceneShell {
       name: 'Courtyard Hearth'
     });
 
-    // 5. Whisperwood Grove Organic Gnarled Trees with Alpha-Blended Leaf Canopy Cards
-    const addTreeRoots = (group: THREE.Group, scale: number, seed: number) => {
-      for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * Math.PI * 2 + seed * 0.45;
-        const rCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(Math.cos(ang) * 0.16 * scale, 0.44 * scale, Math.sin(ang) * 0.16 * scale),
-          new THREE.Vector3(Math.cos(ang + 0.16) * 0.44 * scale, 0.13 * scale, Math.sin(ang + 0.16) * 0.44 * scale),
-          new THREE.Vector3(Math.cos(ang + 0.28) * 0.72 * scale, -0.08 * scale, Math.sin(ang + 0.28) * 0.72 * scale)
-        ]);
-        group.add(castShadowMesh(new THREE.Mesh(new THREE.TubeGeometry(rCurve, 10, 0.082 * scale, 8, false), barkMat)));
-      }
-    };
+    // 5. Whisperwood Grove & Courtyard Sculpted Trees (built via fantasyAssets.createSculptedTree)
 
     const createTaperedTubeGeo = (
       curve: THREE.CatmullRomCurve3,
@@ -3921,50 +3905,23 @@ export class SceneShell {
       name: string,
       tierCount = 5
     ) => {
-      const treeGroup = new THREE.Group();
+      const isMaple = mat === mapleLeafMat;
+      const isYew = mat === yewMat;
+      const treeGroup = createSculptedTree({
+        kind: isMaple ? 'maple' : isYew ? 'yew' : 'pine',
+        scale,
+        seed: x * 0.73 + z * 0.41,
+        barkMat,
+        foliageMat: isMaple ? mapleClusterMat : isYew ? yewClusterMat : pineClusterMat,
+        tierCount,
+        withRoots: nodeId !== null
+      });
       const ty = getTerrainHeight(x, z);
       treeGroup.position.set(x, ty, z);
       this.treeAnchorPositions.push([x, z, scale]);
       this.addRadialAoDisc(x, z, Math.max(0.95, 1.35 * scale), Math.max(0.95, 1.35 * scale), ty, 0.48);
-      const tCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, -0.08, 0),
-        new THREE.Vector3(0.05 * scale, 1.0 * scale, 0.04 * scale),
-        new THREE.Vector3(-0.04 * scale, 2.2 * scale, -0.02 * scale),
-        new THREE.Vector3(0, 3.65 * scale, 0)
-      ]);
-      const trunk = castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(tCurve, 12, 0.23 * scale, 0.045 * scale, 9), barkMat));
-      treeGroup.add(trunk);
-      if (nodeId) addTreeRoots(treeGroup, scale, x + z);
       if (!nodeId) {
         this.worldCollision.addCircle(x, z, Math.max(0.42, 0.36 * scale), 'tree');
-      }
-
-      // 24-32 radial drooping evergreen bough cards arranged in overlapping spiral tiers
-      for (let t = 0; t < tierCount; t++) {
-        const tf = t / Math.max(1, tierCount - 1);
-        const tierY = (1.18 + tf * 2.55) * scale;
-        const cardsInTier = t === tierCount - 1 ? 4 : Math.max(5, 7 - t);
-        const cardLen = THREE.MathUtils.lerp(1.58, 0.68, tf) * scale;
-        const cardWid = cardLen * 0.88;
-        for (let c = 0; c < cardsInTier; c++) {
-          const ang = (c / cardsInTier) * Math.PI * 2 + t * 0.68 + x * 0.2;
-          const card = castShadowMesh(new THREE.Mesh(bowedCardGeo, mat));
-          card.scale.set(cardWid, cardLen, 1);
-          const dist = cardLen * 0.4;
-          card.position.set(Math.cos(ang) * dist, tierY - 0.14 * scale, Math.sin(ang) * dist);
-          card.rotation.order = 'YXZ';
-          card.rotation.y = -ang + Math.PI * 0.5;
-          card.rotation.x = THREE.MathUtils.lerp(1.18, 0.72, tf);
-          treeGroup.add(card);
-        }
-      }
-      // Crown spire tip cards
-      for (const ry of [0, Math.PI * 0.5]) {
-        const topCard = castShadowMesh(new THREE.Mesh(bowedCardGeo, mat));
-        topCard.scale.set(0.72 * scale, 1.05 * scale, 1);
-        topCard.position.set(0, 3.85 * scale, 0);
-        topCard.rotation.y = ry;
-        treeGroup.add(topCard);
       }
       if (nodeId) {
         addTreeHitCyl(treeGroup, 0.85 * scale, 3.4 * scale);
@@ -3974,121 +3931,35 @@ export class SceneShell {
     };
 
     const makeOak = (x: number, z: number, scale: number, nodeId: string, name: string) => {
-      const treeGroup = new THREE.Group();
+      const treeGroup = createSculptedTree({
+        kind: 'oak',
+        scale,
+        seed: x - z,
+        barkMat,
+        foliageMat: oakClusterMat
+      });
       const ty = getTerrainHeight(x, z);
       treeGroup.position.set(x, ty, z);
       this.treeAnchorPositions.push([x, z, scale]);
       this.addRadialAoDisc(x, z, Math.max(1.1, 1.65 * scale), Math.max(1.1, 1.65 * scale), ty, 0.5);
-      const tCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, -0.08, 0),
-        new THREE.Vector3(-0.08 * scale, 0.85 * scale, 0.06 * scale),
-        new THREE.Vector3(0.08 * scale, 1.78 * scale, -0.04 * scale),
-        new THREE.Vector3(0, 2.38 * scale, 0)
-      ]);
-      treeGroup.add(castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(tCurve, 12, 0.31 * scale, 0.14 * scale, 10), barkMat)));
-      addTreeRoots(treeGroup, scale * 1.15, x - z);
-
-      const branchAnchors: Array<[number, number, number]> = [
-        [0, 3.05, 0],
-        [-0.85, 2.48, 0.38],
-        [0.82, 2.52, -0.28],
-        [0.18, 2.66, 0.78],
-        [-0.24, 2.64, -0.74],
-        [0.52, 2.92, 0.42]
-      ];
-      for (let bi = 1; bi < branchAnchors.length; bi++) {
-        const [bx, by, bz] = branchAnchors[bi];
-        const bCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0, 1.55 * scale, 0),
-          new THREE.Vector3(bx * 0.55 * scale, (1.55 + by) * 0.5 * scale, bz * 0.55 * scale),
-          new THREE.Vector3(bx * scale, by * scale, bz * scale)
-        ]);
-        treeGroup.add(castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(bCurve, 10, 0.12 * scale, 0.045 * scale, 8), barkMat)));
-      }
-
-      // 30 layered domed oak-rosette foliage cards around branch tips & crown
-      for (let ai = 0; ai < branchAnchors.length; ai++) {
-        const [ax, ay, az] = branchAnchors[ai];
-        const cardsHere = ai === 0 ? 6 : 5;
-        for (let ci = 0; ci < cardsHere; ci++) {
-          const ang = (ci / cardsHere) * Math.PI * 2 + ai * 0.7;
-          const card = castShadowMesh(new THREE.Mesh(bowedCardGeo, oakLeafMat));
-          const cardSize = (ai === 0 ? 1.55 : 1.24) * scale * (0.9 + (ci % 2) * 0.18);
-          card.scale.set(cardSize, cardSize, 1);
-          const offR = (ai === 0 ? 0.36 : 0.28) * scale;
-          const offY = (ci % 2 === 0 ? 0.22 : -0.1) * scale;
-          card.position.set(
-            (ax + Math.cos(ang) * offR) * scale,
-            ay * scale + offY,
-            (az + Math.sin(ang) * offR) * scale
-          );
-          card.rotation.order = 'YXZ';
-          card.rotation.y = ang;
-          card.rotation.x = -0.68 - (ci % 3) * 0.28;
-          treeGroup.add(card);
-        }
-      }
       addTreeHitCyl(treeGroup, 0.95 * scale, 3.2 * scale);
       this.scene.add(treeGroup);
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
     };
 
     const makeWillow = (x: number, z: number, scale: number, nodeId: string, name: string) => {
-      const treeGroup = new THREE.Group();
+      const treeGroup = createSculptedTree({
+        kind: 'willow',
+        scale,
+        seed: z * 0.91 + x * 0.27,
+        barkMat,
+        foliageMat: willowMat,
+        crownFoliageMat: willowClusterMat
+      });
       const ty = getTerrainHeight(x, z);
       treeGroup.position.set(x, ty, z);
       this.treeAnchorPositions.push([x, z, scale]);
       this.addRadialAoDisc(x, z, Math.max(1.1, 1.55 * scale), Math.max(1.1, 1.55 * scale), ty, 0.48);
-      const tCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, -0.08, 0),
-        new THREE.Vector3(0.1 * scale, 0.9 * scale, -0.05 * scale),
-        new THREE.Vector3(0.28 * scale, 1.95 * scale, 0.04 * scale),
-        new THREE.Vector3(0.22 * scale, 2.5 * scale, 0)
-      ]);
-      treeGroup.add(castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(tCurve, 12, 0.28 * scale, 0.12 * scale, 10), barkMat)));
-      addTreeRoots(treeGroup, scale * 1.1, z);
-
-      // Crown branches
-      for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * Math.PI * 2;
-        const bCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0.2 * scale, 2.15 * scale, 0),
-          new THREE.Vector3(0.2 * scale + Math.cos(ang) * 0.65 * scale, 2.65 * scale, Math.sin(ang) * 0.65 * scale),
-          new THREE.Vector3(0.2 * scale + Math.cos(ang) * 1.15 * scale, 2.48 * scale, Math.sin(ang) * 1.15 * scale)
-        ]);
-        treeGroup.add(castShadowMesh(new THREE.Mesh(createTaperedTubeGeo(bCurve, 8, 0.09 * scale, 0.03 * scale, 7), barkMat)));
-      }
-      // Crown canopy dome cards
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2;
-        const topCard = castShadowMesh(new THREE.Mesh(bowedCardGeo, oakLeafMat));
-        topCard.scale.set(1.38 * scale, 1.38 * scale, 1);
-        topCard.position.set(
-          0.2 * scale + Math.cos(ang) * 0.55 * scale,
-          2.68 * scale + (i % 2) * 0.12 * scale,
-          Math.sin(ang) * 0.55 * scale
-        );
-        topCard.rotation.order = 'YXZ';
-        topCard.rotation.y = ang;
-        topCard.rotation.x = -1.25;
-        treeGroup.add(topCard);
-      }
-      // 18 cascading arched curtain willow cards draping around the full rim
-      for (let i = 0; i < 18; i++) {
-        const ang = (i / 18) * Math.PI * 2;
-        const rad = (0.94 + (i % 2) * 0.18) * scale;
-        const curtain = castShadowMesh(new THREE.Mesh(bowedCardGeo, willowMat));
-        curtain.scale.set(0.95 * scale, 1.98 * scale, 1);
-        curtain.position.set(
-          0.2 * scale + Math.cos(ang) * rad,
-          1.56 * scale,
-          Math.sin(ang) * rad
-        );
-        curtain.rotation.order = 'YXZ';
-        curtain.rotation.y = -ang + Math.PI * 0.5;
-        curtain.rotation.x = 0.08;
-        treeGroup.add(curtain);
-      }
       addTreeHitCyl(treeGroup, 0.95 * scale, 3.0 * scale);
       this.scene.add(treeGroup);
       this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
@@ -4300,16 +4171,16 @@ export class SceneShell {
     });
 
     const addCrate = (x: number, z: number, s = 1, rot = 0.2) => {
-      const crate = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.68 * s, 0.68 * s, 0.68 * s), woodMat));
-      crate.position.set(x, getTerrainHeight(x, z) + 0.31 * s, z);
+      const crate = createIronBandedCrate({ woodMat, ironMat, scale: s });
+      crate.position.set(x, getTerrainHeight(x, z) - 0.02, z);
       crate.rotation.y = rot;
       this.scene.add(crate);
       this.addContactShadow(() => x, () => z, 0.4 * s);
       this.worldCollision.addCircle(x, z, 0.44 * s, 'crate');
     };
     const addBarrel = (x: number, z: number) => {
-      const barrel = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.72, 8), woodMat));
-      barrel.position.set(x, getTerrainHeight(x, z) + 0.34, z);
+      const barrel = createIronBandedBarrel({ woodMat, ironMat, scale: 1.0 });
+      barrel.position.set(x, getTerrainHeight(x, z) - 0.02, z);
       this.scene.add(barrel);
       this.addContactShadow(() => x, () => z, 0.32);
       this.worldCollision.addCircle(x, z, 0.32, 'barrel');
@@ -4827,20 +4698,25 @@ export class SceneShell {
     const lhRail = new THREE.Mesh(new THREE.TorusGeometry(1.78, 0.06, 6, 18), ironMat);
     lhRail.rotation.x = Math.PI / 2;
     lhRail.position.y = 9.45;
-    const lhGlass = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.95, 0.95, 1.65, 14),
-      new THREE.MeshStandardMaterial({ color: '#fff3c4', emissive: '#ffbe44', emissiveIntensity: 2.6, roughness: 0.16 })
-    );
+    const lhGlassMat = new THREE.MeshStandardMaterial({
+      color: '#fff3c4',
+      emissive: '#ffbe44',
+      emissiveIntensity: 2.6,
+      roughness: 0.16
+    });
+    const lhGlass = createLighthouseLanternCrown(ironMat, lhGlassMat, 0.96, 1.65);
     lhGlass.position.y = 9.85;
     const lhRoof = castShadowMesh(new THREE.Mesh(this.createFlaredSpireGeo(1.45, 2.0, 16), crimsonMat));
     lhRoof.position.y = 10.65;
+    // Soft rotating Fresnel lamp optic inside lantern crown (no harsh spotlight cone)
     const beaconPivot = new THREE.Group();
     beaconPivot.position.y = 9.85;
-    const beamConeMat = new THREE.MeshBasicMaterial({ color: '#ffe599', transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide });
-    const beamCone = new THREE.Mesh(new THREE.ConeGeometry(2.8, 16.0, 12, 1, true), beamConeMat);
-    beamCone.rotation.z = Math.PI / 2;
-    beamCone.position.x = 8.0;
-    beaconPivot.add(beamCone);
+    const optic = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.45, 1),
+      new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0.85 })
+    );
+    optic.position.x = 0.25;
+    beaconPivot.add(optic);
     this.lighthouseBeacon = beaconPivot;
     const lhLight = new THREE.PointLight('#ffd275', 4.5, 42);
     lhLight.position.set(0, 10.0, 0);
@@ -5256,24 +5132,15 @@ export class SceneShell {
     // exclusively in the Ironcrag Ridge rocky quarry outside Dawnport.
     const makeNorthOreNode = (x: number, z: number, type: OreVeinType, name: string) => {
       const def = getOreVeinDef(type);
-      const node = new THREE.Group();
+      const node = createOreBoulder({
+        type,
+        stoneMat: darkStoneMat,
+        scale: 1.0,
+        seed: x * 1.3 + z
+      });
       node.position.set(x, getTerrainHeight(x, z), z);
       this.boulderAnchorPositions.push([x, z, 1.18]);
-      const body = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(0.95, 2, x * 1.3 + z), darkStoneMat));
-      body.scale.set(1.2, 0.85, 1.05);
-      body.position.y = 0.48;
-      const veinMat = createOreVeinMaterial(type);
-      applyTwilightShader(veinMat, { rimStrength: 0.55, shadowStrength: 0.3 });
-      for (const [vx, vy, vz] of [
-        [-0.35, 0.68, 0.42],
-        [0.42, 0.56, 0.25],
-        [0.05, 0.86, -0.2]
-      ] as Array<[number, number, number]>) {
-        const vein = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), veinMat);
-        vein.position.set(vx, vy, vz);
-        node.add(vein);
-      }
-      node.add(body, makeHitBox(2.2, 1.6, 2.2, 0.75));
+      node.add(makeHitBox(2.2, 1.6, 2.2, 0.75));
       this.scene.add(node);
       this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', def.nodeId);
       this.registerInteractive(node, { type: 'gathering', id: def.nodeId, name });
@@ -5442,20 +5309,30 @@ export class SceneShell {
     makeRiverBridge('silverbrook_main_bridge', 48.0, 60.0, -6.2, -1.8);
     makeRiverBridge('silverbrook_south_footbridge', 49.0, 61.0, 14.0, 17.6);
 
-    // 3. Crossroads Wayposts with glowing lanterns along Silverbrook Trade Road
+    // 3. Crossroads wrought-iron medieval streetlamps along Silverbrook Trade Road
     for (const [wx, wz] of [
       [30.5, -3.2],
       [48.0, -6.8],
       [70.5, 3.2]
     ] as Array<[number, number]>) {
       const wy = getTerrainHeight(wx, wz);
-      const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.8, 0.22), railWoodMat));
-      post.position.set(wx, wy + 1.4, wz);
-      const arm = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.14), railWoodMat));
-      arm.position.set(wx + 0.35, wy + 2.6, wz);
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.26), lanternGlowMat);
-      lamp.position.set(wx + 0.72, wy + 2.34, wz);
-      this.scene.add(post, arm, lamp);
+      const { group, lanternOffset } = createMedievalStreetlamp({
+        ironMat: darkMetalMat,
+        woodMat: railWoodMat,
+        glowMat: lanternGlowMat,
+        lightColor: '#ffd080',
+        height: 2.55,
+        armReach: 0.56
+      });
+      group.position.set(wx, wy, wz);
+      this.scene.add(group);
+      this.addGlowHalo(
+        new THREE.Vector3(wx + lanternOffset.x, wy + lanternOffset.y, wz + lanternOffset.z),
+        '#ffd080',
+        1.65,
+        wx * 0.3 + wz * 0.5
+      );
+      this.addContactShadow(() => wx, () => wz, 0.3);
       this.worldCollision.addCircle(wx, wz, 0.35, 'prop', `waypost_${wx}`);
     }
 
@@ -5468,40 +5345,17 @@ export class SceneShell {
       kind: keyof typeof foliageMats
     ) => {
       const y = getTerrainHeight(x, z);
-      const grp = new THREE.Group();
+      const grp = createSculptedTree({
+        kind,
+        scale: 1.0,
+        seed: x * 0.7 + z * 0.3,
+        barkMat: timberMat,
+        foliageMat: foliageMats[kind],
+        crownFoliageMat: foliageMats[kind]
+      });
       grp.position.set(x, y, z);
       this.treeAnchorPositions.push([x, z, 1.0]);
       this.addRadialAoDisc(x, z, 1.35, 1.35, y, 0.48);
-      const trunkH = kind === 'magic' ? 2.6 : kind === 'yew' ? 2.2 : 1.9;
-      const trunk = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, trunkH, 7), timberMat));
-      trunk.position.y = trunkH * 0.5;
-      grp.add(trunk);
-      const canopyR = kind === 'magic' ? 1.38 : kind === 'yew' ? 1.25 : 1.12;
-      const lobeOffsets: Array<[number, number, number, number]> = [
-        [0, 0.2, 0, 1.0],
-        [-0.55, -0.05, 0.32, 0.72],
-        [0.58, -0.08, -0.25, 0.7],
-        [0.12, 0.58, -0.28, 0.68]
-      ];
-      for (const [lx, ly, lz, ls] of lobeOffsets) {
-        const lobe = castShadowMesh(
-          new THREE.Mesh(
-            this.createSculptedRockGeo(canopyR * ls, 1, x * 0.7 + z * 0.3 + lx * 5.0),
-            foliageMats[kind]
-          )
-        );
-        lobe.scale.set(1.12, 0.88, 1.05);
-        lobe.position.set(lx * canopyR * 0.62, trunkH + canopyR * 0.48 + ly * canopyR * 0.55, lz * canopyR * 0.62);
-        grp.add(lobe);
-      }
-      if (kind === 'magic') {
-        const halo = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.22, 0),
-          new THREE.MeshBasicMaterial({ color: '#93e5ff' })
-        );
-        halo.position.set(0.9, trunkH + 1.2, 0.6);
-        grp.add(halo);
-      }
       this.scene.add(grp);
       this.worldCollision.addCircle(x, z, 0.72, 'tree', nodeId);
       this.registerInteractive(grp, { type: 'gathering', id: nodeId, name: label });
@@ -5522,17 +5376,14 @@ export class SceneShell {
     const addEastRock = (x: number, z: number, type: OreVeinType, label: string) => {
       const def = getOreVeinDef(type);
       const y = getTerrainHeight(x, z);
-      const grp = new THREE.Group();
+      const grp = createOreBoulder({
+        type,
+        stoneMat: darkStoneMat,
+        scale: 0.88,
+        seed: x * 0.9 + z * 1.1
+      });
       grp.position.set(x, y, z);
       this.boulderAnchorPositions.push([x, z, 0.98]);
-      const boulder = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.88, 1), darkStoneMat));
-      boulder.scale.set(1.15, 0.78, 1.0);
-      boulder.position.y = 0.52;
-      const veinMat = createOreVeinMaterial(type);
-      applyTwilightShader(veinMat, { rimStrength: 0.55, shadowStrength: 0.3 });
-      const vein = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), veinMat);
-      vein.position.set(0.32, 0.68, 0.45);
-      grp.add(boulder, vein);
       this.scene.add(grp);
       this.worldCollision.addCircle(x, z, 0.92, 'ore', def.nodeId);
       this.registerInteractive(grp, { type: 'gathering', id: def.nodeId, name: label });
@@ -5603,16 +5454,16 @@ export class SceneShell {
     this.scene.add(compassRing);
     this.addRadialAoDisc(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z, 3.3, 3.3, townY, 0.52);
 
-    const basinFloor = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.52, 0.42, 16), darkStoneMat));
-    basinFloor.position.set(DAWNPORT_CENTER_X, townY + 0.21, DAWNPORT_CENTER_Z);
-    const basinRim = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.48, 0.34, 16, 1, true), stoneMat));
-    basinRim.position.set(DAWNPORT_CENTER_X, townY + 0.48, DAWNPORT_CENTER_Z);
-    const basinLip = castShadowMesh(new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.14, 8, 16), stoneMat));
-    basinLip.rotation.x = Math.PI / 2;
-    basinLip.position.set(DAWNPORT_CENTER_X, townY + 0.62, DAWNPORT_CENTER_Z);
+    const dawnFountain = createSculptedFountain({
+      stoneMat,
+      darkStoneMat,
+      radius: 2.42,
+      tiers: 3
+    });
+    dawnFountain.group.position.set(DAWNPORT_CENTER_X, townY, DAWNPORT_CENTER_Z);
     const dawnWater = createWaterMesh({
-      width: 4.45,
-      depth: 4.45,
+      width: dawnFountain.basinWaterDiameter,
+      depth: dawnFountain.basinWaterDiameter,
       segments: 12,
       deepColor: '#0f2842',
       shallowColor: '#1f536e',
@@ -5624,11 +5475,10 @@ export class SceneShell {
       sunDirection: SUN_DIR,
       normalMap: this.textures.getWaterNormal(1, 1)
     });
-    dawnWater.position.set(DAWNPORT_CENTER_X, townY + 0.57, DAWNPORT_CENTER_Z);
+    dawnWater.position.y = dawnFountain.basinWaterY;
     this.dawnportFountainWaterMesh = dawnWater;
-    const spire = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 2.1, 8), darkStoneMat));
-    spire.position.set(DAWNPORT_CENTER_X, townY + 1.35, DAWNPORT_CENTER_Z);
-    this.scene.add(basinFloor, basinRim, basinLip, dawnWater, spire);
+    dawnFountain.group.add(dawnWater);
+    this.scene.add(dawnFountain.group);
     this.worldCollision.addCircle(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z, 2.5, 'prop', 'dawnport_fountain');
 
     // Half-Timbered Seafarer Tavern (The Gilded Anchor) + Interactive Cooking Range/Hearth
