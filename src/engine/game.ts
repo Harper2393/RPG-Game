@@ -46,6 +46,12 @@ import {
 } from './devSandbox';
 import { stepRunEnergy } from './runEnergy';
 import {
+  acceptBountyContract,
+  abandonBountyContract,
+  claimBountyReward,
+  rerollBountyContracts
+} from './bounties';
+import {
   CharacterAppearance,
   CombatStyle,
   EquipmentSlot,
@@ -53,6 +59,7 @@ import {
   Gender,
   HairStyle,
   HeadgearStyle,
+  PrayerId,
   RngFn,
   SkillId,
   SpellId
@@ -667,6 +674,75 @@ export class GameEngine {
   restoreFull() {
     fullRestorePlayer(this.state);
     this.emit();
+  }
+
+  /** Restores Prayer points to max at an altar with a Chronicle message. */
+  prayAtAltar(): boolean {
+    const wasFull = this.state.currentPrayer >= this.state.maxPrayer;
+    this.state.currentPrayer = this.state.maxPrayer;
+    this.state.prayerDrainAccumulator = 0;
+    if (wasFull) {
+      logEvent(this.state, 'heal', 'You pray at the altar. Your Prayer points are already fully restored.');
+    } else {
+      logEvent(this.state, 'heal', 'You pray at the altar. Your Prayer points have been fully restored!');
+    }
+    this.emit();
+    return true;
+  }
+
+  /** Toggles an individual combat prayer on or off. */
+  togglePrayer(prayerId: PrayerId): boolean {
+    if (!this.state.activePrayers) {
+      this.state.activePrayers = [];
+    }
+    const idx = this.state.activePrayers.indexOf(prayerId);
+    if (idx !== -1) {
+      this.state.activePrayers.splice(idx, 1);
+      this.emit();
+      return false;
+    }
+    if (this.state.currentPrayer <= 0) {
+      logEvent(this.state, 'warning', 'You have no Prayer points! Pray at an altar to restore them.');
+      this.emit();
+      return false;
+    }
+    this.state.activePrayers.push(prayerId);
+    this.emit();
+    return true;
+  }
+
+  /** Deactivates all active prayers. */
+  deactivateAllPrayers(): void {
+    if (this.state.activePrayers && this.state.activePrayers.length > 0) {
+      this.state.activePrayers = [];
+      this.emit();
+    }
+  }
+
+  // --- Bounty Contracts helpers ---
+
+  acceptBounty(contractId: string) {
+    const res = acceptBountyContract(this.state, contractId);
+    if (res.ok) this.emit();
+    return res;
+  }
+
+  abandonBounty() {
+    const res = abandonBountyContract(this.state);
+    if (res.ok) this.emit();
+    return res;
+  }
+
+  rerollBounties() {
+    const res = rerollBountyContracts(this.state);
+    if (res.ok) this.emit();
+    return res;
+  }
+
+  claimBountyReward() {
+    const res = claimBountyReward(this.state);
+    if (res.ok) this.emit();
+    return res;
   }
 
   chooseDialogue(npcId: string, nodeId: string, choiceId: string) {

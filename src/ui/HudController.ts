@@ -51,11 +51,13 @@ import {
   HairStyle,
   HeadgearStyle,
   InventorySlot,
+  PrayerId,
   SkillId,
   SpellId,
   Gender,
   StorageLike
 } from '../engine/types';
+import { PRAYERS_DATA, getPrayerDef } from '../data/prayersData';
 import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp';
 import { getEmptyEquipSlotIconSvg, getItemIconSvg } from './itemIcons';
 import { isPortraitViewport } from '../platform/orientation';
@@ -63,6 +65,7 @@ import { getSkillIconSvg } from './skillIcons';
 
 export type RightPanelTab =
   | 'combat'
+  | 'prayer'
   | 'inventory'
   | 'skills'
   | 'quests'
@@ -166,6 +169,12 @@ const ICON_COMBAT =
   '<line x1="15" y1="18" x2="18" y2="15" stroke="#e0b96e" stroke-width="1.8" stroke-linecap="round" />' +
   '</svg>';
 
+const ICON_PRAYER =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<circle cx="12" cy="12" r="4" fill="rgba(56,189,248,0.25)" />' +
+  '<path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />' +
+  '</svg>';
+
 const ICON_INVENTORY =
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
   '<rect x="2.5" y="10" width="2.8" height="8" rx="1.4" fill="#6b4423" stroke="#d4a359" stroke-width="1.2" />' +
@@ -214,6 +223,7 @@ const ICON_SETTINGS =
 
 const TAB_LABELS: Record<RightPanelTab, string> = {
   combat: 'Combat Options',
+  prayer: 'Prayer',
   inventory: 'Backpack',
   skills: 'Skills',
   quests: 'Quests',
@@ -287,9 +297,19 @@ export class HudController {
   private currentAreaName: string | null = null;
   private areaBannerTimer: number | null = null;
   private activeRightTab: RightPanelTab = 'inventory';
+  private questSubTab: 'story' | 'bounties' = 'story';
   private isDrawerOpen = false;
   private isChatExpanded = true;
-  private isPrayerActive = false;
+  public get isPrayerActive(): boolean {
+    return (this.engine.state.activePrayers?.length ?? 0) > 0;
+  }
+  public set isPrayerActive(active: boolean) {
+    if (active && (!this.engine.state.activePrayers || this.engine.state.activePrayers.length === 0)) {
+      this.engine.togglePrayer('thick_skin');
+    } else if (!active && this.engine.state.activePrayers?.length) {
+      this.engine.deactivateAllPrayers();
+    }
+  }
   private isRunEnabled = true;
   private currentZoomDistance = ZOOM_DEFAULT;
 
@@ -475,6 +495,7 @@ export class HudController {
 
           <nav class="right-rail" data-role="right-tabs" role="tablist" aria-label="Menu">
             <button type="button" class="rail-tab-btn" data-tab="combat" role="tab" aria-label="Combat Options" title="Combat">${ICON_COMBAT}</button>
+            <button type="button" class="rail-tab-btn" data-tab="prayer" role="tab" aria-label="Prayer" title="Prayer">${ICON_PRAYER}</button>
             <button type="button" class="rail-tab-btn" data-tab="inventory" role="tab" aria-label="Inventory" title="Inventory">${ICON_INVENTORY}</button>
             <button type="button" class="rail-tab-btn" data-tab="skills" role="tab" aria-label="Skills" title="Skills">${ICON_SKILLS}</button>
             <button type="button" class="rail-tab-btn" data-tab="quests" role="tab" aria-label="Quests" title="Quests">${ICON_QUESTS}</button>
@@ -629,9 +650,92 @@ export class HudController {
           this.syncChatState();
           break;
         case 'toggle-prayer':
-          this.isPrayerActive = !this.isPrayerActive;
+          if (this.engine.state.activePrayers && this.engine.state.activePrayers.length > 0) {
+            this.engine.deactivateAllPrayers();
+            this.showToast('Prayers deactivated.');
+          } else {
+            if (this.engine.state.currentPrayer <= 0) {
+              this.showToast('You have no Prayer points! Pray at an altar.');
+            } else {
+              this.engine.togglePrayer('thick_skin');
+              this.showToast('Quick-Prayer: Thick Skin activated.');
+            }
+          }
           this.renderTopLeftOrbs();
+          this.renderRightPanel();
           break;
+        case 'toggle-prayer-id': {
+          const prayerId = target.getAttribute('data-prayer') as PrayerId | null;
+          if (prayerId) {
+            soundEffects.playUiClick();
+            const on = this.engine.togglePrayer(prayerId);
+            this.renderTopLeftOrbs();
+            this.renderRightPanel();
+            if (on) {
+              const def = getPrayerDef(prayerId);
+              if (def) this.showToast(`Activated ${def.name}.`);
+            }
+          }
+          break;
+        }
+        case 'pray-at-altar': {
+          this.prayAtAltar();
+          break;
+        }
+        case 'quest-subtab-story': {
+          this.questSubTab = 'story';
+          this.renderRightPanel();
+          break;
+        }
+        case 'quest-subtab-bounties': {
+          this.questSubTab = 'bounties';
+          this.renderRightPanel();
+          break;
+        }
+        case 'accept-bounty': {
+          const contractId = target.getAttribute('data-contract-id');
+          if (contractId) {
+            const res = this.engine.acceptBounty(contractId);
+            if (!res.ok) {
+              this.showToast(res.reason ?? 'Failed to accept contract.');
+            } else {
+              soundEffects.playUiClick();
+              this.showToast('Bounty contract accepted!');
+              this.renderRightPanel();
+            }
+          }
+          break;
+        }
+        case 'abandon-bounty': {
+          const res = this.engine.abandonBounty();
+          if (!res.ok) {
+            this.showToast(res.reason ?? 'Failed to abandon contract.');
+          } else {
+            soundEffects.playUiClick();
+            this.showToast('Bounty contract abandoned.');
+            this.renderRightPanel();
+          }
+          break;
+        }
+        case 'reroll-bounties': {
+          this.engine.rerollBounties();
+          soundEffects.playUiClick();
+          this.showToast('Bounty board refreshed.');
+          this.renderRightPanel();
+          break;
+        }
+        case 'claim-bounty': {
+          const res = this.engine.claimBountyReward();
+          if (!res.ok) {
+            this.showToast(res.reason ?? 'Cannot claim reward.');
+          } else {
+            soundEffects.playCoinPickupChime();
+            this.showToast(`Claimed ${res.rewardCoins} Coins and bounty rewards!`);
+            this.renderRightPanel();
+            this.renderTopLeftOrbs();
+          }
+          break;
+        }
         case 'toggle-run':
           this.isRunEnabled = !this.isRunEnabled;
           this.onRunToggle?.(this.isRunEnabled);
@@ -1845,6 +1949,10 @@ export class HudController {
     const combatLevel = calculateCombatLevel(state.skills);
     const maxHp = Math.max(1, state.skills.hitpoints.level);
     const hpPct = Math.max(0, Math.min(100, (state.currentHp / maxHp) * 100));
+    const currentPr = state.currentPrayer ?? 10;
+    const maxPr = Math.max(1, state.maxPrayer ?? 10);
+    const prayerPct = Math.max(0, Math.min(100, (currentPr / maxPr) * 100));
+    const hasActivePrayers = (state.activePrayers?.length ?? 0) > 0;
     const gold = countItem(state.inventory, 'coins');
     const hintText = this.stageHint ?? 'Tap world to act • Drag to orbit';
 
@@ -1858,9 +1966,9 @@ export class HudController {
             <span class="orb-tag">HP</span>
           </div>
 
-          <button type="button" class="osrs-orb prayer-orb ${this.isPrayerActive ? 'is-active' : ''}" data-role="prayer-orb" data-action="toggle-prayer" aria-pressed="${this.isPrayerActive}" title="Quick-Prayers">
-            <div class="orb-liquid prayer-liquid" style="height:100%"></div>
-            <span class="orb-value">10/10</span>
+          <button type="button" class="osrs-orb prayer-orb ${hasActivePrayers ? 'is-active' : ''}" data-role="prayer-orb" data-action="toggle-prayer" aria-pressed="${hasActivePrayers}" title="Quick-Prayers">
+            <div class="orb-liquid prayer-liquid" data-role="prayer-liquid" style="height:${prayerPct.toFixed(1)}%"></div>
+            <span class="orb-value" data-role="prayer-text">${currentPr}/${maxPr}</span>
             <span class="orb-tag">PR</span>
           </button>
 
@@ -1885,10 +1993,14 @@ export class HudController {
     if (hpLiq) hpLiq.style.height = `${hpPct.toFixed(1)}%`;
     const hpText = this.topLeftEl.querySelector('[data-role="hp-text"]');
     if (hpText) hpText.textContent = `${state.currentHp}/${maxHp}`;
+    const pLiq = this.topLeftEl.querySelector('[data-role="prayer-liquid"]') as HTMLElement | null;
+    if (pLiq) pLiq.style.height = `${prayerPct.toFixed(1)}%`;
+    const pText = this.topLeftEl.querySelector('[data-role="prayer-text"]');
+    if (pText) pText.textContent = `${currentPr}/${maxPr}`;
     const pOrb = this.topLeftEl.querySelector('button[data-role="prayer-orb"]');
     if (pOrb) {
-      pOrb.classList.toggle('is-active', this.isPrayerActive);
-      pOrb.setAttribute('aria-pressed', String(this.isPrayerActive));
+      pOrb.classList.toggle('is-active', hasActivePrayers);
+      pOrb.setAttribute('aria-pressed', String(hasActivePrayers));
     }
     const rOrb = this.topLeftEl.querySelector('button[data-role="run-orb"]');
     if (rOrb) {
@@ -2020,11 +2132,16 @@ export class HudController {
       }).join(',');
       return `${open}:skills:${skSig}`;
     }
+    if (this.activeRightTab === 'prayer') {
+      const activeP = (s.activePrayers ?? []).join(',');
+      return `${open}:prayer:${s.currentPrayer}:${s.maxPrayer}:${activeP}`;
+    }
     if (this.activeRightTab === 'quests') {
       const qSig = Object.entries(s.quests)
         .map(([id, q]) => `${id}:${q.status}:${q.stepIndex}:${q.branch ?? ''}`)
         .join(',');
-      return `${open}:quests:${qSig}:${Object.values(s.killCounts).join(',')}`;
+      const bSig = `${this.questSubTab}:${s.bounties?.activeContract?.contract.id ?? ''}:${s.bounties?.activeContract?.currentKills ?? 0}:${s.bounties?.activeContract?.completed ?? false}:${s.bounties?.availableContracts?.length ?? 0}`;
+      return `${open}:quests:${qSig}:${bSig}:${Object.values(s.killCounts).join(',')}`;
     }
     if (this.activeRightTab === 'settings') {
       return `${open}:settings:${soundEffects.isMutedState()}:${this.musicPlayer.isEnabled() ? 1 : 0}:${this.isRunEnabled}:${s.autoRetaliate}:${Math.round(this.currentZoomDistance * 10)}`;
@@ -2056,6 +2173,7 @@ export class HudController {
     this.lastRightPanelSig = sig;
 
     if (this.activeRightTab === 'combat') this.renderCombatTab();
+    else if (this.activeRightTab === 'prayer') this.renderPrayerTab();
     else if (this.activeRightTab === 'inventory') this.renderInventoryTab();
     else if (this.activeRightTab === 'skills') this.renderSkillsTab();
     else if (this.activeRightTab === 'quests') this.renderQuestsTab();
@@ -2308,6 +2426,58 @@ export class HudController {
     this.rightBodyEl.innerHTML = `<div class="skills-grid" data-panel="skills">${rows}</div>`;
   }
 
+  private renderPrayerTab(): void {
+    const state = this.engine.state;
+    const current = state.currentPrayer ?? 10;
+    const max = state.maxPrayer ?? 10;
+    const activePrayers = state.activePrayers ?? [];
+    const pct = Math.max(0, Math.min(100, (current / Math.max(1, max)) * 100));
+
+    const prayerCards = PRAYERS_DATA.map((prayer) => {
+      const isActive = activePrayers.includes(prayer.id);
+      return `
+        <div class="prayer-card ${isActive ? 'is-active' : ''}">
+          <div class="prayer-icon-wrap" aria-hidden="true">${prayer.iconSvg}</div>
+          <div class="prayer-info">
+            <div class="prayer-title-row">
+              <span class="prayer-name">${escapeHtml(prayer.name)}</span>
+              <span class="prayer-bonus-badge">${escapeHtml(prayer.bonusText)}</span>
+            </div>
+            <div class="prayer-desc">${escapeHtml(prayer.description)}</div>
+          </div>
+          <button type="button"
+            class="prayer-toggle-btn ${isActive ? 'is-active' : ''}"
+            data-action="toggle-prayer-id"
+            data-prayer="${prayer.id}"
+            aria-pressed="${isActive}">
+            ${isActive ? 'Active' : 'Activate'}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    this.rightBodyEl.innerHTML = `
+      <div class="prayer-panel" data-panel="prayer">
+        <div class="prayer-status-card">
+          <div class="prayer-status-header">
+            <span class="prayer-status-label">Prayer Points</span>
+            <span class="prayer-status-value">${current} / ${max} PR</span>
+          </div>
+          <div class="prayer-bar-wrap">
+            <div class="prayer-bar-fill" style="width: ${pct.toFixed(1)}%"></div>
+          </div>
+          <div class="prayer-status-footer">
+            <span class="prayer-active-summary">${activePrayers.length > 0 ? `${activePrayers.length} active` : 'No active prayers'}</span>
+            <button type="button" class="btn-pray-altar" data-action="pray-at-altar" title="Pray at Altar to recharge Prayer points to full">Pray at Altar</button>
+          </div>
+        </div>
+        <div class="prayer-cards-list">
+          ${prayerCards}
+        </div>
+      </div>
+    `;
+  }
+
   private renderQuestsTab(): void {
     const journal = this.engine.getJournal();
     const cards = journal
@@ -2325,7 +2495,129 @@ export class HudController {
         `;
       })
       .join('');
-    this.rightBodyEl.innerHTML = `<div class="quests-list" data-panel="quests">${cards}</div>`;
+
+    const subtabsHtml = `
+      <div class="quest-subtabs" role="tablist">
+        <button type="button" class="quest-subtab-btn ${this.questSubTab === 'story' ? 'is-active' : ''}" data-action="quest-subtab-story" role="tab" aria-selected="${this.questSubTab === 'story'}">Story Quests</button>
+        <button type="button" class="quest-subtab-btn ${this.questSubTab === 'bounties' ? 'is-active' : ''}" data-action="quest-subtab-bounties" role="tab" aria-selected="${this.questSubTab === 'bounties'}">Bounty Board</button>
+      </div>
+    `;
+
+    if (this.questSubTab === 'bounties') {
+      this.rightBodyEl.innerHTML = `
+        <div class="quests-tab-wrapper">
+          ${subtabsHtml}
+          ${this.renderBountyBoardHtml()}
+        </div>
+      `;
+    } else {
+      this.rightBodyEl.innerHTML = `
+        <div class="quests-tab-wrapper">
+          ${subtabsHtml}
+          <div class="quests-list" data-panel="quests">${cards}</div>
+        </div>
+      `;
+    }
+  }
+
+  private renderBountyBoardHtml(): string {
+    const state = this.engine.state;
+    const bounties = state.bounties;
+    const active = bounties?.activeContract;
+    const available = bounties?.availableContracts ?? [];
+
+    let activeCardHtml = '';
+    if (active) {
+      const pct = Math.min(100, (active.currentKills / Math.max(1, active.contract.requiredKills)) * 100);
+      const itemsText = active.contract.rewardItems
+        .map((it) => {
+          const d = getItemDef(it.itemId);
+          return `${it.quantity}x ${d?.name ?? it.itemId}`;
+        })
+        .join(', ');
+      const rewardSummary = [
+        `${active.contract.rewardCoins} Gold`,
+        itemsText
+      ].filter(Boolean).join(' + ');
+
+      activeCardHtml = `
+        <div class="bounty-active-section">
+          <div class="bounty-section-header">Active Bounty</div>
+          <div class="bounty-card is-active-contract ${active.completed ? 'is-ready' : ''}">
+            <div class="bounty-card-header">
+              <span class="bounty-target-name">${escapeHtml(active.contract.targetName)}</span>
+              <span class="bounty-target-level">Lv ${active.contract.targetCombatLevel}</span>
+            </div>
+            <div class="bounty-location">${ICON_QUESTS} ${escapeHtml(active.contract.location)}</div>
+            <div class="bounty-progress-wrap">
+              <div class="bounty-progress-bar">
+                <div class="bounty-progress-fill" style="width: ${pct.toFixed(1)}%"></div>
+              </div>
+              <span class="bounty-progress-text">${active.currentKills} / ${active.contract.requiredKills} slain</span>
+            </div>
+            <div class="bounty-reward-pill">
+              <span class="reward-title">Reward:</span>
+              <span class="reward-content">${ICON_COIN} ${escapeHtml(rewardSummary)}</span>
+            </div>
+            <div class="bounty-actions">
+              ${
+                active.completed
+                  ? `<button type="button" class="btn-bounty-claim" data-action="claim-bounty">Claim Reward</button>`
+                  : `<button type="button" class="btn-bounty-abandon" data-action="abandon-bounty">Abandon Contract</button>`
+              }
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const availableCards = available.map((c) => {
+      const itemsText = c.rewardItems
+        .map((it) => {
+          const d = getItemDef(it.itemId);
+          return `${it.quantity}x ${d?.name ?? it.itemId}`;
+        })
+        .join(', ');
+      const rewardSummary = [
+        `${c.rewardCoins} Gold`,
+        itemsText
+      ].filter(Boolean).join(' + ');
+
+      const canAccept = !active;
+
+      return `
+        <div class="bounty-card available-contract">
+          <div class="bounty-card-header">
+            <span class="bounty-target-name">${escapeHtml(c.targetName)}</span>
+            <span class="bounty-target-level">Lv ${c.targetCombatLevel}</span>
+          </div>
+          <div class="bounty-location">${ICON_QUESTS} ${escapeHtml(c.location)}</div>
+          <div class="bounty-requirement">Hunt <strong>${c.requiredKills}</strong> targets</div>
+          <div class="bounty-reward-pill">
+            <span class="reward-title">Reward:</span>
+            <span class="reward-content">${ICON_COIN} ${escapeHtml(rewardSummary)}</span>
+          </div>
+          <button type="button" class="btn-bounty-accept" data-action="accept-bounty" data-contract-id="${c.id}" ${canAccept ? '' : 'disabled title="Complete or abandon your active bounty first"'}>
+            Accept Contract
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="bounty-board-panel" data-panel="bounties">
+        ${activeCardHtml}
+        <div class="bounty-available-section">
+          <div class="bounty-section-header">
+            <span>Available Contracts</span>
+            <button type="button" class="btn-bounty-refresh" data-action="reroll-bounties" title="Refresh board with new contracts">Refresh Board</button>
+          </div>
+          <div class="bounty-cards-list">
+            ${availableCards.length > 0 ? availableCards : '<div class="bounty-empty-state">No contracts on the board. Tap Refresh Board.</div>'}
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   private renderEquipmentTab(): void {
@@ -3207,11 +3499,23 @@ export class HudController {
     list.innerHTML = this.buildSandboxItemList(query);
   }
 
+  public prayAtAltar(): boolean {
+    const res = this.engine.prayAtAltar();
+    soundEffects.playCoinPickupChime();
+    this.renderTopLeftOrbs(true);
+    this.renderRightPanel();
+    this.showToast('Your Prayer points have been fully restored!');
+    return res;
+  }
+
   public setStageHint(text: string | null): void {
     this.stageHint = text;
     const pill = this.topLeftEl.querySelector('[data-role="stage-hint"]');
     if (pill) {
       pill.textContent = text ?? 'Tap world to act • Drag to orbit';
+    }
+    if (text && /altar|shrine/i.test(text)) {
+      this.prayAtAltar();
     }
   }
 

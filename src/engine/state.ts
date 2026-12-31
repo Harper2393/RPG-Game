@@ -1,5 +1,6 @@
 import { ENEMIES_DATA } from '../data/enemiesData';
 import { QUESTS_DATA } from '../data/questsData';
+import { createInitialBountyState } from './bounties';
 import { createEmptyEquipment } from './equipment';
 import { addItem, createEmptyInventory, logEvent } from './items';
 import { CharacterAppearance, GameState, QuestProgressState, WorldEnemyState } from './types';
@@ -83,6 +84,10 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
     skills,
     skillBoosts: createEmptySkillBoosts(),
     currentHp: skills.hitpoints.level,
+    currentPrayer: 10,
+    maxPrayer: 10,
+    activePrayers: [],
+    prayerDrainAccumulator: 0,
     runEnergy: 100,
     eatCooldownTicks: 0,
     potionCooldownTicks: 0,
@@ -98,6 +103,7 @@ export function createInitialGameState(playerName = 'Alden'): GameState {
     combat: null,
     worldEnemies: createInitialWorldEnemies(),
     quests: createInitialQuests(),
+    bounties: createInitialBountyState(3),
     killCounts: {},
     stats: {
       totalGathered: 0,
