@@ -125,14 +125,14 @@ export interface MonsterAnimOptions {
   isDead: boolean;
 }
 
-function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
+export function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
   if (obj instanceof THREE.Mesh) {
     obj.castShadow = cast;
     obj.receiveShadow = receive;
   }
 }
 
-function applyShadowRecursive(group: THREE.Object3D): void {
+export function applyShadowRecursive(group: THREE.Object3D): void {
   group.traverse((child) => {
     if (child instanceof THREE.Mesh && !child.userData.isHitVolume && !child.userData.isContactShadow) {
       child.castShadow = true;
@@ -141,7 +141,7 @@ function applyShadowRecursive(group: THREE.Object3D): void {
   });
 }
 
-function makeHitCylinder(radius: number, height: number): THREE.Mesh {
+export function makeHitCylinder(radius: number, height: number): THREE.Mesh {
   const mat = new THREE.MeshBasicMaterial({
     transparent: true,
     opacity: 0,
@@ -155,7 +155,7 @@ function makeHitCylinder(radius: number, height: number): THREE.Mesh {
   return cyl;
 }
 
-function actorMat(
+export function actorMat(
   params: THREE.MeshStandardMaterialParameters,
   rimStrength = 0.56,
   shadowStrength = 0.38,
@@ -166,7 +166,7 @@ function actorMat(
   return mat;
 }
 
-function fabricMaps(textures: ProceduralTextureLibrary): Partial<THREE.MeshStandardMaterialParameters> {
+export function fabricMaps(textures: ProceduralTextureLibrary): Partial<THREE.MeshStandardMaterialParameters> {
   const fab = textures.get('fabric');
   return {
     ...(fab.map ? { map: fab.map } : {}),
@@ -176,7 +176,7 @@ function fabricMaps(textures: ProceduralTextureLibrary): Partial<THREE.MeshStand
   };
 }
 
-function woodMaps(textures: ProceduralTextureLibrary, key: 'timber' | 'bark' = 'timber'): Partial<THREE.MeshStandardMaterialParameters> {
+export function woodMaps(textures: ProceduralTextureLibrary, key: 'timber' | 'bark' = 'timber'): Partial<THREE.MeshStandardMaterialParameters> {
   const tex = textures.get(key);
   return {
     ...(tex.map ? { map: tex.map } : {}),
@@ -186,7 +186,7 @@ function woodMaps(textures: ProceduralTextureLibrary, key: 'timber' | 'bark' = '
   };
 }
 
-function cowMaps(
+export function cowMaps(
   textures: ProceduralTextureLibrary,
   key: 'cow' | 'cowAccent'
 ): Partial<THREE.MeshStandardMaterialParameters> {
@@ -199,7 +199,7 @@ function cowMaps(
   };
 }
 
-function createSculptedHeadGeometry(radialSegs = 20): THREE.LatheGeometry {
+export function createSculptedHeadGeometry(radialSegs = 20): THREE.LatheGeometry {
   // Contoured jawline -> cheekbones -> temples -> crown
   const pts = [
     new THREE.Vector2(0.0, 0.0),
@@ -229,7 +229,7 @@ function createSculptedHeadGeometry(radialSegs = 20): THREE.LatheGeometry {
   return geo;
 }
 
-function createTaperedHairLockGeo(
+export function createTaperedHairLockGeo(
   curve: THREE.CatmullRomCurve3,
   width: number,
   thickness: number,
@@ -287,7 +287,7 @@ function createTaperedHairLockGeo(
   return geo;
 }
 
-function addSculptedFaceFeatures(
+export function addSculptedFaceFeatures(
   headPivot: THREE.Group,
   skinMat: THREE.Material,
   irisHex: string,
@@ -400,7 +400,7 @@ function addSculptedFaceFeatures(
 // axes and pickaxes extend forward out of the fist instead of up through the
 // wrist/forearm. Combined with weaponMount's 0.55 rad tilt this points the blade
 // forward and slightly up (~80 deg from vertical, ~perpendicular to a hanging forearm).
-const MELEE_GRIP_PITCH = 0.85;
+export const MELEE_GRIP_PITCH = 0.85;
 
 // Hand poses. Each finger is a capsule whose local +Y is the finger bone, so
 // rotating around X swings the tip in the Y/Z plane and lets fingers curl around
@@ -425,7 +425,7 @@ function applyHandPose(hand: THREE.Group, pose: 'open' | 'fist' | 'relaxed'): vo
   }
 }
 
-function createSculptedHand(mat: THREE.Material, mirror = false, pose: 'open' | 'fist' | 'relaxed' = 'open'): THREE.Group {
+export function createSculptedHand(mat: THREE.Material, mirror = false, pose: 'open' | 'fist' | 'relaxed' = 'open'): THREE.Group {
   const s = mirror ? -1 : 1;
   const hand = new THREE.Group();
   const palm = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), mat);
@@ -485,7 +485,7 @@ function createCurvedShieldGeometry(): THREE.ExtrudeGeometry {
   return geo;
 }
 
-function createDetailedCapeGeometry(width: number, height: number): {
+export function createDetailedCapeGeometry(width: number, height: number): {
   geo: THREE.PlaneGeometry;
   basePositions: Float32Array;
 } {
@@ -507,7 +507,7 @@ function createDetailedCapeGeometry(width: number, height: number): {
   };
 }
 
-function createTunicTorsoGeometry(): THREE.LatheGeometry {
+export function createTunicTorsoGeometry(): THREE.LatheGeometry {
   // Athletic tapered chest, narrow cinched waist, flared tunic skirt tassets
   const pts = [
     new THREE.Vector2(0.0, -0.22),

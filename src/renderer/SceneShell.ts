@@ -19,16 +19,18 @@ import {
   ArticulatedNpcRig,
   ArticulatedPlayerRig,
   WeaponAnimKind,
-  animateMonster,
-  animateNpc,
-  animatePlayer,
   applyPlayerAppearance,
-  createArticulatedMonster,
-  createArticulatedNpc,
-  createArticulatedPlayer,
   getWeaponAnimKind,
   syncPlayerEquipmentMeshes
 } from './ActorModels';
+import {
+  animateSculptedMonster,
+  animateSculptedNpc,
+  animateSculptedPlayer,
+  createSculptedMonster,
+  createSculptedNpc,
+  createSculptedPlayer
+} from '../world/fantasyCharacters';
 import { HitsplatManager } from './HitsplatManager';
 import { ProceduralTextureLibrary, createProceduralTextures } from './ProceduralTextures';
 import {
@@ -4562,7 +4564,7 @@ export class SceneShell {
     ];
 
     for (const spec of npcSpecs) {
-      const rig = createArticulatedNpc(spec, this.textures);
+      const rig = createSculptedNpc(spec, this.textures);
       rig.root.position.set(spec.x, getTerrainHeight(spec.x, spec.z), spec.z);
       this.scene.add(rig.root);
       this.addContactShadow(() => rig.root.position.x, () => rig.root.position.z, 0.5);
@@ -4642,7 +4644,7 @@ export class SceneShell {
     this.scene.add(this.targetRing);
 
     // 13. Articulated Player Knight
-    this.playerRig = createArticulatedPlayer(this.textures);
+    this.playerRig = createSculptedPlayer(this.textures);
     this.playerGroup = this.playerRig.root;
     const px = DEFAULT_IDLE_PLAYER_POS.x;
     const pz = DEFAULT_IDLE_PLAYER_POS.z;
@@ -5790,7 +5792,7 @@ export class SceneShell {
       { id: 'corin', name: 'Master Artisan Corin', x: 96.8, z: 12.2, robe: '#27272a', trim: '#38bdf8', questId: 'harbor_guild_charter' }
     ];
     for (const spec of dawnportNpcSpecs) {
-      const rig = createArticulatedNpc(spec, this.textures);
+      const rig = createSculptedNpc(spec, this.textures);
       rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
       this.scene.add(rig.root);
       this.addContactShadow(() => rig.root.position.x, () => rig.root.position.z, 0.5);
@@ -5845,7 +5847,7 @@ export class SceneShell {
       },
       townY,
       spawnAmbientNpc: (spec) => {
-        const rig = createArticulatedNpc(spec, this.textures);
+        const rig = createSculptedNpc(spec, this.textures);
         rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
         this.scene.add(rig.root);
         this.npcRigs.push(rig);
@@ -5905,7 +5907,7 @@ export class SceneShell {
     for (const spawn of MONSTER_SPAWNS) {
       const def = getEnemyDef(spawn.enemyId);
       if (!def) continue;
-      const rig = createArticulatedMonster(spawn.enemyId, def, this.textures);
+      const rig = createSculptedMonster(spawn.enemyId, def, this.textures);
       const y = getTerrainHeight(spawn.x, spawn.z);
       rig.root.position.set(spawn.x, y, spawn.z);
       this.scene.add(rig.root);
@@ -7965,7 +7967,7 @@ export class SceneShell {
         ? this.animTime * 5.2
         : 0;
 
-    animatePlayer(this.playerRig, {
+    animateSculptedPlayer(this.playerRig, {
       dt,
       time: this.animTime,
       isWalking: this.isPlayerWalking,
@@ -8041,7 +8043,7 @@ export class SceneShell {
       }
     }
     for (const npc of this.npcRigs) {
-      animateNpc(npc, this.animTime);
+      animateSculptedNpc(npc, this.animTime);
     }
 
     // Roaming Monster AI, Animations & Target Ring Tracking
@@ -8075,7 +8077,7 @@ export class SceneShell {
             this.resurrectMonster(m);
           }
         }
-        animateMonster(m.rig, {
+        animateSculptedMonster(m.rig, {
           time: this.animTime,
           isMoving: false,
           movePhase: m.movePhase,
@@ -8325,7 +8327,7 @@ export class SceneShell {
         (m.aiState === 'chasing' && chaseDist > chaseRange) ||
         m.aiState === 'idle';
 
-      animateMonster(m.rig, {
+      animateSculptedMonster(m.rig, {
         time: this.animTime,
         isMoving,
         movePhase: m.movePhase,
