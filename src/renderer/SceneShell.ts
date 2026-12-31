@@ -38,6 +38,7 @@ import {
   createMagicProjectileTrail,
   createMeleeSlashArc,
   createMossySteppingStones,
+  createWorldEdgeMountainRange,
   disposeObject3D,
   resolveGearTier,
   type MagicTrailEffect,
@@ -95,6 +96,7 @@ import {
   createBlacksmithForge,
   createCastleTower,
   createCurtainWallSegment,
+  createHarborBreakwaterLighthouse,
   createMarketStall,
   createTimberFramedBuilding,
   type MarketStallDisplayKind
@@ -1634,6 +1636,18 @@ export class SceneShell {
   private dawnportFountainWaterMesh: WaterMesh | null = null;
   private lodestoneCrystal: THREE.Mesh | null = null;
   private lighthouseBeacon: THREE.Group | null = null;
+  private worldEdgeMountains: THREE.Group | null = null;
+  private dawnportLighthouseGroup: THREE.Group | null = null;
+  private dawnportLighthouseBeacon: THREE.Group | null = null;
+  private dawnportLighthouseBeamMats: THREE.ShaderMaterial[] = [];
+  private harborBobVessels: Array<{
+    obj: THREE.Object3D;
+    baseY: number;
+    phase: number;
+    ampY: number;
+    ampRoll: number;
+    ampPitch: number;
+  }> = [];
   private skyMat: THREE.ShaderMaterial | null = null;
   private sunbeamMeshes: THREE.Mesh[] = [];
   private sunbeamMats: THREE.ShaderMaterial[] = [];
@@ -1816,7 +1830,7 @@ export class SceneShell {
     const height = container.clientHeight || DEFAULT_STAGE_HEIGHT;
     const aspect = height > 0 ? width / height : DEFAULT_ASPECT;
 
-    this.camera = new THREE.PerspectiveCamera(52, aspect, 0.1, 320);
+    this.camera = new THREE.PerspectiveCamera(52, aspect, 0.1, 950);
     const initialLook = this.computeDesiredLookAt(this.orbitDistance);
     this.currentLookAt.copy(initialLook);
     this.targetLookAt.copy(initialLook);
@@ -1917,7 +1931,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.initOverheadTagSprite();
 
     this.buildSkyDome();
-    this.buildMountainRings();
+    this.buildWorldEdgeMountains();
     this.buildVolumetricSunbeams();
     this.buildWorld();
     this.initCameraOcclusion();
@@ -2777,7 +2791,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   private buildSkyDome(): void {
-    const skyGeo = new THREE.SphereGeometry(380, 28, 18);
+    const skyGeo = new THREE.SphereGeometry(820, 32, 20);
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
@@ -2800,78 +2814,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.scene.add(skyDome);
   }
 
-  private buildMountainRings(): void {
-    const makeRing = (
-      radius: number,
-      baseY: number,
-      amp: number,
-      mistColorHex: string,
-      peakColorHex: string,
-      seed: number
-    ) => {
-      const segs = 72;
-      const geo = new THREE.CylinderGeometry(radius, radius + 3.5, 1, segs, 1, true);
-      const pos = geo.attributes.position as THREE.BufferAttribute;
-      let maxH = baseY + amp;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const y = pos.getY(i);
-        const z = pos.getZ(i);
-        const ang = Math.atan2(z, x);
-        if (y > 0) {
-          const ridge =
-            0.55 +
-            0.28 * Math.sin(ang * 5 + seed) +
-            0.2 * Math.cos(ang * 11 - seed * 1.4) +
-            0.14 * Math.sin(ang * 17 + seed * 0.7) +
-            0.08 * Math.cos(ang * 23 + seed * 1.9);
-          const dip = Math.sin(ang + 1.8) > 0.72 ? 0.68 : 1.0;
-          const h = baseY + ridge * amp * dip;
-          pos.setY(i, h);
-          if (h > maxH) maxH = h;
-        } else {
-          pos.setY(i, -4);
-        }
-      }
-      geo.computeVertexNormals();
-      const mat = new THREE.ShaderMaterial({
-        vertexShader: /* glsl */ `
-          varying float vWorldY;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldY = wp.y;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          uniform vec3 uMistColor;
-          uniform vec3 uPeakColor;
-          uniform float uMaxY;
-          varying float vWorldY;
-          void main() {
-            float h = clamp((vWorldY + 1.2) / max(1.0, uMaxY), 0.0, 1.0);
-            vec3 col = mix(uMistColor, uPeakColor, smoothstep(0.08, 0.78, h));
-            // Clamp so no NaN/Inf reaches the bloom/tone-mapping passes.
-            gl_FragColor = vec4(clamp(col, 0.0, 2.0), 1.0);
-          }
-        `,
-        uniforms: {
-          uMistColor: { value: new THREE.Color(mistColorHex) },
-          uPeakColor: { value: new THREE.Color(peakColorHex) },
-          uMaxY: { value: maxH }
-        },
-        side: THREE.BackSide,
-        fog: false
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.renderOrder = -5;
-      this.scene.add(mesh);
-    };
-
-    // 3 atmospheric mountain silhouette rings blending golden-rose base mist to twilight-indigo peaks
-    makeRing(95, 3.2, 8.5, '#7e4c62', '#2f2648', 0.6);
-    makeRing(130, 4.8, 13.5, '#b06760', '#3d2d57', 2.4);
-    makeRing(175, 6.2, 19.5, '#d88c66', '#56396b', 4.1);
+  private buildWorldEdgeMountains(): void {
+    this.worldEdgeMountains = createWorldEdgeMountainRange({ textures: this.textures });
+    this.scene.add(this.worldEdgeMountains);
   }
 
   private buildVolumetricSunbeams(): void {
@@ -3208,7 +3153,6 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
          aoDist = min(aoDist, tpSdCircle(sp, vec2(-6.2, 11.2), 2.25));
          aoDist = min(aoDist, tpSdBox(sp, vec2(93.5, -5.5), vec2(4.9, 3.4)));
          aoDist = min(aoDist, tpSdBox(sp, vec2(93.5, 17.5), vec2(4.9, 3.4)));
-         aoDist = min(aoDist, tpSdCircle(sp, vec2(117.5, -11.5), 2.65));
          aoDist = min(aoDist, tpSdCircle(sp, vec2(102.0, 6.0), 2.55));
          aoDist = min(aoDist, tpSdCircle(sp, vec2(24.0, 33.0), 3.1));
          float foundationAo = mix(0.60, 1.0, smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.foundationAoRange[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.foundationAoRange[1].toFixed(2)}, aoDist));
@@ -6565,38 +6509,30 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.registerInteractive(furnaceGrp, { type: 'smithing', id: 'smelt_bronze_bar', name: 'Dawnport Blast Furnace' });
     this.registerInteractive(anvil, { type: 'smithing', id: 'forge_bronze_dagger', name: 'Dawnport Anvil' });
 
-    // Tall Dawnport Beacon Lighthouse with sculpted masonry bastion base
-    const lhX = 117.5;
-    const lhZ = -11.5;
-    this.addRadialAoDisc(lhX, lhZ, 3.6, 3.6, townY, 0.54);
-    const lhBandMat = new THREE.MeshStandardMaterial({ color: '#7c2c2c', roughness: 0.86 });
-    applyTwilightShader(lhBandMat, { rimStrength: 0.26, shadowStrength: 0.18, celSpecular: 0.04 });
-    const lhPlinth = createCastleTower({
-      radius: 2.38,
-      height: 4.2,
+    // Offshore Dawnport Harbor Breakwater Lighthouse with rotating volumetric beam
+    const lhX = 186.0;
+    const lhZ = -4.5;
+    const dawnportLh = createHarborBreakwaterLighthouse({
       stoneMat,
       darkStoneMat,
+      plasterMat,
       roofMat,
-      windowGlowMat: lanternGlowMat,
-      metalMat: darkMetalMat,
-      hasSpire: false,
-      hasBanner: false,
-      hasPennant: false,
-      radialSegments: 12,
-      windowCount: 2,
-      pilasterCount: 4
+      ironMat: darkMetalMat,
+      timberMat,
+      lanternGlowMat
     });
-    lhPlinth.position.set(lhX, townY, lhZ);
-    const lhTower = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.22, 10.5, 12), plasterMat));
-    lhTower.position.set(lhX, townY + 9.25, lhZ);
-    const lhBand = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.95, 2.0, 12), lhBandMat));
-    lhBand.position.set(lhX, townY + 8.5, lhZ);
-    const lhCap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(2.05, 2.4, 12), roofMat));
-    lhCap.position.set(lhX, townY + 16.4, lhZ);
-    const lhGlow = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 1.8, 10), lanternGlowMat);
-    lhGlow.position.set(lhX, townY + 14.8, lhZ);
-    this.scene.add(lhPlinth, lhTower, lhBand, lhCap, lhGlow);
-    this.worldCollision.addCircle(lhX, lhZ, 2.55, 'building', 'dawnport_lighthouse');
+    dawnportLh.group.position.set(lhX, OCEAN_WATER_Y, lhZ);
+    this.scene.add(dawnportLh.group);
+    this.dawnportLighthouseGroup = dawnportLh.group;
+    this.dawnportLighthouseBeacon = dawnportLh.beaconPivot;
+    this.dawnportLighthouseBeamMats = dawnportLh.beamMaterials;
+    this.addGlowHalo(
+      new THREE.Vector3(lhX, OCEAN_WATER_Y + dawnportLh.lanternY, lhZ),
+      '#ffe08a',
+      6.4,
+      1.35
+    );
+    this.worldCollision.addCircle(lhX, lhZ, dawnportLh.colliderRadius, 'building', 'dawnport_lighthouse');
 
     // Bank Booth & Market Stalls (Chandlery & Armory shops)
     const addMarketStall = (
@@ -6673,8 +6609,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     // 7. Eastern Harbor Sea & Wooden Harbor Docks (2x waterfront: water starts at x = 160.5;
     //    the pier deck x in [150, 169], z in [0, 12] is registered by the expansion builder).
     this.eastHarborWaterMesh = createWaterMesh({
-      width: 96,
-      depth: 160,
+      width: 145,
+      depth: 210,
       segments: 36,
       deepColor: '#0e2842',
       shallowColor: '#1f536e',
@@ -6687,8 +6623,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       normalMap: this.textures.getWaterNormal(1, 1),
       isOcean: true
     });
-    // Start the water plane at the new shoreline (x = 160.5); width 96 centers it at 208.5.
-    this.eastHarborWaterMesh.position.set(208.5, OCEAN_WATER_Y, 6.0);
+    // Start the water plane at the new shoreline (x = 160.5); width 145 centers it at 233.0.
+    this.eastHarborWaterMesh.position.set(160.5 + 145 * 0.5, OCEAN_WATER_Y, 6.0);
     this.scene.add(this.eastHarborWaterMesh);
 
     // Harbor Fishing Spots
@@ -6796,6 +6732,23 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           navPathIdx: 0
         });
         return rig;
+      }
+    });
+
+    this.harborBobVessels = [];
+    this.scene.traverse((obj) => {
+      const bob = obj.userData?.harborVesselBob as
+        | { baseY: number; phase: number; ampY: number; ampRoll: number; ampPitch: number }
+        | undefined;
+      if (bob && Number.isFinite(bob.baseY)) {
+        this.harborBobVessels.push({
+          obj,
+          baseY: bob.baseY,
+          phase: bob.phase ?? 0,
+          ampY: bob.ampY ?? 0.025,
+          ampRoll: bob.ampRoll ?? 0.014,
+          ampPitch: bob.ampPitch ?? 0.01
+        });
       }
     });
 
@@ -8983,6 +8936,19 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     if (this.lighthouseBeacon) {
       this.lighthouseBeacon.rotation.y += dt * 0.55;
     }
+    if (this.dawnportLighthouseBeacon) {
+      this.dawnportLighthouseBeacon.rotation.y += dt * 0.42;
+    }
+    for (let i = 0; i < this.dawnportLighthouseBeamMats.length; i++) {
+      const uTime = this.dawnportLighthouseBeamMats[i].uniforms.uTime;
+      if (uTime) uTime.value = this.animTime;
+    }
+    for (let i = 0; i < this.harborBobVessels.length; i++) {
+      const v = this.harborBobVessels[i];
+      v.obj.position.y = v.baseY + Math.sin(this.animTime * 1.15 + v.phase) * v.ampY;
+      v.obj.rotation.z = Math.sin(this.animTime * 0.92 + v.phase * 1.3) * v.ampRoll;
+      v.obj.rotation.x = Math.cos(this.animTime * 0.78 + v.phase * 0.8) * v.ampPitch;
+    }
     this.hitsplatMgr.update(dt);
     this.oakhavenCellar?.update(dt, this.animTime, this.playerGroup?.position);
 
@@ -10011,6 +9977,19 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       disposeObject3D(prop);
     }
     this.phase4Props = [];
+    if (this.worldEdgeMountains) {
+      this.scene.remove(this.worldEdgeMountains);
+      disposeObject3D(this.worldEdgeMountains, false);
+      this.worldEdgeMountains = null;
+    }
+    if (this.dawnportLighthouseGroup) {
+      this.scene.remove(this.dawnportLighthouseGroup);
+      disposeObject3D(this.dawnportLighthouseGroup, false);
+      this.dawnportLighthouseGroup = null;
+    }
+    this.dawnportLighthouseBeacon = null;
+    this.dawnportLighthouseBeamMats = [];
+    this.harborBobVessels = [];
     this.oakhavenCellar?.dispose();
     this.oakhavenCellar = null;
     this.disposeComposer();

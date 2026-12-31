@@ -2259,3 +2259,761 @@ export function createMarketStall(opts: MarketStallOptions): THREE.Group {
 
   return group;
 }
+
+// ---------------------------------------------------------------------------
+// 7. Offshore Harbor Breakwater Island Lighthouse
+// ---------------------------------------------------------------------------
+
+export interface HarborBreakwaterLighthouseOptions {
+  stoneMat: THREE.Material;
+  darkStoneMat: THREE.Material;
+  plasterMat: THREE.Material;
+  roofMat: THREE.Material;
+  ironMat: THREE.Material;
+  timberMat?: THREE.Material;
+  lanternGlowMat: THREE.Material;
+}
+
+export interface HarborBreakwaterLighthouseResult {
+  group: THREE.Group;
+  beaconPivot: THREE.Group;
+  beamMaterials: THREE.ShaderMaterial[];
+  lanternY: number;
+  colliderRadius: number;
+}
+
+function markOwnedMat<T extends THREE.Material>(mat: T): T {
+  mat.userData = { ...(mat.userData ?? {}), ownedByTerrainProp: true };
+  return mat;
+}
+
+function createLighthouseSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0xffffffff;
+  };
+}
+
+function createDisplacedRockGeo(
+  baseGeo: THREE.BufferGeometry,
+  scaleX: number,
+  scaleY: number,
+  scaleZ: number,
+  seed: number,
+  opts: {
+    flattenTopY?: number;
+    flattenBottomY?: number;
+    ridgeAmp?: number;
+    noiseAmp?: number;
+  } = {}
+): THREE.BufferGeometry {
+  const geo = baseGeo.index ? baseGeo.toNonIndexed() : baseGeo.clone();
+  baseGeo.dispose();
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const ridgeAmp = opts.ridgeAmp ?? 0.14;
+  const noiseAmp = opts.noiseAmp ?? 0.12;
+  const p1 = seed * 0.71;
+  const p2 = seed * 1.37;
+  const p3 = seed * 2.13;
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const angle = Math.atan2(z, x);
+    const horiz = Math.hypot(x, z);
+
+    const ridge = 1.0 - Math.abs(Math.sin(angle * 5.0 + y * 2.2 + p1));
+    const strata = Math.sin(angle * 3.0 + p2) * 0.5 + Math.cos(angle * 7.0 - y * 3.1 + p3) * 0.5;
+    const radialScale = 1.0 + (ridge - 0.5) * ridgeAmp + strata * noiseAmp;
+
+    if (horiz > 1e-5) {
+      x *= radialScale * scaleX;
+      z *= radialScale * scaleZ;
+    } else {
+      x *= scaleX;
+      z *= scaleZ;
+    }
+
+    y = y * scaleY + Math.sin(angle * 4.0 + p2) * noiseAmp * scaleY * 0.35;
+    if (opts.flattenTopY !== undefined && y > opts.flattenTopY) {
+      y = opts.flattenTopY + (y - opts.flattenTopY) * 0.08;
+    }
+    if (opts.flattenBottomY !== undefined && y < opts.flattenBottomY) {
+      y = opts.flattenBottomY;
+    }
+
+    pos.setXYZ(
+      i,
+      Number.isFinite(x) ? x : 0,
+      Number.isFinite(y) ? y : 0,
+      Number.isFinite(z) ? z : 0
+    );
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createVolumetricBeamMaterial(opts: {
+  opacity: number;
+  nearColor: string;
+  farColor: string;
+  edgePower?: number;
+  falloffPower?: number;
+}): THREE.ShaderMaterial {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: opts.opacity },
+      uNearColor: { value: new THREE.Color(opts.nearColor) },
+      uFarColor: { value: new THREE.Color(opts.farColor) },
+      uEdgePower: { value: opts.edgePower ?? 1.65 },
+      uFalloffPower: { value: opts.falloffPower ?? 1.45 }
+    },
+    vertexShader: `
+      varying float vT;
+      varying vec3 vViewNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        // CylinderGeometry has uv.y = 1.0 at the narrow lantern end and uv.y = 0.0 at the wide far end.
+        vT = clamp(1.0 - uv.y, 0.0, 1.0);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewNormal = normalMatrix * normal;
+        vViewDir = -mvPos.xyz;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uNearColor;
+      uniform vec3 uFarColor;
+      uniform float uEdgePower;
+      uniform float uFalloffPower;
+
+      varying float vT;
+      varying vec3 vViewNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        float nLen = length(vViewNormal);
+        float vLen = length(vViewDir);
+        vec3 n = nLen > 1e-5 ? vViewNormal / nLen : vec3(0.0, 0.0, 1.0);
+        vec3 v = vLen > 1e-5 ? vViewDir / vLen : vec3(0.0, 0.0, 1.0);
+
+        float ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
+        float edgeSoft = pow(max(ndotv, 1e-5), uEdgePower);
+
+        float t = clamp(vT, 0.0, 1.0);
+        float distFade = smoothstep(0.0, 0.06, t) * pow(max(1.0 - t, 1e-5), uFalloffPower);
+
+        float shimmer = 0.94 + 0.06 * sin(uTime * 1.4 - t * 6.0);
+        vec3 color = mix(uNearColor, uFarColor, pow(max(t, 1e-5), 0.72));
+
+        float alpha = clamp(edgeSoft * distFade * shimmer * uOpacity, 0.0, 1.0);
+        vec3 finalColor = clamp(color, vec3(0.0), vec3(1.0));
+        gl_FragColor = vec4(finalColor, alpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false
+  });
+  return markOwnedMat(mat);
+}
+
+/**
+ * Builds the offshore Dawnport breakwater island lighthouse with a sculpted rocky
+ * breakwater, tidal rock collar, sea-foam wash ring, landing steps, mooring posts,
+ * castle-tower masonry bastion plinth, crimson-banded tapered shaft, wrought-iron
+ * lantern gallery, flared crimson-copper cupola spire, and rotating dual volumetric
+ * Fresnel light beams. Local y = 0 sits at the harbor water surface (OCEAN_WATER_Y).
+ */
+export function createHarborBreakwaterLighthouse(
+  opts: HarborBreakwaterLighthouseOptions
+): HarborBreakwaterLighthouseResult {
+  const {
+    stoneMat,
+    darkStoneMat,
+    plasterMat,
+    ironMat,
+    lanternGlowMat
+  } = opts;
+
+  const group = new THREE.Group();
+  group.name = 'harborBreakwaterLighthouse';
+  group.userData.archType = 'harbor_breakwater_lighthouse';
+
+  const lanternY = 17.0;
+  const colliderRadius = 5.6;
+  const rng = createLighthouseSeededRng(42073);
+
+  // Owned local materials (caller-supplied opts.*Mat are never marked owned)
+  const bedrockMat = markOwnedMat(
+    makeTwilightMat('#5a5661', { roughness: 0.92, metalness: 0.04, rimStrength: 0.34, shadowStrength: 0.42 })
+  );
+  const wetRockMat = markOwnedMat(
+    new THREE.MeshStandardMaterial({ color: '#2b3038', roughness: 0.28, metalness: 0.14 })
+  );
+  applyTwilightShader(wetRockMat, { rimStrength: 0.56, shadowStrength: 0.46, celSpecular: 0.44 });
+
+  const localTimberMat = opts.timberMat
+    ? opts.timberMat
+    : markOwnedMat(makeTwilightMat('#5d4633', { roughness: 0.9, rimStrength: 0.28, shadowStrength: 0.4 }));
+  const ropeMat = markOwnedMat(makeTwilightMat('#9e8560', { roughness: 0.94, rimStrength: 0.22, shadowStrength: 0.3 }));
+  const crimsonBandMat = markOwnedMat(
+    new THREE.MeshStandardMaterial({ color: '#842e2e', roughness: 0.86, metalness: 0.04 })
+  );
+  applyTwilightShader(crimsonBandMat, { rimStrength: 0.38, shadowStrength: 0.36, celSpecular: 0.08 });
+  const copperRoofMat = markOwnedMat(
+    new THREE.MeshStandardMaterial({ color: '#8a3a30', roughness: 0.5, metalness: 0.32 })
+  );
+  applyTwilightShader(copperRoofMat, { rimStrength: 0.48, shadowStrength: 0.36, celSpecular: 0.32 });
+  const brassMat = markOwnedMat(
+    new THREE.MeshStandardMaterial({ color: '#c59a45', roughness: 0.32, metalness: 0.82 })
+  );
+  applyTwilightShader(brassMat, { rimStrength: 0.5, shadowStrength: 0.3, celSpecular: 0.45 });
+  const outerGlassMat = markOwnedMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ffe8a8',
+      emissive: '#ffbc47',
+      emissiveIntensity: 1.55,
+      roughness: 0.14,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    })
+  );
+  const fresnelDrumMat = markOwnedMat(
+    new THREE.MeshStandardMaterial({
+      color: '#fff1bc',
+      emissive: '#ffc454',
+      emissiveIntensity: 2.4,
+      roughness: 0.12,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    })
+  );
+  const beaconCoreMat = markOwnedMat(new THREE.MeshBasicMaterial({ color: '#fff8d6' }));
+
+  const foamMat = markOwnedMat(
+    new THREE.ShaderMaterial({
+      vertexShader: `
+        varying vec2 vPosXZ;
+        void main() {
+          vPosXZ = position.xz;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vPosXZ;
+        void main() {
+          float r = length(vPosXZ);
+          float a = atan(vPosXZ.y, vPosXZ.x);
+          float wave = 0.24 * sin(a * 7.0 + 0.6) + 0.16 * cos(a * 13.0 - 0.9);
+          float u = clamp((r - (4.4 + wave)) / 2.2, 0.0, 1.0);
+          float inner = smoothstep(0.0, 0.22, u);
+          float outer = pow(max(1.0 - u, 1e-5), 1.65);
+          float breakUp = 0.72 + 0.28 * sin(a * 19.0 + r * 4.5);
+          float alpha = clamp(inner * outer * breakUp * 0.42, 0.0, 1.0);
+          vec3 foamCol = clamp(vec3(0.84, 0.91, 0.96), vec3(0.0), vec3(1.0));
+          gl_FragColor = vec4(foamCol, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      side: THREE.DoubleSide,
+      fog: false
+    })
+  );
+
+  // -------------------------------------------------------------------------
+  // 1. Sculpted Rocky Breakwater / Island (y: -1.6 .. +1.35, colliderR = 5.6)
+  // -------------------------------------------------------------------------
+  const islandGroup = new THREE.Group();
+  islandGroup.name = 'breakwaterIsland';
+
+  // Central craggy granite/basalt bedrock island
+  const islandGeo = createDisplacedRockGeo(
+    new THREE.IcosahedronGeometry(1.0, 3),
+    4.65,
+    1.52,
+    4.45,
+    11,
+    { flattenTopY: 1.24, flattenBottomY: -1.6, ridgeAmp: 0.2, noiseAmp: 0.12 }
+  );
+  // Shift down slightly so top terrace shoulder sits at y ~ 1.24 and base drops to -1.6
+  islandGeo.translate(0, -0.06, 0);
+  const ipos = islandGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < ipos.count; i++) {
+    const iy = ipos.getY(i);
+    if (iy < -1.58) ipos.setY(i, -1.6);
+    if (iy > 1.28) ipos.setY(i, 1.28);
+  }
+  ipos.needsUpdate = true;
+  islandGeo.computeVertexNormals();
+  const islandMesh = markShadow(new THREE.Mesh(islandGeo, bedrockMat), true, true);
+  islandGroup.add(islandMesh);
+
+  // Flattened dressed-stone masonry terrace plateau at y = +1.25
+  const terrace = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(3.26, 3.68, 0.56, 16), stoneMat), true, true);
+  terrace.position.y = 0.97; // top at y = 1.25
+  islandGroup.add(terrace);
+
+  // Low segmented perimeter stone curb rim (y = 1.20 .. 1.35) open on the -X landing steps side
+  const curbGeo = new THREE.BoxGeometry(0.92, 0.18, 0.42);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    // Leave harbor-side landing step opening clear around -X (angle = -PI/2 in sin/cos space)
+    const dirX = Math.sin(a);
+    const dirZ = Math.cos(a);
+    if (dirX < -0.78 && Math.abs(dirZ) < 0.6) continue;
+    const curb = markShadow(new THREE.Mesh(curbGeo, darkStoneMat), true, true);
+    curb.position.set(dirX * 3.16, 1.26, dirZ * 3.16);
+    curb.rotation.y = a;
+    islandGroup.add(curb);
+  }
+
+  // Dark wet tidal rock collar (y ∈ [-0.2, 0.35])
+  const wetCollarGeo = createDisplacedRockGeo(
+    new THREE.CylinderGeometry(4.35, 5.18, 0.55, 28, 2),
+    1.0,
+    1.0,
+    1.0,
+    29,
+    { flattenTopY: 0.275, flattenBottomY: -0.275, ridgeAmp: 0.16, noiseAmp: 0.08 }
+  );
+  wetCollarGeo.translate(0, 0.075, 0); // spans [-0.2, +0.35]
+  const wetCollar = markShadow(new THREE.Mesh(wetCollarGeo, wetRockMat), false, true);
+  islandGroup.add(wetCollar);
+
+  // Subtle translucent sea-foam wash ring at y = +0.03
+  const foamGeo = new THREE.RingGeometry(4.1, 6.85, 64, 3);
+  foamGeo.rotateX(-Math.PI * 0.5);
+  const foamRing = new THREE.Mesh(foamGeo, foamMat);
+  foamRing.position.y = 0.03;
+  foamRing.renderOrder = 2;
+  foamRing.castShadow = false;
+  foamRing.receiveShadow = false;
+  foamRing.raycast = () => {};
+  islandGroup.add(foamRing);
+
+  // 14 jagged wave-breaker reef boulders around the breakwater perimeter
+  const boulderCount = 16;
+  for (let i = 0; i < boulderCount; i++) {
+    const baseAngle = (i / boulderCount) * Math.PI * 2 + (rng() - 0.5) * 0.18;
+    const bx = Math.sin(baseAngle);
+    const bz = Math.cos(baseAngle);
+    // Keep the landing steps channel on -X unobstructed
+    if (bx < -0.84 && Math.abs(bz) < 0.42) continue;
+    const dist = 4.25 + rng() * 0.92;
+    const sx = 0.58 + rng() * 0.46;
+    const sy = 0.62 + rng() * 0.58;
+    const sz = 0.54 + rng() * 0.46;
+    const bGeo = createDisplacedRockGeo(
+      new THREE.DodecahedronGeometry(1.0, 1),
+      sx,
+      sy,
+      sz,
+      100 + i * 17,
+      { flattenBottomY: -0.95, ridgeAmp: 0.24, noiseAmp: 0.16 }
+    );
+    const mat = i % 3 === 0 ? wetRockMat : bedrockMat;
+    const boulder = markShadow(new THREE.Mesh(bGeo, mat), true, true);
+    boulder.position.set(bx * dist, 0.12 + rng() * 0.26, bz * dist);
+    boulder.rotation.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2, (rng() - 0.5) * 0.22);
+    islandGroup.add(boulder);
+  }
+
+  // Stepped stone breakwater arms sheltering the harbor side (-X arcs)
+  for (const side of [-1, 1] as const) {
+    for (let s = 0; s < 4; s++) {
+      const a = Math.PI + side * (0.48 + s * 0.22); // around -X (using x = cos(a), z = sin(a))
+      const armR = 4.65 + s * 0.22;
+      const blockH = 1.95 - s * 0.22;
+      const block = markShadow(
+        new THREE.Mesh(new THREE.BoxGeometry(1.05, blockH, 0.92), s % 2 === 0 ? stoneMat : darkStoneMat),
+        true,
+        true
+      );
+      block.position.set(Math.cos(a) * armR, blockH * 0.5 - 0.95, Math.sin(a) * armR);
+      block.rotation.y = -a;
+      const cap = markShadow(new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.14, 1.02), darkStoneMat), false, true);
+      cap.position.set(block.position.x, blockH - 0.95 + 0.06, block.position.z);
+      cap.rotation.y = -a;
+      islandGroup.add(block, cap);
+    }
+  }
+
+  // Carved stone landing steps on the harbor-facing (-X) side
+  const stepCount = 5;
+  for (let s = 0; s < stepCount; s++) {
+    const t = s / (stepCount - 1);
+    const sx = -3.32 - t * 1.68;
+    const topY = 1.18 - t * 0.96;
+    const stepH = topY + 0.45;
+    const step = markShadow(
+      new THREE.Mesh(new THREE.BoxGeometry(0.56, stepH, 1.48), s % 2 === 0 ? stoneMat : darkStoneMat),
+      true,
+      true
+    );
+    step.position.set(sx, topY - stepH * 0.5, 0);
+    islandGroup.add(step);
+  }
+  // Low flanking stone cheek walls beside landing steps
+  for (const sz of [-0.84, 0.84] as const) {
+    const cheek = markShadow(new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.95, 0.24), darkStoneMat), true, true);
+    cheek.position.set(-4.16, 0.42, sz);
+    cheek.rotation.z = 0.24;
+    islandGroup.add(cheek);
+  }
+
+  // Weathered timber mooring posts + rope coil near the landing steps
+  const addMooringPost = (px: number, pz: number, h: number) => {
+    const post = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.155, h, 8), localTimberMat), true, true);
+    post.position.set(px, h * 0.5 - 0.25, pz);
+    const cap = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.135, 0.08, 8), ironMat), false, true);
+    cap.position.set(px, h - 0.25 + 0.03, pz);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.07, 8), ironMat);
+    band.position.set(px, h - 0.52, pz);
+    const rope = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.032, 6, 12), ropeMat);
+    rope.rotation.x = Math.PI * 0.5;
+    rope.position.set(px, h - 0.68, pz);
+    islandGroup.add(post, cap, band, rope);
+  };
+  addMooringPost(-4.85, -1.24, 1.48);
+  addMooringPost(-4.52, 1.24, 1.18);
+
+  group.add(islandGroup);
+
+  // -------------------------------------------------------------------------
+  // 2. Bastion Plinth (createCastleTower => counts.castle_tower >= 17)
+  // -------------------------------------------------------------------------
+  const bastion = createCastleTower({
+    radius: 2.45,
+    height: 4.2,
+    stoneMat,
+    darkStoneMat,
+    roofMat: opts.roofMat,
+    windowGlowMat: lanternGlowMat,
+    metalMat: ironMat,
+    hasSpire: false,
+    hasBanner: false,
+    hasPennant: false,
+    radialSegments: 14,
+    windowCount: 3,
+    pilasterCount: 6
+  });
+  bastion.position.y = 1.15;
+  group.add(bastion);
+
+  // -------------------------------------------------------------------------
+  // 3. Tapered Multi-Course Lighthouse Tower Shaft (y = 5.15 .. 15.6)
+  // -------------------------------------------------------------------------
+  const shaftY0 = 5.15;
+  const shaftY1 = 15.6;
+  const shaftR = (y: number): number =>
+    THREE.MathUtils.lerp(2.22, 1.48, (y - shaftY0) / (shaftY1 - shaftY0));
+
+  const courses: Array<{ y0: number; y1: number; mat: THREE.Material }> = [
+    { y0: 5.15, y1: 7.15, mat: plasterMat },
+    { y0: 7.15, y1: 8.95, mat: crimsonBandMat },
+    { y0: 8.95, y1: 11.25, mat: plasterMat },
+    { y0: 11.25, y1: 12.95, mat: crimsonBandMat },
+    { y0: 12.95, y1: 14.85, mat: plasterMat },
+    { y0: 14.85, y1: 15.6, mat: stoneMat }
+  ];
+  for (const c of courses) {
+    const h = c.y1 - c.y0;
+    const seg = markShadow(
+      new THREE.Mesh(new THREE.CylinderGeometry(shaftR(c.y1), shaftR(c.y0), h, 20), c.mat),
+      true,
+      true
+    );
+    seg.position.y = c.y0 + h * 0.5;
+    group.add(seg);
+  }
+
+  // Dressed-stone stringcourse rings between courses
+  for (const ry of [7.15, 8.95, 11.25, 12.95, 14.85]) {
+    const r = shaftR(ry);
+    const ring = markShadow(
+      new THREE.Mesh(new THREE.CylinderGeometry(r + 0.1, r + 0.11, 0.2, 20), darkStoneMat),
+      true,
+      true
+    );
+    ring.position.y = ry;
+    group.add(ring);
+  }
+
+  // Spiraling warm arrow-slit windows ascending the tower shaft
+  const slitHeights = [6.35, 8.15, 10.1, 12.05, 13.95];
+  for (let i = 0; i < slitHeights.length; i++) {
+    const wy = slitHeights[i];
+    const wa = -Math.PI * 0.45 + i * 1.32;
+    const wr = shaftR(wy) - 0.03;
+    addMullionedWindow(
+      group,
+      Math.sin(wa) * wr,
+      wy,
+      Math.cos(wa) * wr,
+      wa,
+      0.3,
+      0.82,
+      ironMat,
+      darkStoneMat,
+      lanternGlowMat,
+      true
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. Gallery Deck & Wrought-Iron Railing (y = 15.6 .. 16.45)
+  // -------------------------------------------------------------------------
+  const cornice = markShadow(
+    new THREE.Mesh(new THREE.CylinderGeometry(2.14, 1.48, 0.42, 20), darkStoneMat),
+    true,
+    true
+  );
+  cornice.position.y = 15.81;
+  const gallerySlab = markShadow(
+    new THREE.Mesh(new THREE.CylinderGeometry(2.24, 2.16, 0.16, 20), stoneMat),
+    true,
+    true
+  );
+  gallerySlab.position.y = 16.04;
+  group.add(cornice, gallerySlab);
+
+  const deckCorbelGeo = new THREE.BoxGeometry(0.24, 0.36, 0.42);
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    const cb = markShadow(new THREE.Mesh(deckCorbelGeo, darkStoneMat), false, true);
+    cb.position.set(Math.sin(a) * 1.72, 15.54, Math.cos(a) * 1.72);
+    cb.rotation.y = a;
+    group.add(cb);
+  }
+
+  const railTop = markShadow(new THREE.Mesh(new THREE.TorusGeometry(2.14, 0.048, 6, 28), ironMat), false, true);
+  railTop.rotation.x = Math.PI * 0.5;
+  railTop.position.y = 16.45;
+  const railMid = new THREE.Mesh(new THREE.TorusGeometry(2.14, 0.03, 6, 28), ironMat);
+  railMid.rotation.x = Math.PI * 0.5;
+  railMid.position.y = 16.26;
+  group.add(railTop, railMid);
+
+  const stanchionGeo = new THREE.CylinderGeometry(0.03, 0.034, 0.42, 6);
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const st = new THREE.Mesh(stanchionGeo, ironMat);
+    st.position.set(Math.cos(a) * 2.14, 16.25, Math.sin(a) * 2.14);
+    group.add(st);
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. Glazed Lantern Room & Cupola Spire (y = 16.0 .. 19.9, lanternY = 17.0)
+  // -------------------------------------------------------------------------
+  const lanternBase = markShadow(
+    new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.44, 0.42, 18), ironMat),
+    true,
+    true
+  );
+  lanternBase.position.y = 16.21;
+  group.add(lanternBase);
+
+  const glassDrum = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.22, 1.22, 1.26, 20, 1, true),
+    outerGlassMat
+  );
+  glassDrum.position.y = lanternY + 0.03;
+  glassDrum.renderOrder = 3;
+  glassDrum.raycast = () => {};
+  group.add(glassDrum);
+
+  // Subtle glowing warm trim rings referencing caller's lanternGlowMat
+  for (const gy of [16.46, 17.58]) {
+    const glowTrim = new THREE.Mesh(new THREE.TorusGeometry(1.16, 0.035, 6, 20), lanternGlowMat);
+    glowTrim.rotation.x = Math.PI * 0.5;
+    glowTrim.position.y = gy;
+    group.add(glowTrim);
+  }
+
+  // Multi-mullion wrought-iron lantern cage
+  for (const ry of [16.42, 17.03, 17.65]) {
+    const cageRing = markShadow(new THREE.Mesh(new THREE.TorusGeometry(1.26, 0.052, 6, 24), ironMat), false, true);
+    cageRing.rotation.x = Math.PI * 0.5;
+    cageRing.position.y = ry;
+    group.add(cageRing);
+  }
+  const mullionGeo = new THREE.CylinderGeometry(0.04, 0.042, 1.28, 6);
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const m = markShadow(new THREE.Mesh(mullionGeo, ironMat), false, true);
+    m.position.set(Math.cos(a) * 1.25, 17.03, Math.sin(a) * 1.25);
+    group.add(m);
+  }
+
+  // Upper cornice cap & flared crimson-copper cupola spire + turned brass finial (apex y = 19.9)
+  const lanternCap = markShadow(
+    new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.32, 0.24, 18), ironMat),
+    true,
+    true
+  );
+  lanternCap.position.y = 17.74;
+  group.add(lanternCap);
+
+  const cupola = markShadow(
+    new THREE.Mesh(createFlaredSpireRoofGeo(1.36, 1.56, 16, 1.18), copperRoofMat),
+    true,
+    true
+  );
+  cupola.position.y = 17.8;
+  group.add(cupola);
+
+  const finialPts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.14, 0.06),
+    new THREE.Vector2(0.07, 0.14),
+    new THREE.Vector2(0.12, 0.24),
+    new THREE.Vector2(0.035, 0.42),
+    new THREE.Vector2(0.015, 0.58),
+    new THREE.Vector2(0.0, 0.62)
+  ];
+  const finial = new THREE.Mesh(new THREE.LatheGeometry(finialPts, 10), brassMat);
+  finial.position.y = 19.28; // apex y = 19.90
+  group.add(finial);
+
+  // -------------------------------------------------------------------------
+  // 6. Stationary Beacon Light + Rotating Volumetric Fresnel Light Beams
+  // -------------------------------------------------------------------------
+  const pointLight = new THREE.PointLight('#ffd275', 6.5, 72);
+  pointLight.position.set(0, lanternY, 0);
+  group.add(pointLight);
+
+  const innerFresnel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.64, 0.64, 0.88, 16, 1, true),
+    fresnelDrumMat
+  );
+  innerFresnel.position.y = lanternY;
+  innerFresnel.renderOrder = 3;
+  innerFresnel.raycast = () => {};
+  group.add(innerFresnel);
+
+  const beaconPivot = new THREE.Group();
+  beaconPivot.name = 'beaconPivot';
+  beaconPivot.position.set(0, lanternY, 0);
+
+  // Rotating brass optic carriage + incandescent core
+  const lensFrameRingGeo = new THREE.TorusGeometry(0.36, 0.042, 6, 16);
+  for (const sx of [-1, 1] as const) {
+    const bezel = new THREE.Mesh(lensFrameRingGeo, brassMat);
+    bezel.rotation.y = Math.PI * 0.5;
+    bezel.position.x = sx * 0.44;
+    beaconPivot.add(bezel);
+
+    const bullseye = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8), beaconCoreMat);
+    bullseye.scale.set(0.42, 1.0, 1.0);
+    bullseye.position.x = sx * 0.42;
+    bullseye.raycast = () => {};
+    beaconPivot.add(bullseye);
+  }
+  const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.94, 8), ironMat);
+  const coreBulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 10), beaconCoreMat);
+  coreBulb.raycast = () => {};
+  const carriageStrap = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.032, 6, 20), brassMat);
+  beaconPivot.add(spindle, coreBulb, carriageStrap);
+
+  // Beam shader materials (returned to caller for uTime animation)
+  const coreBeamMat = createVolumetricBeamMaterial({
+    opacity: 0.34,
+    nearColor: '#fff2c2',
+    farColor: '#ffb347',
+    edgePower: 1.65,
+    falloffPower: 1.45
+  });
+  const hazeBeamMat = createVolumetricBeamMaterial({
+    opacity: 0.14,
+    nearColor: '#ffe9b0',
+    farColor: '#ffb347',
+    edgePower: 1.65,
+    falloffPower: 1.45
+  });
+  const counterBeamMat = createVolumetricBeamMaterial({
+    opacity: 0.16,
+    nearColor: '#fff2c2',
+    farColor: '#ffb347',
+    edgePower: 1.65,
+    falloffPower: 1.45
+  });
+  const beamMaterials: THREE.ShaderMaterial[] = [coreBeamMat, hazeBeamMat, counterBeamMat];
+
+  // Primary coaxial volumetric beams pointing along +X, pitched ~0.12 rad downward toward harbor water
+  const primaryBeamGroup = new THREE.Group();
+  primaryBeamGroup.position.set(0.35, 0, 0);
+  primaryBeamGroup.rotation.z = -0.12;
+
+  const coreBeamGeo = new THREE.CylinderGeometry(0.36, 3.6, 42, 24, 1, true);
+  coreBeamGeo.translate(0, -21, 0);
+  coreBeamGeo.rotateZ(Math.PI * 0.5); // narrow end (uv.y = 1) at x = 0, wide end (uv.y = 0) at x = +42
+  coreBeamGeo.computeBoundingSphere();
+  const coreBeamMesh = new THREE.Mesh(coreBeamGeo, coreBeamMat);
+  coreBeamMesh.renderOrder = 4;
+  coreBeamMesh.castShadow = false;
+  coreBeamMesh.receiveShadow = false;
+  coreBeamMesh.raycast = () => {};
+
+  const hazeBeamGeo = new THREE.CylinderGeometry(0.68, 10.2, 66, 28, 1, true);
+  hazeBeamGeo.translate(0, -33, 0);
+  hazeBeamGeo.rotateZ(Math.PI * 0.5); // narrow end at x = 0, wide end at x = +66
+  hazeBeamGeo.computeBoundingSphere();
+  const hazeBeamMesh = new THREE.Mesh(hazeBeamGeo, hazeBeamMat);
+  hazeBeamMesh.renderOrder = 4;
+  hazeBeamMesh.castShadow = false;
+  hazeBeamMesh.receiveShadow = false;
+  hazeBeamMesh.raycast = () => {};
+
+  primaryBeamGroup.add(coreBeamMesh, hazeBeamMesh);
+  beaconPivot.add(primaryBeamGroup);
+
+  // Softer opposite twin-optic counter-beam along -X, also pitched ~0.12 rad downward
+  const counterBeamGroup = new THREE.Group();
+  counterBeamGroup.position.set(-0.35, 0, 0);
+  counterBeamGroup.rotation.z = 0.12;
+
+  const counterBeamGeo = new THREE.CylinderGeometry(0.32, 3.2, 24, 22, 1, true);
+  counterBeamGeo.translate(0, -12, 0);
+  counterBeamGeo.rotateZ(-Math.PI * 0.5); // narrow end at x = 0, wide end at x = -24
+  counterBeamGeo.computeBoundingSphere();
+  const counterBeamMesh = new THREE.Mesh(counterBeamGeo, counterBeamMat);
+  counterBeamMesh.renderOrder = 4;
+  counterBeamMesh.castShadow = false;
+  counterBeamMesh.receiveShadow = false;
+  counterBeamMesh.raycast = () => {};
+
+  counterBeamGroup.add(counterBeamMesh);
+  beaconPivot.add(counterBeamGroup);
+
+  group.add(beaconPivot);
+
+  return {
+    group,
+    beaconPivot,
+    beamMaterials,
+    lanternY,
+    colliderRadius
+  };
+}
+

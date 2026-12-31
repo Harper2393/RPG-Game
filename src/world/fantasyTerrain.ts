@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ItemDef } from '../engine/types';
 import { applyShadowRecursive } from '../renderer/ActorModels';
 import { applyTwilightShader } from '../renderer/TwilightShader';
+import type { ProceduralTextureLibrary, TextureSet } from '../renderer/ProceduralTextures';
 
 export type GearTierKey = 'bronze' | 'iron' | 'steel' | 'mithril' | 'adamant' | 'rune';
 
@@ -2351,3 +2352,534 @@ export function createMagicProjectileTrail(options: MagicTrailOptions = {}): Mag
     }
   };
 }
+
+// ============================================================================
+// 6. Distant World-Edge Mountain Range (Twilight Princess / FFX Horizon Ring)
+// ============================================================================
+
+export interface WorldEdgeMountainRangeOptions {
+  textures?: ProceduralTextureLibrary | null;
+  seed?: number;
+}
+
+type MountainSector = 'north' | 'west' | 'south' | 'east';
+
+interface MountainPeakSpec {
+  x: number;
+  z: number;
+  baseRadius: number;
+  height: number;
+  tier: 'major' | 'foothill';
+  sector: MountainSector;
+  seed: number;
+}
+
+const MOUNTAIN_BASE_Y = -4.0;
+const MOUNTAIN_PLAYABLE_SAFE_HALF = 177.5;
+const MOUNTAIN_HARBOR_SAFE_EAST_X = 256.5;
+const MOUNTAIN_MAX_RADIAL_MOD = 1.08;
+const MOUNTAIN_MAX_ASPECT = 1.09;
+
+// Twilight Princess / Final Fantasy X alpine palette
+const MOUNTAIN_COLOR_BASE = new THREE.Color('#595268'); // misty heather-slate base
+const MOUNTAIN_COLOR_GRANITE = new THREE.Color('#7c736d'); // weathered granite
+const MOUNTAIN_COLOR_WARM_CLIFF = new THREE.Color('#96897c'); // twilight-warmed cliff stone
+const MOUNTAIN_COLOR_CREVICE = new THREE.Color('#4c4856'); // darker recessed crevices
+const MOUNTAIN_COLOR_SNOW_COOL = new THREE.Color('#edf2f8'); // cool snow/mist summit
+const MOUNTAIN_COLOR_SNOW_WARM = new THREE.Color('#f6e7dc'); // warm alpenglow summit
+
+function mountainSmoothstep(edge0: number, edge1: number, x: number): number {
+  const denom = edge1 - edge0;
+  if (Math.abs(denom) < 1e-6) return x >= edge1 ? 1 : 0;
+  const t = THREE.MathUtils.clamp((x - edge0) / denom, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function makeMountainRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function enforceOuterPerimeterVertex(
+  wx: number,
+  wz: number,
+  sector: MountainSector
+): [number, number] {
+  let outX = Number.isFinite(wx) ? wx : sector === 'west' ? -220 : sector === 'east' ? 300 : 0;
+  let outZ = Number.isFinite(wz) ? wz : sector === 'north' ? -220 : sector === 'south' ? 220 : 0;
+
+  const insidePlayable =
+    Math.abs(outX) <= 176 && Math.abs(outZ) <= 176;
+  const insideHarborCorridor =
+    outZ >= -90 && outZ <= 100 && outX >= -176 && outX <= 255;
+
+  if (insidePlayable || insideHarborCorridor) {
+    if (sector === 'north') {
+      outZ = Math.min(outZ, -MOUNTAIN_PLAYABLE_SAFE_HALF);
+    } else if (sector === 'south') {
+      outZ = Math.max(outZ, MOUNTAIN_PLAYABLE_SAFE_HALF);
+    } else if (sector === 'west') {
+      outX = Math.min(outX, -MOUNTAIN_PLAYABLE_SAFE_HALF);
+    } else {
+      outX = Math.max(outX, MOUNTAIN_HARBOR_SAFE_EAST_X);
+    }
+  }
+
+  return [outX, outZ];
+}
+
+function clampPeakRadiusForSector(
+  x: number,
+  z: number,
+  desiredRadius: number,
+  sector: MountainSector,
+  minRadius: number
+): number {
+  const footprintFactor = MOUNTAIN_MAX_ASPECT * MOUNTAIN_MAX_RADIAL_MOD;
+  let maxAllowed = desiredRadius;
+
+  if (sector === 'north') {
+    maxAllowed = Math.min(maxAllowed, (Math.abs(z) - MOUNTAIN_PLAYABLE_SAFE_HALF) / footprintFactor);
+  } else if (sector === 'south') {
+    maxAllowed = Math.min(maxAllowed, (z - MOUNTAIN_PLAYABLE_SAFE_HALF) / footprintFactor);
+  } else if (sector === 'west') {
+    maxAllowed = Math.min(maxAllowed, (Math.abs(x) - MOUNTAIN_PLAYABLE_SAFE_HALF) / footprintFactor);
+  } else {
+    maxAllowed = Math.min(maxAllowed, (x - MOUNTAIN_HARBOR_SAFE_EAST_X) / footprintFactor);
+  }
+
+  return Math.max(minRadius, Math.min(desiredRadius, maxAllowed));
+}
+
+function createMountainRockMaterial(
+  texSet: TextureSet | null,
+  bumpScale: number,
+  normalStrength: number
+): THREE.MeshStandardMaterial {
+  const params: THREE.MeshStandardMaterialParameters = {
+    vertexColors: true,
+    roughness: 0.89,
+    metalness: 0.04
+  };
+  if (texSet) {
+    if (texSet.map) params.map = texSet.map;
+    if (texSet.bumpMap) {
+      params.bumpMap = texSet.bumpMap;
+      params.bumpScale = bumpScale;
+    }
+    if (texSet.normalMap) {
+      params.normalMap = texSet.normalMap;
+      params.normalScale = new THREE.Vector2(normalStrength, normalStrength);
+    }
+    if (texSet.roughnessMap) params.roughnessMap = texSet.roughnessMap;
+  }
+  const mat = new THREE.MeshStandardMaterial(params);
+  applyTwilightShader(mat, {
+    rimStrength: 0.42,
+    shadowStrength: 0.34,
+    celSpecular: 0.08
+  });
+  mat.userData.ownedByTerrainProp = true;
+  return mat;
+}
+
+/**
+ * Builds a single sculpted multi-ring radial alpine peak or rocky foothill spur
+ * with sharp multi-octave arête ridges, horizontal strata ledges, asymmetric
+ * summit spire, elevation/ridge-crest vertex colors, and guaranteed outer-perimeter bounds.
+ */
+function createSculptedMountainPeakGeometry(spec: MountainPeakSpec): THREE.BufferGeometry {
+  const radialSegs = 32;
+  const heightRings = 18;
+  const rng = makeMountainRng(spec.seed);
+  const isMajor = spec.tier === 'major';
+
+  const primaryLobes = isMajor ? 4 + Math.floor(rng() * 3) : 3 + Math.floor(rng() * 3);
+  const secondaryLobes = primaryLobes * 2 + 1 + Math.floor(rng() * 2);
+  const tertiaryLobes = 13 + Math.floor(rng() * 7);
+  const phase1 = rng() * Math.PI * 2;
+  const phase2 = rng() * Math.PI * 2;
+  const phase3 = rng() * Math.PI * 2;
+
+  const aspectX = THREE.MathUtils.lerp(0.88, MOUNTAIN_MAX_ASPECT, rng());
+  const aspectZ = THREE.MathUtils.lerp(0.88, MOUNTAIN_MAX_ASPECT, rng());
+  const ridgeYaw = rng() * Math.PI * 2;
+  const cosYaw = Math.cos(ridgeYaw);
+  const sinYaw = Math.sin(ridgeYaw);
+
+  const summitAngle = rng() * Math.PI * 2;
+  const summitLean = spec.baseRadius * (isMajor ? 0.1 + rng() * 0.14 : 0.08 + rng() * 0.12);
+  const summitOffX = Math.cos(summitAngle) * summitLean;
+  const summitOffZ = Math.sin(summitAngle) * summitLean;
+
+  const strataFreq = (isMajor ? 6.0 : 4.5) + rng() * 2.5;
+  const strataPhase = rng() * Math.PI * 2;
+  const shoulderAngle = rng() * Math.PI * 2;
+  const shoulderT = 0.34 + rng() * 0.24;
+  const shoulderAmp = isMajor ? 0.11 + rng() * 0.08 : 0.08 + rng() * 0.06;
+  const taperExp = isMajor ? 1.24 + rng() * 0.22 : 1.04 + rng() * 0.2;
+  const snowLineJitter = (rng() - 0.5) * 0.07;
+
+  // Sunset key direction matches TWILIGHT_SUN_DIR horizontal azimuth (18, 10)
+  const sunAngle = Math.atan2(10, 18);
+
+  const vertCount = (heightRings + 1) * (radialSegs + 1);
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const colors = new Float32Array(vertCount * 3);
+  const indices: number[] = [];
+  const tmpColor = new THREE.Color();
+  const tmpRock = new THREE.Color();
+  const tmpSnow = new THREE.Color();
+
+  let vIdx = 0;
+  for (let j = 0; j <= heightRings; j++) {
+    const t = j / heightRings;
+    const isBase = j === 0;
+    const isApex = j === heightRings;
+
+    // Concave horn profile with tiny finite apex ring for clean normals & UVs
+    const taper = isApex ? 0.008 : Math.max(0.012, Math.pow(1 - t, taperExp));
+    const leanFactor = Math.pow(t, 1.35);
+    const ringOffX = summitOffX * leanFactor;
+    const ringOffZ = summitOffZ * leanFactor;
+    const ridgeFade = isApex ? 0.15 : 1 - t * 0.35;
+
+    for (let i = 0; i <= radialSegs; i++) {
+      const u = i / radialSegs;
+      const theta = u * Math.PI * 2;
+
+      // Sharp multi-octave angular rocky ridges (arêtes)
+      const r1 = 1 - Math.abs(Math.sin(primaryLobes * theta + phase1));
+      const r2 = 1 - Math.abs(Math.sin(secondaryLobes * theta + phase2 + t * 1.15));
+      const r3 = 1 - Math.abs(Math.sin(tertiaryLobes * theta + phase3 - t * 2.05));
+      const ridgeSignal =
+        0.56 * Math.pow(r1, 1.48) + 0.28 * Math.pow(r2, 1.32) + 0.16 * r3;
+
+      // Craggy horizontal strata ledges
+      const strataWave = Math.sin(t * Math.PI * strataFreq + strataPhase + r1 * 1.45);
+      const strataStep =
+        strataWave * 0.04 + Math.pow(Math.abs(strataWave), 3) * Math.sign(strataWave) * 0.024;
+
+      // Asymmetric secondary buttress shoulder
+      const shoulderBell = Math.exp(-Math.pow((t - shoulderT) / 0.16, 2));
+      const shoulderAlign = Math.pow(Math.max(0, Math.cos(theta - shoulderAngle)), 2.5);
+      const shoulder = shoulderBell * shoulderAlign * shoulderAmp;
+
+      const radialMod = THREE.MathUtils.clamp(
+        0.72 + 0.3 * ridgeSignal * ridgeFade + strataStep * (1 - t * 0.65) + shoulder,
+        0.5,
+        MOUNTAIN_MAX_RADIAL_MOD
+      );
+
+      const radius = spec.baseRadius * taper * radialMod;
+      const ex = Math.cos(theta) * radius * aspectX;
+      const ez = Math.sin(theta) * radius * aspectZ;
+      const lx = ex * cosYaw - ez * sinYaw + ringOffX;
+      const lz = ex * sinYaw + ez * cosYaw + ringOffZ;
+
+      // Base ring sits exactly at local y = 0 (world y = -4.0) for zero floating gaps
+      const yWarp =
+        isBase || isApex
+          ? 0
+          : (strataWave * 0.018 + (ridgeSignal - 0.5) * 0.068) *
+            spec.height *
+            Math.sin(t * Math.PI);
+      const ly = isBase ? 0 : isApex ? spec.height : Math.max(0.05, t * spec.height + yWarp);
+
+      const [safeWx, safeWz] = enforceOuterPerimeterVertex(
+        spec.x + lx,
+        spec.z + lz,
+        spec.sector
+      );
+      const finalLx = safeWx - spec.x;
+      const finalLz = safeWz - spec.z;
+
+      positions[vIdx * 3] = finalLx;
+      positions[vIdx * 3 + 1] = ly;
+      positions[vIdx * 3 + 2] = finalLz;
+
+      uvs[vIdx * 2] = u;
+      uvs[vIdx * 2 + 1] = t;
+
+      // Elevation, ridge-crest, crevice & sun-warmed vertex coloration
+      const worldAngle = Math.atan2(finalLz - ringOffZ, finalLx - ringOffX);
+      const sunFace = Math.max(0, Math.cos(worldAngle - sunAngle));
+      const creviceMask = mountainSmoothstep(0.46, 0.16, ridgeSignal);
+      const crestMask = mountainSmoothstep(0.5, 0.9, ridgeSignal);
+
+      // Base heather-slate -> weathered granite -> warm twilight cliff stone on sunlit ridges
+      const graniteMix = mountainSmoothstep(0.1, 0.52, t);
+      tmpRock.copy(MOUNTAIN_COLOR_BASE).lerp(MOUNTAIN_COLOR_GRANITE, graniteMix);
+      const warmCliffMix = THREE.MathUtils.clamp(
+        crestMask * (0.42 + sunFace * 0.48) * mountainSmoothstep(0.18, 0.48, t),
+        0,
+        1
+      );
+      tmpRock.lerp(MOUNTAIN_COLOR_WARM_CLIFF, warmCliffMix);
+
+      // Deepen recessed gullies and strata undercuts into dark slate-indigo
+      const strataShadow = strataWave < -0.22 ? mountainSmoothstep(-0.22, -0.85, strataWave) * 0.32 : 0;
+      const darkMix = THREE.MathUtils.clamp(creviceMask * 0.68 + strataShadow, 0, 0.85);
+      tmpRock.lerp(MOUNTAIN_COLOR_CREVICE, darkMix);
+
+      // Snow / mist-kissed summits on upper ~32% of major peaks and sweeping high ridge crests
+      tmpColor.copy(tmpRock);
+      if (isMajor) {
+        const snowLine =
+          0.68 +
+          snowLineJitter -
+          (ridgeSignal - 0.5) * 0.18 +
+          Math.sin(theta * 3 + phase1) * 0.035;
+        const snowMask = mountainSmoothstep(snowLine - 0.08, snowLine + 0.09, t);
+        const warmSnowMix = THREE.MathUtils.clamp(sunFace * 0.65 + (t - 0.65) * 0.85, 0, 1);
+        tmpSnow.copy(MOUNTAIN_COLOR_SNOW_COOL).lerp(MOUNTAIN_COLOR_SNOW_WARM, warmSnowMix);
+        tmpColor.lerp(tmpSnow, snowMask * (0.94 - creviceMask * 0.25));
+      } else {
+        // Subtle alpine mist frost along only the very highest foothill tips
+        const mistMask = mountainSmoothstep(0.76, 0.98, t) * (0.35 + crestMask * 0.35);
+        tmpSnow.copy(MOUNTAIN_COLOR_SNOW_COOL).lerp(MOUNTAIN_COLOR_SNOW_WARM, sunFace * 0.45);
+        tmpColor.lerp(tmpSnow, mistMask * 0.48);
+      }
+
+      colors[vIdx * 3] = Number.isFinite(tmpColor.r) ? tmpColor.r : 0.4;
+      colors[vIdx * 3 + 1] = Number.isFinite(tmpColor.g) ? tmpColor.g : 0.38;
+      colors[vIdx * 3 + 2] = Number.isFinite(tmpColor.b) ? tmpColor.b : 0.45;
+      vIdx++;
+    }
+  }
+
+  const rowStride = radialSegs + 1;
+  for (let j = 0; j < heightRings; j++) {
+    for (let i = 0; i < radialSegs; i++) {
+      const a = j * rowStride + i;
+      const b = a + 1;
+      const c = (j + 1) * rowStride + i;
+      const d = c + 1;
+      // Outward-facing winding: (c - a) x (b - a) points radially outward
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  // Average normals across the radial UV seam and guarantee zero NaN / zero-length normals
+  const normAttr = geo.attributes.normal as THREE.BufferAttribute;
+  for (let j = 0; j <= heightRings; j++) {
+    const i0 = j * rowStride;
+    const i1 = j * rowStride + radialSegs;
+    const sx = normAttr.getX(i0) + normAttr.getX(i1);
+    const sy = normAttr.getY(i0) + normAttr.getY(i1);
+    const sz = normAttr.getZ(i0) + normAttr.getZ(i1);
+    const slen = Math.hypot(sx, sy, sz);
+    if (Number.isFinite(slen) && slen >= 1e-5) {
+      const nx = sx / slen;
+      const ny = sy / slen;
+      const nz = sz / slen;
+      normAttr.setXYZ(i0, nx, ny, nz);
+      normAttr.setXYZ(i1, nx, ny, nz);
+    }
+  }
+  for (let i = 0; i < normAttr.count; i++) {
+    const nx = normAttr.getX(i);
+    const ny = normAttr.getY(i);
+    const nz = normAttr.getZ(i);
+    const len = Math.hypot(nx, ny, nz);
+    if (!Number.isFinite(len) || len < 1e-5) {
+      normAttr.setXYZ(i, 0, 1, 0);
+    } else {
+      normAttr.setXYZ(i, nx / len, ny / len, nz / len);
+    }
+  }
+  normAttr.needsUpdate = true;
+  geo.computeBoundingSphere();
+  geo.computeBoundingBox();
+  return geo;
+}
+
+/**
+ * Builds a full 360-degree Twilight Princess / Final Fantasy X distant alpine
+ * mountain range strictly outside playable bounds (`[-170, 170]^2`) and clear of
+ * Dawnport's inner harbor (`x ∈ [160, 250]`), opening a dramatic golden-sunset
+ * fjord sea strait near `z ≈ 6` on the eastern horizon.
+ */
+export function createWorldEdgeMountainRange(
+  options?: WorldEdgeMountainRangeOptions
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'worldEdgeMountainRange';
+  group.userData.isWorldEdgeMountainRange = true;
+  group.raycast = () => {};
+
+  const seed = options?.seed ?? 20260711;
+  const rng = makeMountainRng(seed);
+  const nextPeakSeed = () => Math.floor(rng() * 0x7fffffff);
+
+  const slateTex = options?.textures?.getRepeat?.('slate', 5, 5) ?? null;
+  const mossyTex = options?.textures?.getRepeat?.('mossy_stone', 5, 5) ?? null;
+
+  const majorPeakMat = createMountainRockMaterial(slateTex, 0.42, 0.62);
+  const foothillMat = createMountainRockMaterial(mossyTex, 0.36, 0.56);
+
+  const specs: MountainPeakSpec[] = [];
+
+  const pushSpec = (
+    x: number,
+    z: number,
+    desiredRadius: number,
+    height: number,
+    tier: 'major' | 'foothill',
+    sector: MountainSector
+  ) => {
+    const minR = tier === 'major' ? 20 : 15;
+    const baseRadius = clampPeakRadiusForSector(x, z, desiredRadius, sector, minR);
+    specs.push({
+      x,
+      z,
+      baseRadius,
+      height,
+      tier,
+      sector,
+      seed: nextPeakSeed()
+    });
+  };
+
+  // --- North Range (10 major peaks, 9 saddle foothills) ---
+  // Centers strictly in z ∈ [-242, -210], x ∈ [-235, 285]
+  const northCount = 10;
+  const northXs: number[] = [];
+  for (let i = 0; i < northCount; i++) {
+    const u = i / (northCount - 1);
+    const x = THREE.MathUtils.lerp(-226, 276, u) + (rng() - 0.5) * 8;
+    const backRow = i % 2 === 0;
+    const z = backRow ? -239 + rng() * 8 : -224 + rng() * 8;
+    const height = backRow ? 68 + rng() * 20 : 54 + rng() * 18;
+    const radius = backRow ? 26 + rng() * 6 : 23 + rng() * 5;
+    northXs.push(x);
+    pushSpec(x, z, radius, height, 'major', 'north');
+  }
+  for (let i = 0; i < northCount - 1; i++) {
+    const x = (northXs[i] + northXs[i + 1]) * 0.5 + (rng() - 0.5) * 5;
+    const z = i % 2 === 0 ? -219 - rng() * 8 : -226 - rng() * 10;
+    pushSpec(x, z, 17 + rng() * 6, 27 + rng() * 14, 'foothill', 'north');
+  }
+
+  // --- West Range (9 major peaks, 8 saddle foothills + 2 corner bridges) ---
+  // Centers strictly in x ∈ [-242, -210], z ∈ [-210, 210]
+  const westCount = 9;
+  const westZs: number[] = [];
+  for (let i = 0; i < westCount; i++) {
+    const u = i / (westCount - 1);
+    const z = THREE.MathUtils.lerp(-176, 176, u) + (rng() - 0.5) * 7;
+    const backRow = i % 2 === 1;
+    const x = backRow ? -239 + rng() * 8 : -224 + rng() * 8;
+    const height = backRow ? 64 + rng() * 22 : 50 + rng() * 18;
+    const radius = backRow ? 25 + rng() * 6 : 22 + rng() * 5;
+    westZs.push(z);
+    pushSpec(x, z, radius, height, 'major', 'west');
+  }
+  for (let i = 0; i < westCount - 1; i++) {
+    const z = (westZs[i] + westZs[i + 1]) * 0.5 + (rng() - 0.5) * 4;
+    const x = i % 2 === 0 ? -219 - rng() * 8 : -226 - rng() * 10;
+    pushSpec(x, z, 16 + rng() * 6, 25 + rng() * 14, 'foothill', 'west');
+  }
+  pushSpec(-230, -200, 21, 36, 'foothill', 'west');
+  pushSpec(-230, 200, 21, 35, 'foothill', 'west');
+
+  // --- South Range (10 major peaks, 9 saddle foothills) ---
+  // Centers strictly in z ∈ [212, 246], x ∈ [-235, 285] (far beyond Saltmere Cove z = 73.5)
+  const southCount = 10;
+  const southXs: number[] = [];
+  for (let i = 0; i < southCount; i++) {
+    const u = i / (southCount - 1);
+    const x = THREE.MathUtils.lerp(-226, 276, u) + (rng() - 0.5) * 8;
+    const backRow = i % 2 === 0;
+    const z = backRow ? 235 + rng() * 9 : 219 + rng() * 9;
+    const height = backRow ? 66 + rng() * 20 : 52 + rng() * 18;
+    const radius = backRow ? 26 + rng() * 7 : 23 + rng() * 6;
+    southXs.push(x);
+    pushSpec(x, z, radius, height, 'major', 'south');
+  }
+  for (let i = 0; i < southCount - 1; i++) {
+    const x = (southXs[i] + southXs[i + 1]) * 0.5 + (rng() - 0.5) * 5;
+    const z = i % 2 === 0 ? 220 + rng() * 10 : 228 + rng() * 10;
+    pushSpec(x, z, 17 + rng() * 6, 26 + rng() * 15, 'foothill', 'south');
+  }
+
+  // --- East / Outer Sea Fjord Range (8 major peaks, 10 foothills / sea-stack spurs) ---
+  // Centers strictly in x ∈ [286, 324], z ∈ [-225, 225]
+  // Golden-sunset sea strait opens cleanly around z ≈ 6 (unblocked across z ∈ [-11.8, +23.8])
+  const eastNorthZs = [-178, -132, -88, -48];
+  const eastSouthZs = [60, 100, 144, 184];
+
+  for (let i = 0; i < eastNorthZs.length; i++) {
+    const z = eastNorthZs[i] + (i === eastNorthZs.length - 1 ? 0 : (rng() - 0.5) * 5);
+    const isStraitHeadland = i === eastNorthZs.length - 1;
+    const x = isStraitHeadland ? 302 + rng() * 14 : 296 + rng() * 24;
+    const radius = isStraitHeadland ? 22 + rng() * 2 : 23 + rng() * 6;
+    const height = isStraitHeadland ? 66 + rng() * 14 : 54 + rng() * 26;
+    pushSpec(x, z, radius, height, 'major', 'east');
+  }
+  for (let i = 0; i < eastNorthZs.length - 1; i++) {
+    const z = (eastNorthZs[i] + eastNorthZs[i + 1]) * 0.5 + (rng() - 0.5) * 4;
+    pushSpec(296 + rng() * 20, z, 16 + rng() * 5, 25 + rng() * 13, 'foothill', 'east');
+  }
+
+  for (let i = 0; i < eastSouthZs.length; i++) {
+    const z = eastSouthZs[i] + (i === 0 ? 0 : (rng() - 0.5) * 5);
+    const isStraitHeadland = i === 0;
+    const x = isStraitHeadland ? 302 + rng() * 14 : 296 + rng() * 24;
+    const radius = isStraitHeadland ? 22 + rng() * 2 : 23 + rng() * 6;
+    const height = isStraitHeadland ? 64 + rng() * 14 : 52 + rng() * 26;
+    pushSpec(x, z, radius, height, 'major', 'east');
+  }
+  for (let i = 0; i < eastSouthZs.length - 1; i++) {
+    const z = (eastSouthZs[i] + eastSouthZs[i + 1]) * 0.5 + (rng() - 0.5) * 4;
+    pushSpec(296 + rng() * 20, z, 16 + rng() * 5, 25 + rng() * 13, 'foothill', 'east');
+  }
+
+  // Framing sea-stack headland spurs stepping down to the sunset strait at z = 6
+  pushSpec(310, -28, 15, 28 + rng() * 6, 'foothill', 'east');
+  pushSpec(310, 40, 15, 27 + rng() * 6, 'foothill', 'east');
+  // NE / SE corner bridges linking East fjords into North & South ranges
+  pushSpec(292, -206, 20, 36, 'foothill', 'east');
+  pushSpec(292, 208, 20, 35, 'foothill', 'east');
+
+  let majorPeakCount = 0;
+  let foothillCount = 0;
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    const geo = createSculptedMountainPeakGeometry(spec);
+    const mat = spec.tier === 'major' ? majorPeakMat : foothillMat;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(spec.x, MOUNTAIN_BASE_Y, spec.z);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.raycast = () => {};
+    if (spec.tier === 'major') {
+      mesh.name = `mountainPeak_${spec.sector}_${majorPeakCount}`;
+      majorPeakCount++;
+    } else {
+      mesh.name = `mountainFoothill_${spec.sector}_${foothillCount}`;
+      foothillCount++;
+    }
+    mesh.userData.isMountainPeak = true;
+    mesh.userData.peakTier = spec.tier;
+    mesh.userData.sector = spec.sector;
+    group.add(mesh);
+  }
+
+  group.userData.majorPeakCount = majorPeakCount;
+  group.userData.foothillCount = foothillCount;
+  return group;
+}
+
