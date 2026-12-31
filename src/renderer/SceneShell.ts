@@ -39,6 +39,7 @@ import {
   createMeleeSlashArc,
   createMossySteppingStones,
   disposeObject3D,
+  resolveGearTier,
   type MagicTrailEffect,
   type SlashArcEffect
 } from '../world/fantasyTerrain';
@@ -967,7 +968,452 @@ interface GroundLootVisual {
   bobPhase: number;
 }
 
+export type SpellElement = 'fireball' | 'water_bolt' | 'earth_shard' | 'wind_blast';
+export type MeleeSwingStyle = 'overhead' | 'horizontal' | 'thrust';
+
+export const SPELL_ELEMENT_ORDER: readonly SpellElement[] = [
+  'fireball',
+  'water_bolt',
+  'earth_shard',
+  'wind_blast'
+];
+
+export const SPELL_ELEMENT_PALETTES: Record<
+  SpellElement,
+  { primary: string; core: string; ring: string; trail: string; arcHeight: number; duration: number; spinSpeed: number }
+> = {
+  fireball: {
+    primary: '#f97316',
+    core: '#fef08a',
+    ring: '#fb923c',
+    trail: '#fb923c',
+    arcHeight: 0.28,
+    duration: 0.34,
+    spinSpeed: 9.0
+  },
+  water_bolt: {
+    primary: '#0ea5e9',
+    core: '#e0f2fe',
+    ring: '#38bdf8',
+    trail: '#38bdf8',
+    arcHeight: 0.2,
+    duration: 0.31,
+    spinSpeed: 10.5
+  },
+  earth_shard: {
+    primary: '#84a94c',
+    core: '#fde68a',
+    ring: '#b45309',
+    trail: '#d97706',
+    arcHeight: 0.36,
+    duration: 0.36,
+    spinSpeed: 6.5
+  },
+  wind_blast: {
+    primary: '#2dd4bf',
+    core: '#f0fdfa',
+    ring: '#99f6e4',
+    trail: '#5eead4',
+    arcHeight: 0.16,
+    duration: 0.29,
+    spinSpeed: 14.0
+  }
+};
+
+export function resolveSpellElement(
+  weaponItemId: string | null | undefined,
+  cycleIndex: number
+): SpellElement {
+  const lower = (weaponItemId ?? '').toLowerCase();
+  if (lower.includes('fire') || lower.includes('flame') || lower.includes('ember') || lower.includes('eldorian')) {
+    return 'fireball';
+  }
+  if (lower.includes('water') || lower.includes('ice') || lower.includes('frost') || lower.includes('apprentice')) {
+    return 'water_bolt';
+  }
+  if (lower.includes('earth') || lower.includes('nature') || lower.includes('stone') || lower.includes('moss')) {
+    return 'earth_shard';
+  }
+  if (lower.includes('wind') || lower.includes('air') || lower.includes('gale') || lower.includes('runic')) {
+    return 'wind_blast';
+  }
+  const idx = ((Math.floor(cycleIndex) % 4) + 4) % 4;
+  return SPELL_ELEMENT_ORDER[idx];
+}
+
+function disposeMeshTreeSafe(root: THREE.Object3D): void {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      if (obj.geometry) geos.add(obj.geometry);
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) mats.add(m);
+      } else if (obj.material) {
+        mats.add(obj.material);
+      }
+    }
+  });
+  for (const g of geos) g.dispose();
+  for (const m of mats) m.dispose();
+}
+
+/** Builds a sculpted flying arrow oriented along +Z with broadhead tip, 3 fletching fins, and wispy trail. */
+export function buildArrowProjectileMesh(): { group: THREE.Group; trail: MagicTrailEffect } {
+  const group = new THREE.Group();
+  group.name = 'projectile_arrow';
+  group.userData.vfx = 'arrow_projectile';
+
+  const shaftMat = new THREE.MeshBasicMaterial({ color: '#8f5a2c' });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.78, 6), shaftMat);
+  shaft.rotation.x = Math.PI / 2;
+
+  const ferruleMat = new THREE.MeshBasicMaterial({ color: '#eab308' });
+  const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.055, 6), ferruleMat);
+  ferrule.rotation.x = Math.PI / 2;
+  ferrule.position.z = 0.34;
+
+  const tipMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0' });
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.16, 4), tipMat);
+  tip.rotation.x = Math.PI / 2;
+  tip.scale.set(1.1, 1.0, 0.48);
+  tip.position.z = 0.46;
+
+  // Three feathered tail fletching fins spaced 120° around the shaft rear
+  const fletchGeo = new THREE.PlaneGeometry(0.14, 0.055);
+  const fletchMat = new THREE.MeshBasicMaterial({
+    color: '#f8fafc',
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.92
+  });
+  const fletchGroup = new THREE.Group();
+  fletchGroup.name = 'arrow_fletching';
+  fletchGroup.position.z = -0.3;
+  for (let i = 0; i < 3; i++) {
+    const fin = new THREE.Mesh(fletchGeo, fletchMat);
+    const angle = (i / 3) * Math.PI * 2;
+    fin.rotation.order = 'ZYX';
+    fin.rotation.y = Math.PI / 2;
+    fin.rotation.z = angle - Math.PI / 2;
+    fin.position.set(Math.cos(angle) * 0.032, Math.sin(angle) * 0.032, 0);
+    fletchGroup.add(fin);
+  }
+
+  group.add(shaft, ferrule, tip, fletchGroup);
+  const trail = createMagicProjectileTrail({
+    color: '#cbd5e1',
+    coreColor: '#ffffff',
+    segments: 10,
+    width: 0.08
+  });
+  trail.group.name = 'arrowFletchingTrail';
+  trail.group.userData.vfx = 'arrow_fletching_trail';
+  return { group, trail };
+}
+
+/** Builds a distinct elemental spell projectile (fireball, water_bolt, earth_shard, wind_blast) + trail. */
+export function buildSpellProjectileMesh(element: SpellElement): {
+  group: THREE.Group;
+  trail: MagicTrailEffect;
+} {
+  const pal = SPELL_ELEMENT_PALETTES[element];
+  const group = new THREE.Group();
+  group.name = `projectile_spell_${element}`;
+  group.userData.vfx = 'spell_projectile';
+  group.userData.spellElement = element;
+
+  const coreMat = new THREE.MeshBasicMaterial({ color: pal.core });
+  const primaryMat = new THREE.MeshBasicMaterial({
+    color: pal.primary,
+    transparent: true,
+    opacity: 0.85,
+    blending: element === 'earth_shard' ? THREE.NormalBlending : THREE.AdditiveBlending,
+    depthWrite: element === 'earth_shard'
+  });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: pal.ring,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+
+  if (element === 'fireball') {
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.18, 1), coreMat);
+    const flare = new THREE.Mesh(new THREE.SphereGeometry(0.27, 10, 8), primaryMat);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.024, 6, 18), ringMat);
+    ring.rotation.x = Math.PI * 0.42;
+    ring.userData.spinAxis = 'z';
+    group.add(core, flare, ring);
+  } else if (element === 'water_bolt') {
+    const lance = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.56, 8), primaryMat);
+    lance.rotation.x = Math.PI / 2;
+    lance.position.z = 0.08;
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.125, 10, 8), coreMat);
+    bulb.position.z = -0.14;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.018, 6, 16), ringMat);
+    ring.position.z = -0.04;
+    ring.userData.spinAxis = 'z';
+    group.add(lance, bulb, ring);
+  } else if (element === 'earth_shard') {
+    const spikeMat = new THREE.MeshBasicMaterial({ color: '#6b705c' });
+    const spike = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), spikeMat);
+    spike.scale.set(0.85, 0.85, 2.05);
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), primaryMat);
+    crystal.scale.set(0.9, 0.9, 1.5);
+    crystal.position.z = 0.08;
+    const chipGeo = new THREE.TetrahedronGeometry(0.065, 0);
+    for (let i = 0; i < 2; i++) {
+      const chip = new THREE.Mesh(chipGeo, coreMat);
+      chip.position.set(i === 0 ? 0.2 : -0.2, i === 0 ? 0.1 : -0.08, -0.08);
+      chip.userData.spinAxis = 'y';
+      group.add(chip);
+    }
+    group.add(spike, crystal);
+  } else {
+    // wind_blast: swirling jade-silver crescent cyclone orb
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), coreMat);
+    const outerBand = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.02, 6, 20), ringMat);
+    outerBand.rotation.set(Math.PI * 0.48, 0.35, 0);
+    outerBand.userData.spinAxis = 'z';
+    const innerBand = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.015, 6, 18), primaryMat);
+    innerBand.rotation.set(Math.PI * 0.22, -0.45, 0.5);
+    innerBand.userData.spinAxis = 'y';
+    group.add(orb, outerBand, innerBand);
+  }
+
+  const trail = createMagicProjectileTrail({
+    color: pal.trail,
+    coreColor: pal.core,
+    segments: 12,
+    width: element === 'fireball' ? 0.28 : 0.22
+  });
+  trail.group.userData.spellElement = element;
+  return { group, trail };
+}
+
+export interface SpellImpactBurst {
+  group: THREE.Group;
+  update: (dt: number) => boolean;
+  dispose: () => void;
+  progress: () => number;
+}
+
+/** Spawns an expanding elemental shock ring + radial drifting glowing shard/ember/droplet particles. */
+export function createSpellImpactBurst(
+  element: SpellElement,
+  position: THREE.Vector3
+): SpellImpactBurst {
+  const pal = SPELL_ELEMENT_PALETTES[element];
+  const group = new THREE.Group();
+  group.name = `spellImpactBurst_${element}`;
+  group.userData.vfx = 'spell_impact_burst';
+  group.userData.spellElement = element;
+  group.position.copy(position);
+  group.raycast = () => {};
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: pal.ring,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.28, 22), ringMat);
+  shockRing.rotation.x = -Math.PI * 0.5;
+  shockRing.renderOrder = 7;
+
+  const vertRingMat = ringMat.clone();
+  const vertRing = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.22, 20), vertRingMat);
+  vertRing.rotation.x = -0.35;
+  vertRing.renderOrder = 7;
+  group.add(shockRing, vertRing);
+
+  const partGeo =
+    element === 'earth_shard'
+      ? new THREE.TetrahedronGeometry(0.085, 0)
+      : element === 'water_bolt'
+        ? new THREE.SphereGeometry(0.068, 8, 6)
+        : new THREE.OctahedronGeometry(0.075, 0);
+  const partMat = new THREE.MeshBasicMaterial({
+    color: pal.core,
+    transparent: true,
+    opacity: 0.95,
+    blending: element === 'earth_shard' ? THREE.NormalBlending : THREE.AdditiveBlending,
+    depthWrite: false
+  });
+
+  const particles: Array<{ mesh: THREE.Mesh; vel: THREE.Vector3; rot: THREE.Vector3 }> = [];
+  const count = 12;
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    const speed = 1.65 + (i % 3) * 0.55;
+    const vy =
+      element === 'fireball' || element === 'wind_blast'
+        ? 1.15 + (i % 4) * 0.35
+        : 0.9 + (i % 3) * 0.4;
+    const mesh = new THREE.Mesh(partGeo, partMat);
+    mesh.renderOrder = 7;
+    group.add(mesh);
+    particles.push({
+      mesh,
+      vel: new THREE.Vector3(Math.cos(a) * speed, vy, Math.sin(a) * speed),
+      rot: new THREE.Vector3(2.8 + i * 0.3, 3.6 - i * 0.2, 1.9)
+    });
+  }
+
+  const duration = 0.44;
+  let elapsed = 0;
+  let disposed = false;
+
+  return {
+    group,
+    progress: () => Math.min(1, elapsed / duration),
+    update: (dt: number): boolean => {
+      if (disposed) return false;
+      elapsed += Math.max(0, dt);
+      const t = Math.min(1, elapsed / duration);
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      const fade = 1 - t;
+
+      shockRing.scale.setScalar(0.5 + easeOut * 3.1);
+      ringMat.opacity = 0.9 * fade;
+
+      vertRing.scale.setScalar(0.45 + easeOut * 2.5);
+      vertRingMat.opacity = 0.72 * fade * fade;
+
+      const gravity = element === 'water_bolt' || element === 'earth_shard' ? 4.2 : 0.6;
+      for (const p of particles) {
+        p.mesh.position.set(
+          p.vel.x * easeOut * 0.52,
+          p.vel.y * easeOut * 0.48 - 0.5 * gravity * t * t * 0.5,
+          p.vel.z * easeOut * 0.52
+        );
+        p.mesh.rotation.x += p.rot.x * dt;
+        p.mesh.rotation.y += p.rot.y * dt;
+        p.mesh.scale.setScalar(Math.max(0.05, fade * (element === 'wind_blast' ? 1.15 : 1.0)));
+      }
+      partMat.opacity = fade;
+      return t < 1;
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      disposeMeshTreeSafe(group);
+    }
+  };
+}
+
+export interface OrientedMeleeSlashArcOptions {
+  itemId?: string | null;
+  origin: THREE.Vector3;
+  facingYaw: number;
+  swingStyle: MeleeSwingStyle;
+  radius?: number;
+  duration?: number;
+}
+
+/**
+ * Creates a melee weapon-trail slash arc dynamically oriented to match the EXACT swing plane:
+ * - overhead: vertical crescent slicing top-to-bottom along facingYaw
+ * - horizontal: sweeping horizontal crescent across the chest
+ * - thrust: piercing forward lance/cone streak along facingYaw
+ */
+export function createOrientedMeleeSlashArc(
+  options: OrientedMeleeSlashArcOptions
+): SlashArcEffect {
+  const { swingStyle } = options;
+
+  if (swingStyle === 'thrust') {
+    const tier = resolveGearTier(options.itemId);
+    const duration = Math.max(0.08, options.duration ?? 0.22);
+    const length = options.radius ?? 1.85;
+
+    const geo = new THREE.ConeGeometry(0.28, length, 10, 1, true);
+    // Point cone tip along +Z away from player
+    geo.rotateX(Math.PI * 0.5);
+    geo.translate(0, 0, length * 0.55);
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: tier.slashCore,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'meleeSlashArc';
+    mesh.userData.vfx = 'melee_slash_arc';
+    mesh.userData.swingStyle = 'thrust';
+    mesh.userData.gearTier = tier.key;
+    mesh.position.set(options.origin.x, options.origin.y + 1.05, options.origin.z);
+    mesh.rotation.order = 'YXZ';
+    mesh.rotation.y = options.facingYaw;
+    mesh.renderOrder = 6;
+    mesh.raycast = () => {};
+
+    let elapsed = 0;
+    let disposed = false;
+    return {
+      mesh,
+      progress: () => Math.min(1, elapsed / duration),
+      update: (dt: number): boolean => {
+        if (disposed) return false;
+        elapsed += Math.max(0, dt);
+        const t = Math.min(1, elapsed / duration);
+        const stretch = 0.55 + Math.sin(t * Math.PI * 0.85) * 0.85;
+        const pinch = Math.max(0.18, 1 - t * 0.65);
+        mesh.scale.set(pinch, pinch, stretch);
+        mat.opacity = Math.sin(t * Math.PI * 0.9) * (1 - t * 0.45);
+        return t < 1;
+      },
+      dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        geo.dispose();
+        mat.dispose();
+      }
+    };
+  }
+
+  const base = createMeleeSlashArc(options);
+  base.mesh.userData.swingStyle = swingStyle;
+
+  if (swingStyle === 'overhead') {
+    const baseYaw = options.facingYaw - Math.PI * 0.5;
+    base.mesh.rotation.order = 'YXZ';
+    base.mesh.rotation.y = baseYaw;
+    base.mesh.rotation.x = 0;
+    base.mesh.rotation.z = Math.PI * 0.5;
+    const origUpdate = base.update;
+    return {
+      mesh: base.mesh,
+      progress: base.progress,
+      dispose: base.dispose,
+      update: (dt: number): boolean => {
+        const alive = origUpdate(dt);
+        const t = base.progress();
+        // Keep vertical chop plane locked to facingYaw and sweep downward from overhead
+        base.mesh.rotation.order = 'YXZ';
+        base.mesh.rotation.y = baseYaw;
+        base.mesh.rotation.x = THREE.MathUtils.lerp(-0.95, 0.82, t);
+        base.mesh.rotation.z = Math.PI * 0.5;
+        base.mesh.position.y = options.origin.y + THREE.MathUtils.lerp(1.52, 0.92, t);
+        return alive;
+      }
+    };
+  }
+
+  return base;
+}
+
 interface ProjectileAnim {
+  kind: 'arrow' | 'spell';
+  element?: SpellElement;
   mesh: THREE.Object3D;
   start: THREE.Vector3;
   end: THREE.Vector3;
@@ -1063,6 +1509,7 @@ export class SceneShell {
   private rippleRings: THREE.Mesh[] = [];
   private projectiles: ProjectileAnim[] = [];
   private slashArcs: SlashArcEffect[] = [];
+  private spellBursts: SpellImpactBurst[] = [];
   private lawnWildflowerMesh: THREE.InstancedMesh | null = null;
   private phase4Props: THREE.Object3D[] = [];
   private grassMesh: THREE.InstancedMesh | null = null;
@@ -1098,6 +1545,10 @@ export class SceneShell {
   private playerCombatLevel = 3;
   private runEnabled = true;
   private playerAttackPulse = 0;
+  private meleeSwingCounter = 0;
+  private activeSwingVariant = 0;
+  private spellCycleCounter = 0;
+  private activeCastElementColor = SPELL_ELEMENT_PALETTES.fireball.primary;
 
   // Overhead Monster Tag Sprite
   private tagSprite: THREE.Sprite | null = null;
@@ -7532,62 +7983,45 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     }));
   }
 
-  private spawnProjectile(kind: 'arrow' | 'spell', start: THREE.Vector3, end: THREE.Vector3): void {
-    const group = new THREE.Group();
-    if (kind === 'arrow') {
-      const shaft = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.025, 0.025, 0.72, 5),
-        new THREE.MeshBasicMaterial({ color: '#92400e' })
-      );
-      shaft.rotation.x = Math.PI / 2;
-      const tip = new THREE.Mesh(
-        new THREE.ConeGeometry(0.06, 0.16, 5),
-        new THREE.MeshBasicMaterial({ color: '#e2e8f0' })
-      );
-      tip.rotation.x = Math.PI / 2;
-      tip.position.z = 0.4;
-      group.add(shaft, tip);
-    } else {
-      const orb = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.18, 0),
-        new THREE.MeshBasicMaterial({ color: '#38bdf8' })
-      );
-      const halo = new THREE.Mesh(
-        new THREE.RingGeometry(0.2, 0.32, 12),
-        new THREE.MeshBasicMaterial({
-          color: '#c4b5fd',
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.78
-        })
-      );
-      group.add(orb, halo);
-    }
+  private spawnProjectile(
+    kind: 'arrow' | 'spell',
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    element?: SpellElement
+  ): void {
+    const resolvedElement: SpellElement | undefined =
+      kind === 'spell'
+        ? element ??
+          resolveSpellElement(this.lastSyncedEquipment?.weapon?.itemId, this.spellCycleCounter++)
+        : undefined;
 
-    const from = start.clone().add(new THREE.Vector3(0, 1.15, 0));
+    const built =
+      kind === 'arrow'
+        ? buildArrowProjectileMesh()
+        : buildSpellProjectileMesh(resolvedElement ?? 'fireball');
+    const group = built.group;
+    const magicTrail = built.trail;
+
+    const from = start.clone().add(new THREE.Vector3(0, kind === 'arrow' ? 1.28 : 1.42, 0));
     const to = end.clone().add(new THREE.Vector3(0, 0.9, 0));
     group.position.copy(from);
     group.lookAt(to);
     this.scene.add(group);
-    let magicTrail: MagicTrailEffect | undefined;
-    if (kind === 'spell') {
-      magicTrail = createMagicProjectileTrail({
-        color: '#38bdf8',
-        coreColor: '#e0f2fe',
-        segments: 12,
-        width: 0.24
-      });
-      const initDir = new THREE.Vector3().subVectors(to, from);
-      magicTrail.update(0, from, initDir);
-      this.scene.add(magicTrail.group);
-    }
+
+    const initDir = new THREE.Vector3().subVectors(to, from);
+    magicTrail.update(0, from, initDir);
+    this.scene.add(magicTrail.group);
+
+    const spellPal = resolvedElement ? SPELL_ELEMENT_PALETTES[resolvedElement] : undefined;
     this.projectiles.push({
+      kind,
+      element: resolvedElement,
       mesh: group,
       start: from,
       end: to,
       elapsed: 0,
-      duration: kind === 'arrow' ? 0.28 : 0.34,
-      arcHeight: kind === 'arrow' ? 0.45 : 0.22,
+      duration: kind === 'arrow' ? 0.28 : (spellPal?.duration ?? 0.34),
+      arcHeight: kind === 'arrow' ? 0.48 : (spellPal?.arcHeight ?? 0.24),
       magicTrail
     });
   }
@@ -7895,13 +8329,20 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           this.spawnProjectile('arrow', this.playerGroup.position, targetPos);
           soundEffects.playBowShoot();
         } else if (isMagic) {
-          this.spawnProjectile('spell', this.playerGroup.position, targetPos);
+          const elem = resolveSpellElement(state.equipment.weapon?.itemId, this.spellCycleCounter++);
+          this.activeCastElementColor = SPELL_ELEMENT_PALETTES[elem].primary;
+          this.spawnProjectile('spell', this.playerGroup.position, targetPos, elem);
           soundEffects.playSpellCast();
         } else {
-          const arc = createMeleeSlashArc({
+          const variant = this.meleeSwingCounter++ % 3;
+          this.activeSwingVariant = variant;
+          const swingStyle: MeleeSwingStyle =
+            variant === 0 ? 'overhead' : variant === 1 ? 'horizontal' : 'thrust';
+          const arc = createOrientedMeleeSlashArc({
             itemId: state.equipment.weapon?.itemId ?? null,
             origin: this.playerGroup.position,
-            facingYaw: this.playerGroup.rotation.y
+            facingYaw: this.playerGroup.rotation.y,
+            swingStyle
           });
           this.scene.add(arc.mesh);
           this.slashArcs.push(arc);
@@ -7918,13 +8359,20 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           this.spawnProjectile('arrow', this.playerGroup.position, targetPos);
           soundEffects.playBowShoot();
         } else if (isMagic) {
-          this.spawnProjectile('spell', this.playerGroup.position, targetPos);
+          const elem = resolveSpellElement(state.equipment.weapon?.itemId, this.spellCycleCounter++);
+          this.activeCastElementColor = SPELL_ELEMENT_PALETTES[elem].primary;
+          this.spawnProjectile('spell', this.playerGroup.position, targetPos, elem);
           soundEffects.playSpellCast();
         } else {
-          const arc = createMeleeSlashArc({
+          const variant = this.meleeSwingCounter++ % 3;
+          this.activeSwingVariant = variant;
+          const swingStyle: MeleeSwingStyle =
+            variant === 0 ? 'overhead' : variant === 1 ? 'horizontal' : 'thrust';
+          const arc = createOrientedMeleeSlashArc({
             itemId: state.equipment.weapon?.itemId ?? null,
             origin: this.playerGroup.position,
-            facingYaw: this.playerGroup.rotation.y
+            facingYaw: this.playerGroup.rotation.y,
+            swingStyle
           });
           this.scene.add(arc.mesh);
           this.slashArcs.push(arc);
@@ -8350,7 +8798,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       combatStyle: this.currentCombatStyle,
       attackPulse: this.playerAttackPulse,
       gatherPulse,
-      equippedWeaponKind: this.playerRig.equippedWeaponKind ?? getWeaponAnimKind(this.lastSyncedEquipment)
+      equippedWeaponKind: this.playerRig.equippedWeaponKind ?? getWeaponAnimKind(this.lastSyncedEquipment),
+      swingVariant: this.activeSwingVariant,
+      castElementColor: this.activeCastElementColor
     });
 
     // NPC breathing animations
@@ -8863,17 +9313,18 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
     const activeProj: ProjectileAnim[] = [];
     const projDir = new THREE.Vector3();
+    const lookTarget = new THREE.Vector3();
     for (const proj of this.projectiles) {
       proj.elapsed += dt;
       const t = proj.elapsed / proj.duration;
       if (t >= 1) {
+        if (proj.kind === 'spell' && proj.element) {
+          const burst = createSpellImpactBurst(proj.element, proj.end);
+          this.scene.add(burst.group);
+          this.spellBursts.push(burst);
+        }
         this.scene.remove(proj.mesh);
-        proj.mesh.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.geometry.dispose();
-            (obj.material as THREE.Material).dispose();
-          }
-        });
+        disposeMeshTreeSafe(proj.mesh);
         if (proj.magicTrail) {
           this.scene.remove(proj.magicTrail.group);
           proj.magicTrail.dispose();
@@ -8882,8 +9333,19 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       }
       const pos = new THREE.Vector3().lerpVectors(proj.start, proj.end, t);
       pos.y += Math.sin(t * Math.PI) * proj.arcHeight;
+      projDir.subVectors(pos, proj.mesh.position);
+      if (projDir.lengthSq() > 1e-6) {
+        lookTarget.copy(pos).add(projDir);
+        proj.mesh.lookAt(lookTarget);
+      }
+      if (proj.kind === 'spell' && proj.element) {
+        const spin = SPELL_ELEMENT_PALETTES[proj.element].spinSpeed * dt;
+        for (const child of proj.mesh.children) {
+          if (child.userData.spinAxis === 'z') child.rotation.z += spin;
+          else if (child.userData.spinAxis === 'y') child.rotation.y += spin;
+        }
+      }
       if (proj.magicTrail) {
-        projDir.subVectors(pos, proj.mesh.position);
         proj.magicTrail.update(dt, pos, projDir);
       }
       proj.mesh.position.copy(pos);
@@ -8901,6 +9363,17 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       }
     }
     this.slashArcs = activeSlashArcs;
+
+    const activeBursts: SpellImpactBurst[] = [];
+    for (const burst of this.spellBursts) {
+      if (burst.update(dt)) {
+        activeBursts.push(burst);
+      } else {
+        this.scene.remove(burst.group);
+        burst.dispose();
+      }
+    }
+    this.spellBursts = activeBursts;
 
     // Guard against NaN/Infinity camera state (e.g. from a bad restored save
     // or terrain query) which would otherwise produce blank frames.
@@ -9147,12 +9620,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.lootVisuals.clear();
     for (const proj of this.projectiles) {
       this.scene.remove(proj.mesh);
-      proj.mesh.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          (obj.material as THREE.Material).dispose();
-        }
-      });
+      disposeMeshTreeSafe(proj.mesh);
       if (proj.magicTrail) {
         this.scene.remove(proj.magicTrail.group);
         proj.magicTrail.dispose();
@@ -9164,6 +9632,11 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       arc.dispose();
     }
     this.slashArcs = [];
+    for (const burst of this.spellBursts) {
+      this.scene.remove(burst.group);
+      burst.dispose();
+    }
+    this.spellBursts = [];
     if (this.lawnWildflowerMesh) {
       this.scene.remove(this.lawnWildflowerMesh);
       disposeObject3D(this.lawnWildflowerMesh);
