@@ -45,6 +45,10 @@ export function handleWorldInteraction(
       hud?.openBank();
       break;
     case 'inspect': {
+      if (interaction.examine) {
+        hud?.setStageHint(`${interaction.name ?? 'Examine'}: ${interaction.examine}`);
+        break;
+      }
       switch (interaction.id) {
         case 'oakhaven_plaque':
           hud?.setStageHint(
