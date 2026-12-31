@@ -598,37 +598,37 @@ describe('Tick-Based Combat', () => {
       expect(we!.inAttackRange).toBe(false);
     });
 
-    it('keeps a killed chicken passive so it never re-engages on respawn', () => {
+    it('keeps a killed field rat passive so it never re-engages on respawn', () => {
       const { state, engine } = engineAt({ x: 0, y: 0, z: 0 });
-      engine.setEnemyPosition('chicken', 1, 0, 1);
-      engine.startCombat('chicken');
+      engine.setEnemyPosition('field_rat', 1, 0, 1);
+      engine.startCombat('field_rat');
 
       state.combat!.enemyHp = 1;
-      state.worldEnemies['chicken'].currentHp = 1;
+      state.worldEnemies['field_rat'].currentHp = 1;
       engine.tick(1); // kill it
 
       expect(state.combat).toBeNull();
       expect(state.activeTask.kind).toBe('idle');
-      expect(state.worldEnemies['chicken'].currentHp).toBe(0);
-      expect(state.worldEnemies['chicken'].aggroed).toBe(false);
-      expect(state.worldEnemies['chicken'].inCombat).toBe(false);
+      expect(state.worldEnemies['field_rat'].currentHp).toBe(0);
+      expect(state.worldEnemies['field_rat'].aggroed).toBe(false);
+      expect(state.worldEnemies['field_rat'].inCombat).toBe(false);
 
       // Respawn at full HP must remain passive; aggro is not restored.
-      state.worldEnemies['chicken'].currentHp = state.worldEnemies['chicken'].maxHp;
-      expect(state.worldEnemies['chicken'].aggroed).toBe(false);
-      expect(state.worldEnemies['chicken'].inCombat).toBe(false);
+      state.worldEnemies['field_rat'].currentHp = state.worldEnemies['field_rat'].maxHp;
+      expect(state.worldEnemies['field_rat'].aggroed).toBe(false);
+      expect(state.worldEnemies['field_rat'].inCombat).toBe(false);
 
-      // Selecting/respawning a chicken does not pre-aggro it; only the first
+      // Selecting/respawning a field rat does not pre-aggro it; only the first
       // attack roll provokes aggression.
-      engine.startCombat('chicken');
-      expect(state.worldEnemies['chicken'].aggroed).toBe(false);
-      expect(state.worldEnemies['chicken'].inCombat).toBe(false);
-      expect(state.combat!.enemyHp).toBe(state.worldEnemies['chicken'].maxHp);
+      engine.startCombat('field_rat');
+      expect(state.worldEnemies['field_rat'].aggroed).toBe(false);
+      expect(state.worldEnemies['field_rat'].inCombat).toBe(false);
+      expect(state.combat!.enemyHp).toBe(state.worldEnemies['field_rat'].maxHp);
     });
   });
 
   describe('Death / respawn lifecycle (OSRS instance identity)', () => {
-    it('a killed chicken respawns with a fresh instance id and zero combat/aggro', () => {
+    it('a killed field rat respawns with a fresh instance id and zero combat/aggro', () => {
       const container = document.createElement('div');
       Object.defineProperty(container, 'clientWidth', { value: 844, configurable: true });
       Object.defineProperty(container, 'clientHeight', { value: 390, configurable: true });
@@ -643,47 +643,47 @@ describe('Tick-Based Combat', () => {
         state.skills.attack = { level: 50, xp: xpForLevel(50) };
         state.skills.strength = { level: 70, xp: xpForLevel(70) };
         const engine = new GameEngine(state, seqRng([0.0, 0.99]));
-        engine.setEnemyPosition('chicken_1', 1, 0, 1); // in melee range of the player at (0, 0, 0)
+        engine.setEnemyPosition('rat_1', 1, 0, 1); // in melee range of the player at (0, 0, 0)
 
         // First life: stable spawn id, generation 0.
-        const before = shell.getMonsterInstance('chicken_1')!;
-        expect(before.spawnId).toBe('chicken_1');
+        const before = shell.getMonsterInstance('rat_1')!;
+        expect(before.spawnId).toBe('rat_1');
         expect(before.spawnGeneration).toBe(0);
-        expect(before.instanceId).toBe('chicken_1');
+        expect(before.instanceId).toBe('rat_1');
 
-        engine.startCombat('chicken', 'chicken_1');
-        engine.tick(1); // lethal hit: chicken maxHp is 3
+        engine.startCombat('field_rat', 'rat_1');
+        engine.tick(1); // lethal hit: field rat maxHp is 3
 
         // Death wipes the player's combat target and the slain enemy's aggro.
         expect(state.combat).toBeNull();
         expect(state.activeTask.kind).toBe('idle');
-        expect(state.worldEnemies['chicken_1']!.currentHp).toBe(0);
-        expect(state.worldEnemies['chicken_1']!.aggroed).toBe(false);
-        expect(state.worldEnemies['chicken_1']!.inCombat).toBe(false);
+        expect(state.worldEnemies['rat_1']!.currentHp).toBe(0);
+        expect(state.worldEnemies['rat_1']!.aggroed).toBe(false);
+        expect(state.worldEnemies['rat_1']!.inCombat).toBe(false);
 
         // Scene marks it dead and starts the level-scaled respawn timer.
         shell.syncState(state);
-        const dying = shell.getMonsterInstance('chicken_1')!;
+        const dying = shell.getMonsterInstance('rat_1')!;
         expect(dying.isDead).toBe(true);
         expect(dying.respawnTimer).toBeGreaterThan(0);
 
-        // Advance the scene render loop past the chicken's ~15s respawn timer.
+        // Advance the scene render loop past the field rat's ~15s respawn timer.
         let resurrected = dying;
         for (let i = 0; i < 300 && resurrected.isDead; i++) {
           shell.render(100);
-          resurrected = shell.getMonsterInstance('chicken_1')!;
+          resurrected = shell.getMonsterInstance('rat_1')!;
         }
         expect(resurrected.isDead).toBe(false);
 
         // Respawn: fresh instance identity at home coords, wiped aggro.
         expect(resurrected.spawnGeneration).toBe(1);
-        expect(resurrected.instanceId).not.toBe('chicken_1');
-        expect(resurrected.instanceId).toBe('chicken_1:gen1');
-        expect(resurrected.curX).toBeCloseTo(-46.2);
-        expect(resurrected.curZ).toBeCloseTo(5.5);
+        expect(resurrected.instanceId).not.toBe('rat_1');
+        expect(resurrected.instanceId).toBe('rat_1:gen1');
+        expect(resurrected.curX).toBeCloseTo(18.0);
+        expect(resurrected.curZ).toBeCloseTo(-24.0);
 
-        // Zero combat / aggro on the new life: passive chicken never re-engages.
-        const we = state.worldEnemies['chicken_1']!;
+        // Zero combat / aggro on the new life: passive field rat never re-engages.
+        const we = state.worldEnemies['rat_1']!;
         expect(we.currentHp).toBe(we.maxHp);
         expect(we.aggroed).toBe(false);
         expect(we.inCombat).toBe(false);

@@ -58,6 +58,8 @@ export interface DevActionResult {
 /** Restores HP to its maximum, Run Energy to full and clears consumption cooldowns. */
 export function fullRestorePlayer(state: GameState): void {
   state.currentHp = Math.max(1, state.skills.hitpoints.level);
+  state.currentPrayer = state.maxPrayer;
+  state.prayerDrainAccumulator = 0;
   state.runEnergy = 100;
   state.eatCooldownTicks = 0;
   state.potionCooldownTicks = 0;

@@ -12,9 +12,11 @@ import {
   createInitialQuests,
   createInitialWorldEnemies
 } from './state';
+import { createInitialBountyState } from './bounties';
 import {
   ALL_SKILLS,
   BOOSTABLE_SKILLS,
+  BountyState,
   CharacterAppearance,
   CombatStyle,
   Gender,
@@ -23,6 +25,7 @@ import {
   HairStyle,
   HeadgearStyle,
   InventorySlot,
+  PrayerId,
   QuestProgressState,
   QuestStatus,
   SkillBoostsMap,
@@ -99,6 +102,10 @@ export interface SavePayloadV1 {
   skills: GameState['skills'];
   skillBoosts?: SkillBoostsMap;
   currentHp: number;
+  currentPrayer?: number;
+  maxPrayer?: number;
+  activePrayers?: PrayerId[];
+  prayerDrainAccumulator?: number;
   runEnergy?: number;
   combatStyle: CombatStyle;
   selectedSpell: SpellId;
@@ -108,6 +115,7 @@ export interface SavePayloadV1 {
   bank: InventorySlot[];
   worldEnemies?: Record<string, WorldEnemyState>;
   quests: Record<string, QuestProgressState>;
+  bounties?: BountyState;
   killCounts: Record<string, number>;
   stats: GameState['stats'];
 }
@@ -202,6 +210,10 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     skills: structuredClone(state.skills),
     skillBoosts: structuredClone(state.skillBoosts),
     currentHp: state.currentHp,
+    currentPrayer: state.currentPrayer,
+    maxPrayer: state.maxPrayer,
+    activePrayers: [...(state.activePrayers ?? [])],
+    prayerDrainAccumulator: state.prayerDrainAccumulator ?? 0,
     runEnergy: state.runEnergy,
     combatStyle: state.combatStyle,
     selectedSpell: state.selectedSpell,
@@ -213,6 +225,7 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
     bank: state.bank.map((slot) => ({ itemId: slot.itemId, quantity: slot.quantity })),
     worldEnemies: structuredClone(state.worldEnemies ?? {}),
     quests: structuredClone(state.quests),
+    bounties: structuredClone(state.bounties),
     killCounts: { ...state.killCounts },
     stats: { ...state.stats }
   };
@@ -523,6 +536,21 @@ export function validateSaveData(raw: unknown):
       skills: base.skills,
       skillBoosts,
       currentHp: clampedHp,
+      currentPrayer:
+        typeof raw.currentPrayer === 'number' && Number.isFinite(raw.currentPrayer)
+          ? raw.currentPrayer
+          : undefined,
+      maxPrayer:
+        typeof raw.maxPrayer === 'number' && Number.isFinite(raw.maxPrayer)
+          ? raw.maxPrayer
+          : undefined,
+      activePrayers: Array.isArray(raw.activePrayers)
+        ? (raw.activePrayers as PrayerId[])
+        : undefined,
+      prayerDrainAccumulator:
+        typeof raw.prayerDrainAccumulator === 'number' && Number.isFinite(raw.prayerDrainAccumulator)
+          ? raw.prayerDrainAccumulator
+          : undefined,
       combatStyle: raw.combatStyle as CombatStyle,
       selectedSpell: raw.selectedSpell as SpellId,
       autoRetaliate: base.autoRetaliate,
@@ -531,6 +559,10 @@ export function validateSaveData(raw: unknown):
       bank,
       worldEnemies: Object.keys(worldEnemies).length > 0 ? worldEnemies : undefined,
       quests,
+      bounties:
+        raw.bounties && isPlainObject(raw.bounties)
+          ? (raw.bounties as unknown as BountyState)
+          : undefined,
       killCounts,
       stats
     }
@@ -615,6 +647,28 @@ function buildStateFromPayload(p: SavePayloadV1): GameState {
   fresh.skills = p.skills;
   fresh.skillBoosts = p.skillBoosts ?? createEmptySkillBoosts();
   fresh.currentHp = p.currentHp;
+  const maxPray =
+    typeof p.maxPrayer === 'number' && Number.isFinite(p.maxPrayer) && p.maxPrayer > 0
+      ? Math.floor(p.maxPrayer)
+      : 10;
+  fresh.maxPrayer = maxPray;
+  fresh.currentPrayer =
+    typeof p.currentPrayer === 'number' && Number.isFinite(p.currentPrayer)
+      ? Math.max(0, Math.min(maxPray, Math.floor(p.currentPrayer)))
+      : maxPray;
+  const validPrayerIds: Set<string> = new Set([
+    'thick_skin',
+    'burst_of_strength',
+    'clarity_of_thought',
+    'protect_from_melee'
+  ]);
+  fresh.activePrayers = Array.isArray(p.activePrayers)
+    ? p.activePrayers.filter((id): id is PrayerId => validPrayerIds.has(id))
+    : [];
+  fresh.prayerDrainAccumulator =
+    typeof p.prayerDrainAccumulator === 'number' && Number.isFinite(p.prayerDrainAccumulator)
+      ? Math.max(0, p.prayerDrainAccumulator)
+      : 0;
   fresh.runEnergy =
     typeof p.runEnergy === 'number' && Number.isFinite(p.runEnergy)
       ? Math.min(100, Math.max(0, p.runEnergy))
@@ -630,6 +684,10 @@ function buildStateFromPayload(p: SavePayloadV1): GameState {
       ? { ...createInitialWorldEnemies(), ...p.worldEnemies }
       : createInitialWorldEnemies();
   fresh.quests = p.quests;
+  fresh.bounties =
+    p.bounties && Array.isArray(p.bounties.availableContracts)
+      ? structuredClone(p.bounties)
+      : createInitialBountyState(calculateCombatLevel(fresh.skills));
   fresh.killCounts = p.killCounts;
   fresh.stats = p.stats;
   fresh.events = [

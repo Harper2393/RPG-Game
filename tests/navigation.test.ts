@@ -158,12 +158,12 @@ describe('Navigation: A* pathfinding & anti-spin steering', () => {
     expect(Math.hypot(m.curX - 15.0, m.curZ - (-17.5))).toBeGreaterThan(1.0);
   });
 
-  it('wandering cow never clips the keep wall when its wander target is blocked', () => {
-    const cows = shell.getMonsters().filter((m) => m.enemyId === 'meadow_cow');
-    expect(cows.length).toBeGreaterThan(0);
-    const m = cows[0];
+  it('wandering rat never clips the keep wall when its wander target is blocked', () => {
+    const rats = shell.getMonsters().filter((m) => m.enemyId === 'field_rat');
+    expect(rats.length).toBeGreaterThan(0);
+    const m = rats[0];
 
-    // Drop the cow right against the north wall so any direct wander target is blocked.
+    // Drop the rat right against the north wall so any direct wander target is blocked.
     m.aiState = 'idle';
     m.curX = 14.0;
     m.curZ = -17.5;

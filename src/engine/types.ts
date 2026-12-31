@@ -1,3 +1,9 @@
+import type { BountyContract, BountyActiveContract, BountyState } from '../data/bountyContractsData';
+import type { PrayerId } from '../data/prayersData';
+
+export type { BountyContract, BountyActiveContract, BountyState };
+export type { PrayerId };
+
 export type CombatSkillId =
   | 'attack'
   | 'strength'
@@ -459,6 +465,10 @@ export interface GameState {
   skills: SkillsMap;
   skillBoosts: SkillBoostsMap;
   currentHp: number;
+  currentPrayer: number;
+  maxPrayer: number;
+  activePrayers: PrayerId[];
+  prayerDrainAccumulator: number;
   runEnergy: number;
   eatCooldownTicks: number;
   potionCooldownTicks: number;
@@ -474,6 +484,7 @@ export interface GameState {
   combat: ActiveCombatState | null;
   worldEnemies: Record<string, WorldEnemyState>;
   quests: Record<string, QuestProgressState>;
+  bounties: BountyState;
   killCounts: Record<string, number>;
   stats: GameStats;
   events: GameEvent[];

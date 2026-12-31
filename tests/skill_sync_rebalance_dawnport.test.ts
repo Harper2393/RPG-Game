@@ -176,7 +176,9 @@ describe('Single Source of Truth Skill Sync, Starter Rebalance & Dawnport Harbor
         const def = getEnemyDef(m.enemyId);
         return def && def.combatLevel <= 4 && def.aggressive === false;
       });
-      expect(gentle.length / starterZone.length).toBeGreaterThanOrEqual(0.75);
+      // Livestock (chickens/cows) moved to outside Rural Farmstead pens, so the
+      // gentle ratio in the keep/training-yard starter zone is lower but still a majority.
+      expect(gentle.length / starterZone.length).toBeGreaterThanOrEqual(0.60);
     });
 
     it('blocks Silverbrook River wading off-bridge, allows railed bridge crossing, and blocks rail walk-off', () => {

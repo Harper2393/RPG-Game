@@ -89,6 +89,52 @@ export function handleWorldInteraction(
           }
           break;
         }
+        case 'cellar_provision_shelf': {
+          const quest = engine.state.quests.hearth_of_oakhaven;
+          if (quest && quest.status === 'in_progress' && quest.stepIndex >= 2) {
+            if (!hasItems(engine.state.inventory, [{ itemId: 'cellar_provisions', quantity: 1 }])) {
+              if (canFitItems(engine.state.inventory, [{ itemId: 'cellar_provisions', quantity: 1 }])) {
+                addItem(engine.state.inventory, 'cellar_provisions', 1);
+                logEvent(engine.state, 'quest', 'You salvage well-preserved rations from the cellar shelves.');
+                hud?.setStageHint('Salvaged Cellar Provisions from the shelves.');
+              } else {
+                hud?.setStageHint('Free inventory space to carry the provisions.');
+              }
+            } else {
+              hud?.setStageHint('You have already salvaged provisions from this shelf.');
+            }
+          } else {
+            hud?.setStageHint('Provision Shelf: Sturdy wooden shelves stacked with flour sacks, cheese wheels, and bread loaves.');
+          }
+          break;
+        }
+        case 'cellar_wine_rack': {
+          const quest = engine.state.quests.hearth_of_oakhaven;
+          if (quest && quest.status === 'in_progress' && quest.stepIndex >= 2) {
+            if (!hasItems(engine.state.inventory, [{ itemId: 'vintage_cellar_wine', quantity: 1 }])) {
+              if (canFitItems(engine.state.inventory, [{ itemId: 'vintage_cellar_wine', quantity: 1 }])) {
+                addItem(engine.state.inventory, 'vintage_cellar_wine', 1);
+                logEvent(engine.state, 'quest', 'You carefully draw a dusty bottle of vintage wine from the rack.');
+                hud?.setStageHint('Found a bottle of Vintage Cellar Wine.');
+              } else {
+                hud?.setStageHint('Free inventory space to carry the wine bottle.');
+              }
+            } else {
+              hud?.setStageHint('Only empty cubbies and broken corks remain here.');
+            }
+          } else {
+            hud?.setStageHint('Wine Rack: A tall cellar rack holding dusty vintage wine bottles in wooden cubbies.');
+          }
+          break;
+        }
+        case 'cellar_trapdoor': {
+          hud?.setStageHint('Cellar Trapdoor: A heavy wooden door leading down into Oakhaven Cellar.');
+          break;
+        }
+        case 'cellar_ladder': {
+          hud?.setStageHint('Cellar Ladder: A wooden ladder leading back up into Oakhaven Keep.');
+          break;
+        }
       }
       break;
     }

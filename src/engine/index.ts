@@ -9,4 +9,5 @@ export * from './quests';
 export * from './shop';
 export * from './state';
 export * from './persistence';
+export * from './bounties';
 export * from './game';

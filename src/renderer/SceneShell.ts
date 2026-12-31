@@ -57,6 +57,14 @@ import { TerrainEdgeBlender, sampleTerrainColorGrid, type TerrainEdgePatch } fro
 import { buildDawnportExpansion, type GrassKeepout } from '../world/dawnportExpansion';
 import { buildAmbientTownLife } from '../world/ambientTownLife';
 import {
+  buildOakhavenCellar,
+  isPointInCellar,
+  CELLAR_SPAWN_POS,
+  KEEP_EXIT_POS,
+  CELLAR_BOUNDS,
+  type OakhavenCellarInstance
+} from '../world/oakhavenCellar';
+import {
   buildEcosystemClusters,
   CAMP_MONSTER_SPAWNS,
   createOreVeinMaterial,
@@ -1630,6 +1638,7 @@ export class SceneShell {
   private sunbeamMeshes: THREE.Mesh[] = [];
   private sunbeamMats: THREE.ShaderMaterial[] = [];
   private windTimeUniform = { value: 0 };
+  public oakhavenCellar: OakhavenCellarInstance | null = null;
 
   // Scene entities
   private playerRig!: ArticulatedPlayerRig;
@@ -6873,6 +6882,15 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         return rig;
       }
     });
+
+    // Modular underground Oakhaven Cellar & Keep trapdoor
+    this.oakhavenCellar = buildOakhavenCellar({
+      scene: this.scene,
+      textures: this.textures,
+      worldCollision: this.worldCollision,
+      registerInteractive: (object, interaction) => this.registerInteractive(object, interaction),
+      createSculptedMonster: (enemyId, enemyDef, textures) => createSculptedMonster(enemyId, enemyDef, textures)
+    });
     // Explicitly rebake the unified NavGrid after cluster registration so the
     // A*/wander navigation data covers the new groves and quarry (bake is
     // idempotent and safe to call after the full world collision is known).
@@ -7348,9 +7366,19 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         ];
       }
       case 'inspect': {
+        let label = `Examine ${interaction.name ?? 'Object'}`;
+        if (interaction.id === 'cellar_trapdoor') {
+          label = 'Enter Cellar';
+        } else if (interaction.id === 'cellar_ladder') {
+          label = 'Climb Ladder';
+        } else if (interaction.id === 'cellar_provision_shelf') {
+          label = 'Search Provision Shelf';
+        } else if (interaction.id === 'cellar_wine_rack') {
+          label = 'Search Wine Rack';
+        }
         return [
           {
-            label: `Examine ${interaction.name ?? 'Object'}`,
+            label,
             priority: 3,
             interaction,
             point,
@@ -7922,16 +7950,25 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     waypoints: THREE.Vector3[];
     finalDest: { x: number; z: number };
   } {
-    const clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
-    const clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
+    const inCellar = Boolean(
+      this.oakhavenCellar &&
+        isPointInCellar(this.playerGroup.position.x, this.playerGroup.position.z)
+    );
+    const grid = inCellar ? this.oakhavenCellar!.cellarNavGrid : this.navGrid;
+    const clampedX = inCellar
+      ? Math.max(CELLAR_BOUNDS.minX, Math.min(CELLAR_BOUNDS.maxX, destX))
+      : Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
+    const clampedZ = inCellar
+      ? Math.max(CELLAR_BOUNDS.minZ, Math.min(CELLAR_BOUNDS.maxZ, destZ))
+      : Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
 
-    const dest = this.navGrid
-      ? this.navGrid.snapToWalkable(clampedX, clampedZ) ?? { x: clampedX, z: clampedZ }
+    const dest = grid
+      ? grid.snapToWalkable(clampedX, clampedZ) ?? { x: clampedX, z: clampedZ }
       : { x: clampedX, z: clampedZ };
 
     const startX = this.playerGroup.position.x;
     const startZ = this.playerGroup.position.z;
-    const path = this.navGrid ? this.navGrid.findPath(startX, startZ, dest.x, dest.z) : null;
+    const path = grid ? grid.findPath(startX, startZ, dest.x, dest.z) : null;
 
     const waypoints: THREE.Vector3[] = [];
     if (path) {
@@ -8004,8 +8041,13 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   public setPlayerPosition(x: number, z: number, rotY?: number): void {
-    const cx = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, x));
-    const cz = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, z));
+    const inCellar = Boolean(this.oakhavenCellar && isPointInCellar(x, z));
+    const cx = inCellar
+      ? Math.max(CELLAR_BOUNDS.minX, Math.min(CELLAR_BOUNDS.maxX, x))
+      : Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, x));
+    const cz = inCellar
+      ? Math.max(CELLAR_BOUNDS.minZ, Math.min(CELLAR_BOUNDS.maxZ, z))
+      : Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, z));
     const y = this.getSurfaceY(cx, cz);
     this.isPlayerWalking = false;
     this.moveWaypoints = [];
@@ -8159,7 +8201,37 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   private executeInteraction(interaction: SceneInteraction): void {
+    if (interaction.id === 'cellar_trapdoor') {
+      this.teleportToCellar();
+      this.onInteract?.(interaction);
+      return;
+    }
+    if (interaction.id === 'cellar_ladder') {
+      this.teleportToOverworld();
+      this.onInteract?.(interaction);
+      return;
+    }
     this.onInteract?.(interaction);
+  }
+
+  public teleportToCellar(): void {
+    this.isPlayerWalking = false;
+    this.moveWaypoints = [];
+    this.pendingInteraction = null;
+    this.pendingTargetSpawnId = null;
+    this.playerGroup.position.set(CELLAR_SPAWN_POS.x, CELLAR_SPAWN_POS.y, CELLAR_SPAWN_POS.z);
+    this.snapCameraImmediate();
+    this.onHoverChange?.('You descend into the cool, dark Oakhaven Cellar.');
+  }
+
+  public teleportToOverworld(): void {
+    this.isPlayerWalking = false;
+    this.moveWaypoints = [];
+    this.pendingInteraction = null;
+    this.pendingTargetSpawnId = null;
+    this.playerGroup.position.set(KEEP_EXIT_POS.x, KEEP_EXIT_POS.y, KEEP_EXIT_POS.z);
+    this.snapCameraImmediate();
+    this.onHoverChange?.('You climb back up into Oakhaven Keep.');
   }
 
   public setRunEnabled(enabled: boolean): void {
@@ -8911,6 +8983,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       this.lighthouseBeacon.rotation.y += dt * 0.55;
     }
     this.hitsplatMgr.update(dt);
+    this.oakhavenCellar?.update(dt, this.animTime, this.playerGroup?.position);
 
     // Decay attack pulses over per-attack duration (0.95s bow/staff, 0.36s melee)
     this.playerAttackPulse = Math.max(
@@ -9937,6 +10010,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       disposeObject3D(prop);
     }
     this.phase4Props = [];
+    this.oakhavenCellar?.dispose();
+    this.oakhavenCellar = null;
     this.disposeComposer();
     if (this.renderer) {
       if (this.onContextLost) {

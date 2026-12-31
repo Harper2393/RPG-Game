@@ -26,6 +26,22 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 0
   },
+  {
+    id: 'cellar_provisions',
+    name: 'Cellar Provisions',
+    description: 'Carefully preserved rations gathered from the deep shelves of Oakhaven Cellar.',
+    category: 'quest',
+    stackable: false,
+    value: 0
+  },
+  {
+    id: 'vintage_cellar_wine',
+    name: 'Vintage Cellar Wine',
+    description: 'A dark-glass bottle of aged vintage wine salvaged from the keep’s cellar rack.',
+    category: 'quest',
+    stackable: false,
+    value: 0
+  },
 
   // Logs
   {

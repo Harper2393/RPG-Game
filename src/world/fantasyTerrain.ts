@@ -219,16 +219,20 @@ function makeRuneGlowMaterial(tier: GearTierPalette): THREE.MeshStandardMaterial
 export function disposeObject3D(root: THREE.Object3D, forceAllMaterials = false): void {
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-      obj.geometry?.dispose();
+      if (typeof obj.geometry?.dispose === 'function') {
+        obj.geometry.dispose();
+      }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (!m) continue;
         if (forceAllMaterials || m.userData?.ownedByEquip || m.userData?.ownedByTerrainProp) {
           const std = m as THREE.MeshStandardMaterial;
-          if (m.userData?.ownedCanvasTexture && std.map) {
+          if (m.userData?.ownedCanvasTexture && std.map && typeof std.map.dispose === 'function') {
             std.map.dispose();
           }
-          m.dispose();
+          if (typeof m.dispose === 'function') {
+            m.dispose();
+          }
         }
       }
     }

@@ -43,11 +43,14 @@ describe('Multi-Step Quest System & NPC Dialogue', () => {
 
     // Kill 2 field rats
     state.killCounts.field_rat = 2;
+    // Add cellar provisions required by updated step 2
+    addItem(state.inventory, 'cellar_provisions', 1);
     const ready = getDialogueView(state, 'elara')!;
     expect(ready.choices.some((c) => c.id === 'turnin_hearth_rats')).toBe(true);
     const finish = chooseDialogueOption(state, 'elara', ready.node.id, 'turnin_hearth_rats');
     expect(finish.ok).toBe(true);
     expect(state.quests.hearth_of_oakhaven.status).toBe('completed');
+    expect(countItem(state.inventory, 'cellar_provisions')).toBe(0);
     expect(countItem(state.inventory, 'coins')).toBe(startCoins + 120);
     expect(state.skills.cooking.xp).toBe(150);
     expect(state.skills.woodcutting.xp).toBe(100);
