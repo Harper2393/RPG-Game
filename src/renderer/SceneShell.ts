@@ -790,16 +790,8 @@ export interface WorldMonsterSpawnDef {
  */
 export const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
   // Oakhaven Keep Training Yard / Pasture & Immediate Gates (non-aggressive Lv 1-3)
-  { spawnId: 'chicken_1', enemyId: 'chicken', x: 8.6, z: -3.6, radius: 4.0, speed: 0.72, phase: 0.2 },
-  { spawnId: 'chicken_2', enemyId: 'chicken', x: 11.4, z: -4.8, radius: 4.0, speed: 0.78, phase: 1.5 },
-  { spawnId: 'chicken_3', enemyId: 'chicken', x: 13.8, z: -2.9, radius: 4.0, speed: 0.74, phase: 2.9 },
-  { spawnId: 'chicken_4', enemyId: 'chicken', x: 16.2, z: -4.2, radius: 4.0, speed: 0.8, phase: 4.1 },
-  { spawnId: 'chicken_5', enemyId: 'chicken', x: 9.8, z: -6.2, radius: 4.0, speed: 0.76, phase: 0.8 },
-  { spawnId: 'chicken_6', enemyId: 'chicken', x: 14.8, z: -6.6, radius: 4.0, speed: 0.73, phase: 3.4 },
-  { spawnId: 'cow_1', enemyId: 'meadow_cow', x: 10.2, z: -9.8, radius: 5.0, speed: 0.42, phase: 0.6 },
-  { spawnId: 'cow_2', enemyId: 'meadow_cow', x: 15.6, z: -9.6, radius: 5.0, speed: 0.38, phase: 2.2 },
-  { spawnId: 'cow_3', enemyId: 'meadow_cow', x: 17.8, z: -12.0, radius: 5.0, speed: 0.4, phase: 3.7 },
-  { spawnId: 'cow_4', enemyId: 'meadow_cow', x: 12.6, z: -12.2, radius: 5.0, speed: 0.41, phase: 1.3 },
+  // Livestock (chickens/cows) belong strictly in the outside Rural Farmstead pens;
+  // none spawn inside the keep courtyard or training yard.
   // Field rats / giant rats: open ground outside the keep, clear of walls & fence.
   { spawnId: 'rat_1', enemyId: 'field_rat', x: 18.0, z: -24.0, radius: 5.0, speed: 0.88, phase: 0.4 },
   { spawnId: 'rat_2', enemyId: 'field_rat', x: 30.0, z: 7.0, radius: 5.0, speed: 0.85, phase: 2.0 },
@@ -4079,8 +4071,6 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       return mat;
     };
     const pineClusterMat = makeClusterFoliageMat('#2c4028', 0.032, 1.25);
-    const oakClusterMat = makeClusterFoliageMat('#3e5430', 0.038, 1.4);
-    const willowClusterMat = makeClusterFoliageMat('#4f663b', 0.045, 1.65);
     const yewClusterMat = makeClusterFoliageMat('#253924', 0.028, 1.2);
     const mapleClusterMat = makeClusterFoliageMat('#9e4c2a', 0.04, 1.5);
 
@@ -4710,46 +4700,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       this.scene.add(treeGroup);
     };
 
-    const makeOak = (x: number, z: number, scale: number, nodeId: string, name: string) => {
-      const treeGroup = createSculptedTree({
-        kind: 'oak',
-        scale,
-        seed: x - z,
-        barkMat,
-        foliageMat: oakClusterMat
-      });
-      const ty = getTerrainHeight(x, z);
-      treeGroup.position.set(x, ty, z);
-      this.treeAnchorPositions.push([x, z, scale]);
-      this.addRadialAoDisc(x, z, Math.max(1.1, 1.65 * scale), Math.max(1.1, 1.65 * scale), ty, 0.5);
-      addTreeHitCyl(treeGroup, 0.95 * scale, 3.2 * scale);
-      this.scene.add(treeGroup);
-      this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
-    };
-
-    const makeWillow = (x: number, z: number, scale: number, nodeId: string, name: string) => {
-      const treeGroup = createSculptedTree({
-        kind: 'willow',
-        scale,
-        seed: z * 0.91 + x * 0.27,
-        barkMat,
-        foliageMat: willowMat,
-        crownFoliageMat: willowClusterMat
-      });
-      const ty = getTerrainHeight(x, z);
-      treeGroup.position.set(x, ty, z);
-      this.treeAnchorPositions.push([x, z, scale]);
-      this.addRadialAoDisc(x, z, Math.max(1.1, 1.55 * scale), Math.max(1.1, 1.55 * scale), ty, 0.48);
-      addTreeHitCyl(treeGroup, 0.95 * scale, 3.0 * scale);
-      this.scene.add(treeGroup);
-      this.registerInteractive(treeGroup, { type: 'gathering', id: nodeId, name });
-    };
-
     // Southwest Grove surrounding the relocated mill pond (-13.2, 7.6)
-    makeAlphaConifer(-18.2, 4.2, 1.05, pineMat, 'normal_tree', 'Courtyard Pine', 5);
-    makeOak(-18.4, 9.6, 1.05, 'oak_tree', 'Oak Tree');
-    makeWillow(-8.4, 4.4, 1.0, 'willow_tree', 'Willow Tree');
-    makeAlphaConifer(-11.4, 12.6, 1.15, yewMat, 'yew_tree', 'Ancient Yew', 5);
+    // Courtyard trees removed: no trees spawn inside the Oakhaven Keep courtyard
+    // or training yard; livestock and trees belong outside in the Rural Farmstead.
 
     // Scenic outer flank conifers well outside the enlarged keep walls
     const ridgePines: [number, number, number][] = [
@@ -5247,7 +5200,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     applyTwilightShader(clothBlue, { rimStrength: 0.26, shadowStrength: 0.18, celSpecular: 0.04 });
     applyTwilightShader(clothGreen, { rimStrength: 0.26, shadowStrength: 0.18, celSpecular: 0.04 });
 
-    const buildMarketStall = (x: number, z: number, rotY: number, stripeMat: THREE.Material, colId?: string): THREE.Group => {
+    const buildMarketStall = (x: number, z: number, rotY: number, stripeMat: THREE.Material, colId?: string, stallType?: 'armory' | 'provisions' | 'apothecary' | 'ranged' | 'magic' | 'general' | 'bakery'): THREE.Group => {
       const sy = getTerrainHeight(x, z);
       const sg = createMarketStall({
         width: 2.35,
@@ -5261,7 +5214,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         glowMat: windowGlowMat,
         hasDisplayCrates: true,
         hasSideDrape: true,
-        hasLanternHook: true
+        hasLanternHook: true,
+        stallType
       });
       sg.position.set(x, sy, z);
       sg.rotation.y = rotY;
@@ -5273,7 +5227,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       return sg;
     };
 
-    const stallGroup = buildMarketStall(-12.0, -8.0, 0.0, clothRed, 'oakhaven_general');
+    const stallGroup = buildMarketStall(-12.0, -8.0, 0.0, clothRed, 'oakhaven_general', 'general');
     addCrate(-9.6, -10.9, 0.85, 0.35);
     addBarrel(-9.6, -10.1);
     this.registerInteractive(stallGroup, {
@@ -5282,8 +5236,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       name: 'Oakhaven General Supply'
     });
     // Additional decorative market stalls framing NW square (Provisions & Rune/Potion)
-    buildMarketStall(-16.0, -8.0, Math.PI * 0.5, clothGreen, 'market_bakery');
-    buildMarketStall(-8.0, -8.0, -0.25, clothBlue, 'market_potions');
+    buildMarketStall(-16.0, -8.0, Math.PI * 0.5, clothGreen, 'market_bakery', 'bakery');
+    buildMarketStall(-8.0, -8.0, -0.25, clothBlue, 'market_potions', 'apothecary');
 
     // 11. All 6 Articulated NPCs with Quest Markers (spaced cleanly in their home districts)
     const npcSpecs: Array<{
@@ -6458,7 +6412,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.worldCollision.addCircle(lhX, lhZ, 2.55, 'building', 'dawnport_lighthouse');
 
     // Bank Booth & Market Stalls (Chandlery & Armory shops)
-    const addMarketStall = (x: number, z: number, shopId: string, name: string, canopyColor: string) => {
+    const addMarketStall = (x: number, z: number, shopId: string, name: string, canopyColor: string, stallType?: 'armory' | 'provisions' | 'apothecary' | 'ranged' | 'magic' | 'general' | 'bakery') => {
       const grp = createMarketStall({
         width: 2.8,
         depth: 1.4,
@@ -6471,7 +6425,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         glowMat: lanternGlowMat,
         hasDisplayCrates: true,
         hasSideDrape: true,
-        hasLanternHook: true
+        hasLanternHook: true,
+        stallType
       });
       grp.position.set(x, townY, z);
       this.addFoundationAoSkirt(x, z, 3.8, 2.4, townY, 0, 0.46);
@@ -6481,8 +6436,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       this.registerInteractive(grp, { type: 'shop', id: shopId, name });
     };
 
-    addMarketStall(108.5, 15.8, 'dawnport_chandlery', 'Dawnport Harbor Chandlery', '#235a70');
-    addMarketStall(114.2, 15.8, 'dawnport_armory', 'Dawnport Black-Iron Armory', '#353844');
+    addMarketStall(108.5, 15.8, 'dawnport_chandlery', 'Dawnport Harbor Chandlery', '#235a70', 'general');
+    addMarketStall(114.2, 15.8, 'dawnport_armory', 'Dawnport Black-Iron Armory', '#353844', 'armory');
 
     // Dawnport Bank Chest (town center, beside the fountain & market stalls)
     const bankChest = new THREE.Group();

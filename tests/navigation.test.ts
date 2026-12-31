@@ -102,17 +102,17 @@ describe('Navigation: A* pathfinding & anti-spin steering', () => {
     expect(crossedSmithy).toBe(true);
   });
 
-  it('A* routes around a courtyard tree in open terrain', () => {
-    // Willow tree at (-8.4, 4.4). Walk from south of it to north of it on the
+  it('A* routes around a ridge pine in open terrain', () => {
+    // Ridge pine at (24.6, -11.5). Walk from south of it to north of it on the
     // same x line so the direct path cuts through the tree.
     const tree = shell
       .getColliders()
-      .find((c) => c.kind === 'circle' && c.tag === 'tree' && Math.abs(c.x + 8.4) < 0.6 && Math.abs(c.z - 4.4) < 0.6);
+      .find((c) => c.kind === 'circle' && c.tag === 'tree' && Math.abs(c.x - 24.6) < 0.6 && Math.abs(c.z + 11.5) < 0.6);
     expect(tree).not.toBeNull();
     const treeCol = tree as Extract<WorldCollider, { kind: 'circle' }>;
 
-    shell.setPlayerPosition(-8.4, 2.0);
-    shell.moveToPosition(-8.4, 7.0);
+    shell.setPlayerPosition(24.6, -13.0);
+    shell.moveToPosition(24.6, -10.0);
 
     let crossedTree = false;
     let minTreeClearance = Infinity;
@@ -158,12 +158,12 @@ describe('Navigation: A* pathfinding & anti-spin steering', () => {
     expect(Math.hypot(m.curX - 15.0, m.curZ - (-17.5))).toBeGreaterThan(1.0);
   });
 
-  it('wandering cow never clips the keep wall when its wander target is blocked', () => {
-    const cows = shell.getMonsters().filter((m) => m.enemyId === 'meadow_cow');
-    expect(cows.length).toBeGreaterThan(0);
-    const m = cows[0];
+  it('wandering rat never clips the keep wall when its wander target is blocked', () => {
+    const rats = shell.getMonsters().filter((m) => m.enemyId === 'field_rat');
+    expect(rats.length).toBeGreaterThan(0);
+    const m = rats[0];
 
-    // Drop the cow right against the north wall so any direct wander target is blocked.
+    // Drop the rat right against the north wall so any direct wander target is blocked.
     m.aiState = 'idle';
     m.curX = 14.0;
     m.curZ = -17.5;

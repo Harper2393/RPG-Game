@@ -1698,6 +1698,8 @@ export interface MarketStallOptions {
   hasDisplayCrates?: boolean;
   hasSideDrape?: boolean;
   hasLanternHook?: boolean;
+  /** Stall merchandise theme: drives distinct 3D counter display items. */
+  stallType?: 'armory' | 'provisions' | 'apothecary' | 'ranged' | 'magic' | 'general' | 'bakery';
 }
 
 /**
@@ -1721,7 +1723,8 @@ export function createMarketStall(opts: MarketStallOptions): THREE.Group {
     glowMat,
     hasDisplayCrates = true,
     hasSideDrape = true,
-    hasLanternHook = false
+    hasLanternHook = false,
+    stallType
   } = opts;
 
   const group = new THREE.Group();
@@ -1800,14 +1803,196 @@ export function createMarketStall(opts: MarketStallOptions): THREE.Group {
   apron.position.set(0, 0.46, cD * 0.5 + 0.01);
   group.add(counterBox, counterTop, counterBase, apron);
 
-  // Angled wooden display crates/trays resting atop counter
-  if (hasDisplayCrates) {
+  // Distinct 3D counter display items matching what each stall sells.
+  const cTopY = cH + 0.1;
+  const metalMat = ironMat ?? woodMat;
+  const addCounterItem = (item: THREE.Object3D, x: number, z: number, y: number = cTopY, rotY = 0): void => {
+    item.position.set(x, y, z);
+    if (rotY) item.rotation.y = rotY;
+    group.add(item);
+  };
+
+  if (stallType) {
+    // ---- Armory: swords, shields, helmets ----
+    if (stallType === 'armory') {
+      // Sword (thin blade with crossguard hilt)
+      const swordGrp = new THREE.Group();
+      const blade = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 0.05), metalMat));
+      blade.position.y = 0.45;
+      const hilt = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.12), metalMat));
+      hilt.position.y = 0.95;
+      const pommel = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.12, 8), metalMat));
+      pommel.position.y = 1.02;
+      swordGrp.add(blade, hilt, pommel);
+      addCounterItem(swordGrp, -cW * 0.3, -cD * 0.2, cTopY, 0.3);
+
+      // Shield (oval kite shield)
+      const shield = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.05, 16), metalMat));
+      shield.rotation.x = Math.PI / 2;
+      shield.position.y = cTopY + 0.04;
+      addCounterItem(shield, 0, cD * 0.15);
+
+      // Helmet (rounded dome with brow)
+      const helmGrp = new THREE.Group();
+      const dome = markShadow(new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 8), metalMat));
+      dome.scale.set(1, 0.6, 1);
+      dome.position.y = cTopY + 0.22;
+      const brow = markShadow(new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.04, 8, 16, Math.PI), metalMat));
+      brow.rotation.x = Math.PI / 2;
+      brow.position.y = cTopY + 0.28;
+      helmGrp.add(dome, brow);
+      addCounterItem(helmGrp, cW * 0.3, -cD * 0.2, cTopY, -0.3);
+    }
+    // ---- Provisions: bread loaves, fish, meat ----
+    else if (stallType === 'provisions') {
+      const breadMat = makeTwilightMat('#d97706', { roughness: 0.85 });
+      const fishMat = makeTwilightMat('#6b7280', { roughness: 0.7 });
+      const meatMat = makeTwilightMat('#991b1b', { roughness: 0.8 });
+      // Bread loaf (rounded dome)
+      const loaf = markShadow(new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), breadMat));
+      loaf.scale.set(1.1, 0.55, 1.1);
+      loaf.position.y = cTopY + 0.14;
+      addCounterItem(loaf, -cW * 0.35, -cD * 0.2);
+      // Fish (elongated oval)
+      const fish = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.7, 10), fishMat));
+      fish.rotation.z = Math.PI / 2;
+      fish.position.y = cTopY + 0.08;
+      addCounterItem(fish, 0, cD * 0.1);
+      // Meat haunch (rounded block)
+      const meat = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.34, 0.2), meatMat));
+      meat.position.y = cTopY + 0.19;
+      addCounterItem(meat, cW * 0.35, -cD * 0.1);
+    }
+    // ---- Apothecary: potion bottles, herbs ----
+    else if (stallType === 'apothecary') {
+      const glassMat = makeTwilightMat('#38bdf8', { roughness: 0.1, metalness: 0.1 });
+      const corkMat = makeTwilightMat('#8b5a2b', { roughness: 0.9 });
+      const herbMat = makeTwilightMat('#65a30d', { roughness: 0.85 });
+      // Potion bottle (cylinder + cork + contents)
+      for (let i = 0; i < 3; i++) {
+        const px = (i - 1) * 0.32;
+        const bottleGrp = new THREE.Group();
+        const body = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 8), glassMat));
+        body.position.y = cTopY + 0.28;
+        const cork = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 8), corkMat));
+        cork.position.y = cTopY + 0.6;
+        const liquid = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.3, 8), glassMat));
+        liquid.position.y = cTopY + 0.4;
+        bottleGrp.add(body, cork, liquid);
+        addCounterItem(bottleGrp, px, -cD * 0.15);
+      }
+      // Herb bunch (small green spheres on stems)
+      const herbGrp = new THREE.Group();
+      for (let i = 0; i < 3; i++) {
+        const leaf = markShadow(new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), herbMat));
+        leaf.position.set((i - 1) * 0.1, 0.1, 0);
+        herbGrp.add(leaf);
+      }
+      const stem = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.2, 6), herbMat));
+      stem.position.y = 0.1;
+      herbGrp.add(stem);
+      herbGrp.position.set(cW * 0.3, cD * 0.15, 0);
+      herbGrp.position.y = cTopY + 0.06;
+      group.add(herbGrp);
+    }
+    // ---- Ranged: bows, arrows ----
+    else if (stallType === 'ranged') {
+      const bowMat = makeTwilightMat('#5d4037', { roughness: 0.85 });
+      // Bow (curved limb with string)
+      const bowGrp = new THREE.Group();
+      const limb = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 8), bowMat));
+      limb.rotation.z = Math.PI / 2;
+      limb.position.y = cTopY + 0.05;
+      const string = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.95, 0.02), woodMat));
+      string.position.y = cTopY + 0.05;
+      bowGrp.add(limb, string);
+      addCounterItem(bowGrp, -cW * 0.3, -cD * 0.2, cTopY, 0.4);
+      // Arrows (shaft + fletching + head)
+      for (let i = 0; i < 3; i++) {
+        const px = (i - 1) * 0.18;
+        const arrowGrp = new THREE.Group();
+        const shaft = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.55, 6), woodMat));
+        shaft.position.y = cTopY + 0.04;
+        const fletch = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.02), secondaryCloth));
+        fletch.position.y = cTopY - 0.02;
+        const head = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.08, 6), metalMat));
+        head.position.y = cTopY + 0.33;
+        arrowGrp.add(shaft, fletch, head);
+        addCounterItem(arrowGrp, px, cD * 0.15, cTopY, i * 0.15);
+      }
+    }
+    // ---- Magic: staves, runes, orbs ----
+    else if (stallType === 'magic') {
+      const staffMat = makeTwilightMat('#4b5563', { roughness: 0.8 });
+      const runeMat = makeTwilightMat('#8b5cf6', { roughness: 0.4 });
+      const orbMat = makeTwilightMat('#a78bfa', { roughness: 0.1, metalness: 0.2 });
+      // Staff (tall shaft with orb top)
+      const staffGrp = new THREE.Group();
+      const shaft = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.95, 8), staffMat));
+      shaft.position.y = cTopY + 0.52;
+      const orb = markShadow(new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), orbMat));
+      orb.position.y = cTopY + 1.05;
+      const rune = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.04), runeMat));
+      rune.position.y = cTopY + 0.95;
+      staffGrp.add(shaft, orb, rune);
+      addCounterItem(staffGrp, -cW * 0.3, -cD * 0.2, cTopY, 0.2);
+      // Rune stone (flat glowing slab)
+      const runeStone = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.05), runeMat));
+      runeStone.position.y = cTopY + 0.04;
+      addCounterItem(runeStone, 0, cD * 0.15);
+      // Magic orb (floating sphere)
+      const magicOrb = markShadow(new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), orbMat));
+      magicOrb.position.y = cTopY + 0.22;
+      addCounterItem(magicOrb, cW * 0.3, -cD * 0.1, cTopY);
+    }
+    // ---- Bakery: bread, pastries ----
+    else if (stallType === 'bakery') {
+      const crustMat = makeTwilightMat('#b45309', { roughness: 0.85 });
+      const crumbMat = makeTwilightMat('#d97706', { roughness: 0.8 });
+      // Round loaf
+      const loaf = markShadow(new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), crustMat));
+      loaf.scale.set(1, 0.5, 1);
+      loaf.position.y = cTopY + 0.13;
+      addCounterItem(loaf, -cW * 0.3, -cD * 0.15);
+      // Baguette
+      const baguette = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.65, 10), crustMat));
+      baguette.rotation.z = Math.PI / 2;
+      baguette.position.y = cTopY + 0.07;
+      addCounterItem(baguette, 0, cD * 0.1);
+      // Pastry tart
+      const tart = markShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.1, 0.2, 12), crumbMat));
+      tart.position.y = cTopY + 0.06;
+      addCounterItem(tart, cW * 0.3, -cD * 0.1);
+    }
+    // ---- General goods: assorted wares ----
+    else {
+      // Generic goods crates (fallback for general/unspecified stalls)
+      const goodsColors = ['#b45309', '#65a30d', '#991b1b', '#d97706'];
+      const crateGeo = new THREE.BoxGeometry(0.62, 0.18, 0.46);
+      for (let i = 0; i < 3; i++) {
+        const cx = (i - 1) * (cW * 0.3);
+        const tray = new THREE.Group();
+        tray.position.set(cx, cTopY - 0.02, -0.02);
+        tray.rotation.x = 0.14;
+        const box = markShadow(new THREE.Mesh(crateGeo, woodMat), false, true);
+        tray.add(box);
+        const goodMat = makeTwilightMat(goodsColors[i % goodsColors.length], { roughness: 0.85 });
+        for (const gx of [-0.14, 0.14]) {
+          const g = new THREE.Mesh(new THREE.DodecahedronGeometry(0.095, 0), goodMat);
+          g.position.set(gx, 0.12, 0);
+          tray.add(g);
+        }
+        group.add(tray);
+      }
+    }
+  } else if (hasDisplayCrates) {
+    // Generic goods crates (fallback when no stallType specified)
     const goodsColors = ['#b45309', '#65a30d', '#991b1b', '#d97706'];
     const crateGeo = new THREE.BoxGeometry(0.62, 0.18, 0.46);
     for (let i = 0; i < 3; i++) {
       const cx = (i - 1) * (cW * 0.3);
       const tray = new THREE.Group();
-      tray.position.set(cx, cH + 0.08, -0.02);
+      tray.position.set(cx, cTopY - 0.02, -0.02);
       tray.rotation.x = 0.14;
       const box = markShadow(new THREE.Mesh(crateGeo, woodMat), false, true);
       tray.add(box);
