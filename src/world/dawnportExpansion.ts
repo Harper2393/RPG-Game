@@ -10,6 +10,14 @@ import {
   createSculptedFountain
 } from './fantasyAssets';
 import {
+  createArchedGateway,
+  createBlacksmithForge,
+  createCastleTower,
+  createCurtainWallSegment,
+  createMarketStall,
+  createTimberFramedBuilding
+} from './fantasyArchitecture';
+import {
   DAWNPORT_REGION_MIN_X,
   DAWNPORT_REGION_MAX_X,
   DAWNPORT_REGION_MIN_Z,
@@ -213,22 +221,23 @@ function marketStall(
   canopyColor: string,
   id: string
 ): void {
-  const { scene, castShadowMesh, worldCollision, townY, addContactShadow } = ctx;
-  const { timber, railWood } = ctx.materials;
-  const grp = new THREE.Group();
+  const { scene, worldCollision, townY, addContactShadow } = ctx;
+  const { timber, railWood, darkMetal, lanternGlow } = ctx.materials;
+  const grp = createMarketStall({
+    width: 2.6,
+    depth: 1.4,
+    height: 2.35,
+    canopyColor,
+    stripeColor: '#d8cbb0',
+    woodMat: timber,
+    darkWoodMat: railWood,
+    ironMat: darkMetal,
+    glowMat: lanternGlow,
+    hasDisplayCrates: true,
+    hasSideDrape: true,
+    hasLanternHook: true
+  });
   grp.position.set(x, townY, z);
-  const counter = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.0, 1.2), timber));
-  counter.position.y = 0.5;
-  for (const sx of [-1.25, 1.25]) {
-    const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 0.14), railWood));
-    post.position.set(sx, 1.3, -0.55);
-    grp.add(post);
-  }
-  const canopy = castShadowMesh(
-    new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.25, 1.7), new THREE.MeshStandardMaterial({ color: canopyColor, roughness: 0.75 }))
-  );
-  canopy.position.y = 2.6;
-  grp.add(counter, canopy);
   scene.add(grp);
   addContactShadow(x, z, 1.1);
   worldCollision.addBox(x, z, 1.5, 0.85, 'prop', 0, id);
@@ -270,8 +279,8 @@ function barrel(
 }
 
 /**
- * Generic flush-roofed building. Walls seat the stone base on their bottom edge and
- * the roof seats flush on the top wall edge (no overhang gap, no floating roof).
+ * Sculpted Tudor half-timbered / dressed-stone building with battered plinth,
+ * overhanging eaves, mullioned lit windows, and arched timber doorway.
  * Registers a proper WorldCollision box for the full footprint.
  */
 function building(
@@ -285,30 +294,33 @@ function building(
   wallKey: 'plaster' | 'stone' | 'timber' | 'darkStone' = 'plaster',
   opts: { chimney?: boolean; doorFaceZ?: number } = {}
 ): void {
-  const { scene, castShadowMesh, worldCollision, townY } = ctx;
+  const { scene, worldCollision, townY } = ctx;
   const mats = ctx.materials;
-  const wallMat = mats[wallKey];
-  const base = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 0.9, halfD * 2), mats.stone));
-  base.position.y = 0.45;
-  const walls = castShadowMesh(
-    new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 - 0.5, height, halfD * 2 - 0.5), wallMat)
-  );
-  walls.position.y = 0.9 + height / 2;
-  const roof = castShadowMesh(
-    new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 0.35, 0.3, halfD * 2 + 0.35), mats.roof)
-  );
-  // Walls span [0.9, 0.9 + height]; seat roof flush on the top wall edge.
-  roof.position.y = 1.05 + height;
-  const door = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.85, 0.16), mats.darkMetal));
-  door.position.set(0, 1.825, (opts.doorFaceZ ?? halfD) - 0.02);
-  const grp = new THREE.Group();
+  const isStone = wallKey === 'stone' || wallKey === 'darkStone';
+  const isTimber = wallKey === 'timber';
+  const grp = createTimberFramedBuilding({
+    width: halfW * 2,
+    depth: halfD * 2,
+    height: height + 0.9,
+    stories: height >= 3.2 ? 2 : 1,
+    roofStyle: halfW >= 3.2 ? 'hipped' : 'gable',
+    doorSide: (opts.doorFaceZ ?? halfD) < 0 ? 'back' : 'front',
+    hasChimney: Boolean(opts.chimney),
+    hasAwning: halfW >= 2.8,
+    hasWindows: true,
+    hasJetty: height >= 3.2 && !isStone,
+    wallStyle: isStone ? 'dressed_stone' : 'timber_plaster',
+    stoneMat: mats.stone,
+    darkStoneMat: mats.darkStone,
+    plasterMat: mats.plaster,
+    timberMat: mats.timber,
+    darkTimberMat: mats.railWood,
+    roofMat: mats.roof,
+    ironMat: mats.darkMetal,
+    windowGlowMat: mats.lanternGlow,
+    ...(isTimber ? { plasterTint: '#a68b6c' } : {})
+  });
   grp.position.set(x, townY, z);
-  grp.add(base, walls, roof, door);
-  if (opts.chimney) {
-    const ch = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.7, 0.7), mats.darkStone));
-    ch.position.set(halfW * 0.55 - 0.25, 1.05 + height + 0.85, -halfD * 0.4);
-    grp.add(ch);
-  }
   scene.add(grp);
   addBuildingCol(worldCollision, x, z, halfW, halfD, id);
 }
@@ -487,7 +499,7 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     addContactShadow,
     townY,
     terrainEdges,
-    materials: { stone, darkStone, timber, plaster, roof, deckWood, railWood, darkMetal }
+    materials: { stone, darkStone, timber, plaster, roof, deckWood, railWood, darkMetal, lanternGlow }
   } = ctx;
 
   const dawnStreet = streetMat(ctx.textures);
@@ -580,19 +592,29 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     lanternPost(ctx, mx, mz, phase);
   }
 
-  // Market pavilion — covered market hall at the north edge of the market square
-  const pavilion = new THREE.Group();
+  // Market pavilion — sculpted Tudor covered market hall at the north edge of the market square
+  const pavilion = createTimberFramedBuilding({
+    width: 12.0,
+    depth: 9.0,
+    height: 4.3,
+    stories: 2,
+    roofStyle: 'hipped',
+    doorSide: 'front',
+    hasAwning: true,
+    hasChimney: true,
+    hasWindows: true,
+    hasJetty: true,
+    wallStyle: 'timber_plaster',
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    plasterMat: plaster,
+    timberMat: timber,
+    darkTimberMat: railWood,
+    roofMat: roof,
+    ironMat: darkMetal,
+    windowGlowMat: lanternGlow
+  });
   pavilion.position.set(94.0, townY, 20.0);
-  const pavilionBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(12.0, 0.9, 9.0), stone));
-  pavilionBase.position.y = 0.45;
-  const pavilionWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(11.4, 3.4, 8.4), plaster));
-  pavilionWalls.position.y = 2.6;
-  const pavilionRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.3, 9.2), roof));
-  // Walls top at y = 2.6 + 3.4/2 = 4.3; seat roof flush: 4.3 + 0.3/2
-  pavilionRoof.position.y = 4.45;
-  const pavilionDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.16), darkMetal));
-  pavilionDoor.position.set(0, 1.55, 4.2);
-  pavilion.add(pavilionBase, pavilionWalls, pavilionRoof, pavilionDoor);
   scene.add(pavilion);
   addBuildingCol(worldCollision, 94.0, 20.0, 6.0, 4.5, 'dawnport_exp_market_pavilion');
 
@@ -707,33 +729,51 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   // ------------------------------------------------------------------
   // C. Craftsman/Smithing Quarter (around the existing furnace & anvil)
   // ------------------------------------------------------------------
-  const supplyShed = new THREE.Group();
+  const supplyShed = createTimberFramedBuilding({
+    width: 7.5,
+    depth: 5.5,
+    height: 4.3,
+    stories: 2,
+    roofStyle: 'gable',
+    doorSide: 'front',
+    hasAwning: true,
+    hasWindows: true,
+    hasJetty: true,
+    wallStyle: 'timber_plaster',
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    plasterMat: plaster,
+    timberMat: timber,
+    darkTimberMat: railWood,
+    roofMat: roof,
+    ironMat: darkMetal,
+    windowGlowMat: lanternGlow,
+    plasterTint: '#a68b6c'
+  });
   supplyShed.position.set(101.0, townY, -12.5);
-  const shedBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.9, 5.5), stone));
-  shedBase.position.y = 0.45;
-  const shedWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.4, 5.2), timber));
-  shedWalls.position.y = 2.6;
-  const shedRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.3, 5.6), roof));
-  // Walls top at y = 2.6 + 3.4/2 = 4.3; seat roof flush: 4.3 + 0.3/2
-  shedRoof.position.y = 4.45;
-  const shedDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.16), darkMetal));
-  shedDoor.position.set(0, 1.55, 2.68);
-  supplyShed.add(shedBase, shedWalls, shedRoof, shedDoor);
   scene.add(supplyShed);
   addBuildingCol(worldCollision, 101.0, -12.5, 3.8, 2.8, 'dawnport_exp_supply_shed');
 
-  const foundry = new THREE.Group();
+  const foundry = createTimberFramedBuilding({
+    width: 4.2,
+    depth: 3.8,
+    height: 3.3,
+    stories: 1,
+    roofStyle: 'gable',
+    doorSide: 'front',
+    hasChimney: true,
+    hasWindows: true,
+    wallStyle: 'dressed_stone',
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    plasterMat: plaster,
+    timberMat: timber,
+    darkTimberMat: railWood,
+    roofMat: roof,
+    ironMat: darkMetal,
+    windowGlowMat: lanternGlow
+  });
   foundry.position.set(116.0, townY, -5.2);
-  const fBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.7, 3.8), darkStone));
-  fBase.position.y = 0.35;
-  const fWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.4, 3.5), stone));
-  fWalls.position.y = 2.1;
-  const fRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.3, 3.9), roof));
-  // Walls top at y = 2.1 + 2.4/2 = 3.3; seat roof flush: 3.3 + 0.3/2
-  fRoof.position.y = 3.45;
-  const fChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.6, 0.7), darkStone));
-  fChimney.position.set(0.6, 4.6, 0);
-  foundry.add(fBase, fWalls, fRoof, fChimney);
   scene.add(foundry);
   addBuildingCol(worldCollision, 116.0, -5.2, 2.2, 2.0, 'dawnport_exp_foundry');
 
@@ -756,54 +796,71 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   scene.add(trough);
   addContactShadow(110.5, -2.8, 0.8);
 
-  // Bakery — warm workshop beside the furnace (west side, clear of the furnace/anvil)
-  const bakery = new THREE.Group();
+  // Bakery — sculpted Tudor workshop beside the furnace (west side, clear of the furnace/anvil)
+  const bakery = createTimberFramedBuilding({
+    width: 5.5,
+    depth: 4.2,
+    height: 3.9,
+    stories: 2,
+    roofStyle: 'gable',
+    doorSide: 'front',
+    hasChimney: true,
+    hasAwning: true,
+    hasWindows: true,
+    hasJetty: true,
+    wallStyle: 'timber_plaster',
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    plasterMat: plaster,
+    timberMat: timber,
+    darkTimberMat: railWood,
+    roofMat: roof,
+    ironMat: darkMetal,
+    windowGlowMat: lanternGlow
+  });
   bakery.position.set(96.0, townY, -3.0);
-  const bakeryBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.9, 4.2), stone));
-  bakeryBase.position.y = 0.45;
-  const bakeryWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.0, 3.9), plaster));
-  bakeryWalls.position.y = 2.4;
-  const bakeryRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(5.7, 0.3, 4.4), roof));
-  // Walls top at y = 2.4 + 3.0/2 = 3.9; seat roof flush: 3.9 + 0.3/2
-  bakeryRoof.position.y = 4.05;
-  const bakeryChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.7), darkStone));
-  bakeryChimney.position.set(1.0, 3.9, 0);
-  const bakeryDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.85, 0.16), darkMetal));
-  bakeryDoor.position.set(0, 1.55, 2.1);
-  bakery.add(bakeryBase, bakeryWalls, bakeryRoof, bakeryChimney, bakeryDoor);
   scene.add(bakery);
   addBuildingCol(worldCollision, 96.0, -3.0, 2.75, 2.1, 'dawnport_exp_bakery');
 
-  // Artisan workshop — leather/wood working by the east wall
-  const workshop = new THREE.Group();
+  // Artisan workshop — sculpted dressed-stone leather/wood workshop by the east wall
+  const workshop = createTimberFramedBuilding({
+    width: 6.4,
+    depth: 4.8,
+    height: 3.7,
+    stories: 2,
+    roofStyle: 'hipped',
+    doorSide: 'front',
+    hasAwning: true,
+    hasWindows: true,
+    wallStyle: 'dressed_stone',
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    plasterMat: plaster,
+    timberMat: timber,
+    darkTimberMat: railWood,
+    roofMat: roof,
+    ironMat: darkMetal,
+    windowGlowMat: lanternGlow
+  });
   workshop.position.set(124.0, townY, -8.0);
-  const workshopBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.9, 4.8), darkStone));
-  workshopBase.position.y = 0.45;
-  const workshopWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.0, 2.8, 4.4), stone));
-  workshopWalls.position.y = 2.3;
-  const workshopRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.3, 5.0), roof));
-  // Walls top at y = 2.3 + 2.8/2 = 3.7; seat roof flush: 3.7 + 0.3/2
-  workshopRoof.position.y = 3.85;
-  const workshopDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.85, 0.16), darkMetal));
-  workshopDoor.position.set(0, 1.55, 2.2);
-  workshop.add(workshopBase, workshopWalls, workshopRoof, workshopDoor);
   scene.add(workshop);
   addBuildingCol(worldCollision, 124.0, -8.0, 3.2, 2.4, 'dawnport_exp_workshop');
 
-  // Artisan Quarter smelt furnace (expanded smithing station) — registers a
-  // WorldCollision block so players stand beside it but cannot walk through,
-  // and a long-press "Choose Option" smithing action.
-  const artFurnace = new THREE.Group();
+  // Artisan Quarter sculpted arched blacksmith smelt furnace (expanded smithing station)
+  const artFurnace = createBlacksmithForge({
+    width: 1.8,
+    depth: 1.5,
+    height: 2.35,
+    facing: '+z',
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    woodMat: timber,
+    darkWoodMat: railWood,
+    ironMat: darkMetal,
+    hasBellows: true,
+    bellowsSide: 1
+  });
   artFurnace.position.set(132.0, townY, -2.0);
-  const artFurnaceBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.9, 1.6), darkStone));
-  artFurnaceBase.position.y = 0.45;
-  const artFurnaceBody = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.0, 1.4), stone));
-  artFurnaceBody.position.y = 1.95;
-  const artFurnaceChimney = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.4, 0.5), darkStone));
-  artFurnaceChimney.position.set(0.55, 3.4, 0);
-  const artFurnaceDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.1, 0.16), darkMetal));
-  artFurnaceDoor.position.set(0, 1.4, 0.72);
-  artFurnace.add(artFurnaceBase, artFurnaceBody, artFurnaceChimney, artFurnaceDoor);
   scene.add(artFurnace);
   addPropCol(worldCollision, 132.0, -2.0, 1.15, 1.0, 'dawnport_exp_artisan_furnace');
   registerInteractive(artFurnace, { type: 'smithing', id: 'smelt_bronze_bar', name: 'Artisan Quarter Furnace' });
@@ -831,16 +888,40 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   // D. Upper Town Terrace (north district: archways, lanterns, fountain, tall buildings)
   // ------------------------------------------------------------------
   // North gate archway in the perimeter wall (z = -28)
-  const gateLintel = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.9, 0.8), darkStone));
-  gateLintel.position.set(102.0, townY + 4.6, -28.0);
-  scene.add(gateLintel);
+  const northInteriorArch = createArchedGateway({
+    openingWidth: 3.4,
+    openingHeight: 4.5,
+    depth: 1.0,
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    woodMat: timber,
+    darkWoodMat: railWood,
+    ironMat: darkMetal,
+    archStyle: 'pointed',
+    hasSidePilasters: true,
+    hasParapetCrest: true
+  });
+  northInteriorArch.position.set(101.0, townY, -28.0);
+  scene.add(northInteriorArch);
   addPillarCol(worldCollision, 98.6, -28.0, 'dawnport_exp_north_gate_pillar_w');
   addPillarCol(worldCollision, 103.4, -28.0, 'dawnport_exp_north_gate_pillar_e');
 
   // Market-square -> terrace archway (z = -15)
-  const terraceArchLintel = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.9, 0.8), darkStone));
-  terraceArchLintel.position.set(102.0, townY + 4.6, -15.0);
-  scene.add(terraceArchLintel);
+  const terraceArch = createArchedGateway({
+    openingWidth: 2.4,
+    openingHeight: 4.3,
+    depth: 0.9,
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    woodMat: timber,
+    darkWoodMat: railWood,
+    ironMat: darkMetal,
+    archStyle: 'rounded',
+    hasSidePilasters: true,
+    hasParapetCrest: true
+  });
+  terraceArch.position.set(102.0, townY, -15.0);
+  scene.add(terraceArch);
   addPillarCol(worldCollision, 100.5, -15.0, 'dawnport_exp_terrace_arch_pillar_w');
   addPillarCol(worldCollision, 103.5, -15.0, 'dawnport_exp_terrace_arch_pillar_e');
 
@@ -852,22 +933,29 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     id: string,
     upperColor = '#ece0c9'
   ): void => {
-    const grp = new THREE.Group();
+    const grp = createTimberFramedBuilding({
+      width: halfW * 1.78,
+      depth: halfD * 1.78,
+      height: 4.3,
+      stories: 2,
+      roofStyle: 'gable',
+      doorSide: 'front',
+      hasChimney: true,
+      hasAwning: true,
+      hasWindows: true,
+      hasJetty: true,
+      wallStyle: 'timber_plaster',
+      stoneMat: stone,
+      darkStoneMat: darkStone,
+      plasterMat: plaster,
+      timberMat: timber,
+      darkTimberMat: railWood,
+      roofMat: roof,
+      ironMat: darkMetal,
+      windowGlowMat: lanternGlow,
+      plasterTint: upperColor
+    });
     grp.position.set(x, townY, z);
-    const base = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.78, 0.9, halfD * 1.78), stone));
-    base.position.y = 0.45;
-    const upper = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.5, 3.4, halfD * 1.5), new THREE.MeshStandardMaterial({ color: upperColor, roughness: 0.86 })));
-    upper.position.y = 2.6;
-    const roofMesh = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.9, 0.3, halfD * 1.9), roof));
-    // Upper walls top at y = 2.6 + 3.4/2 = 4.3; seat roof flush: 4.3 + 0.3/2
-    roofMesh.position.y = 4.45;
-    const beamL = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.3, 0.22), railWood));
-    beamL.position.set(-halfW * 0.62 + 0.15, 2.6, 0);
-    const beamR = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.3, 0.22), railWood));
-    beamR.position.set(halfW * 0.62 - 0.15, 2.6, 0);
-    const door = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.85, 0.16), darkMetal));
-    door.position.set(0, 1.55, halfD * 0.9);
-    grp.add(base, upper, roofMesh, beamL, beamR, door);
     scene.add(grp);
     addBuildingCol(worldCollision, x, z, halfW, halfD, id);
     // Terrace roofs overhang the collision box by ~1.9x; keep grass off the
@@ -904,66 +992,106 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   // E. Perimeter stone walls & gates (2x footprint: N z=-64, S z=76, E x=160;
   //    W x=44 open to wilderness via a grand archway)
   // ------------------------------------------------------------------
-  const wallMesh = (x: number, z: number, halfW: number, halfD: number): THREE.Mesh => {
-    const wall = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, WALL_HEIGHT, halfD * 2), darkStone));
-    wall.position.set(x, townY + WALL_HEIGHT * 0.5, z);
-    return wall;
+  const addCurtainWall = (
+    x: number,
+    z: number,
+    length: number,
+    axis: 'x' | 'z',
+    buttressSide: 'front' | 'back' | 'both' = 'front'
+  ): void => {
+    const wall = createCurtainWallSegment({
+      length,
+      height: WALL_HEIGHT,
+      thickness: WALL_THICKNESS * 2,
+      axis,
+      stoneMat: stone,
+      darkStoneMat: darkStone,
+      buttressSpacing: 9.0,
+      merlonSpacing: 3.2,
+      buttressSide,
+      hasMerlons: true,
+      hasMachicolations: true,
+      hasWalkway: true,
+      hasRecessedBays: true
+    });
+    wall.position.set(x, townY, z);
+    scene.add(wall);
   };
-  const merlon = (x: number, z: number): void => {
-    const m = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 1.2), stone));
-    m.position.set(x, townY + WALL_HEIGHT + 0.45, z);
-    scene.add(m);
-  };
-  const cornerTower = (x: number, z: number, id: string): void => {
-    const twr = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.75, 7.0, 12), stone));
-    twr.position.set(x, townY + 3.5, z);
-    const cap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.95, 1.6, 12), roof));
-    // Tower top at y = 3.5 + 7.0/2 = 7.0; seat cone flush: 7.0 + 1.6/2
-    cap.position.set(x, townY + 7.8, z);
-    scene.add(twr, cap);
+  const cornerTower = (x: number, z: number, id: string, bannerAngle = 0): void => {
+    const tower = createCastleTower({
+      radius: 1.75,
+      height: 7.0,
+      roofHeight: 3.4,
+      stoneMat: stone,
+      darkStoneMat: darkStone,
+      roofMat: roof,
+      windowGlowMat: lanternGlow,
+      metalMat: darkMetal,
+      bannerColor: '#2b6ca3',
+      bannerAngle,
+      windowAngle: bannerAngle,
+      hasSpire: true,
+      hasBanner: true,
+      hasPennant: true,
+      radialSegments: 12,
+      windowCount: 2,
+      pilasterCount: 4
+    });
+    tower.position.set(x, townY, z);
+    scene.add(tower);
     worldCollision.addBox(x, z, 1.6, 1.6, 'keep_wall', 0, id);
   };
 
   // North wall z = -64 (gate opening x in [98, 106])
-  scene.add(wallMesh(71.0, -64.0, 27.0, WALL_THICKNESS), wallMesh(133.0, -64.0, 27.0, WALL_THICKNESS));
+  addCurtainWall(71.0, -64.0, 54.0, 'x', 'front');
+  addCurtainWall(133.0, -64.0, 54.0, 'x', 'front');
   addWallCol(worldCollision, 71.0, -64.0, 27.0, WALL_THICKNESS, 'dawnport_exp_north_wall_w');
   addWallCol(worldCollision, 133.0, -64.0, 27.0, WALL_THICKNESS, 'dawnport_exp_north_wall_e');
   addPillarCol(worldCollision, 98.6, -64.0, 'dawnport_exp_north_wall_pillar_w');
   addPillarCol(worldCollision, 105.4, -64.0, 'dawnport_exp_north_wall_pillar_e');
-  for (const mx of [50, 56, 62, 68, 76, 82, 88, 112, 118, 124, 130, 136, 142, 148, 154]) merlon(mx, -64.0);
-  cornerTower(44.0, -64.0, 'dawnport_exp_tower_nw');
-  cornerTower(160.0, -64.0, 'dawnport_exp_tower_ne');
+  cornerTower(44.0, -64.0, 'dawnport_exp_tower_nw', Math.PI * 0.25);
+  cornerTower(160.0, -64.0, 'dawnport_exp_tower_ne', -Math.PI * 0.25);
 
   // South wall z = 76 (gate opening x in [98, 106])
-  scene.add(wallMesh(71.0, 76.0, 27.0, WALL_THICKNESS), wallMesh(133.0, 76.0, 27.0, WALL_THICKNESS));
+  addCurtainWall(71.0, 76.0, 54.0, 'x', 'back');
+  addCurtainWall(133.0, 76.0, 54.0, 'x', 'back');
   addWallCol(worldCollision, 71.0, 76.0, 27.0, WALL_THICKNESS, 'dawnport_exp_south_wall_w');
   addWallCol(worldCollision, 133.0, 76.0, 27.0, WALL_THICKNESS, 'dawnport_exp_south_wall_e');
   addPillarCol(worldCollision, 98.6, 76.0, 'dawnport_exp_south_wall_pillar_w');
   addPillarCol(worldCollision, 105.4, 76.0, 'dawnport_exp_south_wall_pillar_e');
-  for (const mx of [50, 56, 62, 68, 76, 82, 88, 112, 118, 124, 130, 136, 142, 148, 154]) merlon(mx, 76.0);
-  cornerTower(44.0, 76.0, 'dawnport_exp_tower_sw');
-  cornerTower(160.0, 76.0, 'dawnport_exp_tower_se');
+  cornerTower(44.0, 76.0, 'dawnport_exp_tower_sw', Math.PI * 0.75);
+  cornerTower(160.0, 76.0, 'dawnport_exp_tower_se', -Math.PI * 0.75);
 
   // East wall x = 160 (gate gap z in [-4, 16] for the waterfront pier)
-  scene.add(wallMesh(160.0, -34.0, WALL_THICKNESS, 30.0), wallMesh(160.0, 46.0, WALL_THICKNESS, 30.0));
+  addCurtainWall(160.0, -34.0, 60.0, 'z', 'back');
+  addCurtainWall(160.0, 46.0, 60.0, 'z', 'back');
   addWallCol(worldCollision, 160.0, -34.0, WALL_THICKNESS, 30.0, 'dawnport_exp_east_wall_n');
   addWallCol(worldCollision, 160.0, 46.0, WALL_THICKNESS, 30.0, 'dawnport_exp_east_wall_s');
   addPillarCol(worldCollision, 160.0, -4.0, 'dawnport_exp_east_gate_pillar_n');
   addPillarCol(worldCollision, 160.0, 16.0, 'dawnport_exp_east_gate_pillar_s');
-  for (const mz of [-56, -40, -20, 24, 40, 56, 68]) merlon(160.0, mz);
 
-  // West gateway archway at x = 44 (open to wilderness; decorative entrance, no wall)
+  // West gateway archway at x = 44 (open to wilderness; sculpted entrance arch, passage 100% open)
+  const westGateway = createArchedGateway({
+    openingWidth: 10.2,
+    openingHeight: 5.8,
+    depth: 1.75,
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    woodMat: timber,
+    darkWoodMat: railWood,
+    ironMat: darkMetal,
+    archStyle: 'pointed',
+    hasSidePilasters: true,
+    hasParapetCrest: true,
+    hasOpenGateDoors: true,
+    bannerColor: '#2b6ca3'
+  });
+  westGateway.position.set(44.0, townY, 6.0);
+  westGateway.rotation.y = Math.PI * 0.5;
+  scene.add(westGateway);
   for (const sz of [-1, 1]) {
-    const pillar = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.6, 5.2, 1.6), stone));
-    pillar.position.set(44.0, townY + 2.6, 6.0 + sz * 6.0);
-    const cap = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.45, 2.0), darkStone));
-    cap.position.set(44.0, townY + 5.4, 6.0 + sz * 6.0);
-    scene.add(pillar, cap);
     addPillarCol(worldCollision, 44.0, 6.0 + sz * 6.0, `dawnport_exp_west_arch_${sz < 0 ? 'n' : 's'}`);
   }
-  const westArchBeam = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.85, 12.8), timber));
-  westArchBeam.position.set(44.0, townY + 5.05, 6.0);
-  scene.add(westArchBeam);
 
   // Wall lanterns along the north & south ramparts
   for (const wx of [52, 66, 92, 118, 132, 146]) {
@@ -1016,30 +1144,53 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   // G. Keep/Gatehouse — the north gate keep, flanking the new perimeter gate passage (z = -64).
   // The gatehouse sits just inside the rampart; the round towers anchor the wall ends of the gate.
   // ------------------------------------------------------------------
-  const gatehouse = new THREE.Group();
+  const gatehouse = createTimberFramedBuilding({
+    width: 12.6,
+    depth: 6.8,
+    height: 5.1,
+    stories: 2,
+    roofStyle: 'steep_spire',
+    doorSide: 'front',
+    hasChimney: true,
+    hasWindows: true,
+    wallStyle: 'dressed_stone',
+    stoneMat: stone,
+    darkStoneMat: darkStone,
+    plasterMat: plaster,
+    timberMat: timber,
+    darkTimberMat: railWood,
+    roofMat: roof,
+    ironMat: darkMetal,
+    windowGlowMat: lanternGlow
+  });
   gatehouse.position.set(102.0, townY, -56.0);
-  const ghBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.9, 7.0), stone));
-  ghBase.position.y = 0.45;
-  const ghWalls = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(12.0, 4.2, 6.4), plaster));
-  ghWalls.position.y = 2.55;
-  const ghRoof = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.3, 7.2), roof));
-  // Walls top at y = 0.9 + 4.2 = 5.1; seat roof flush: 5.1 + 0.3/2
-  ghRoof.position.y = 5.25;
-  const ghDoor = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.0, 0.16), darkMetal));
-  ghDoor.position.set(0, 1.6, 3.2);
-  gatehouse.add(ghBase, ghWalls, ghRoof, ghDoor);
   scene.add(gatehouse);
   // Gatehouse sits south of the gate passage (z in [-30,-26]) and north of the terrace fountain,
   // leaving the gate crossing open.
   addBuildingCol(worldCollision, 102.0, -56.0, 6.5, 3.5, 'dawnport_exp_keep_gatehouse');
 
   const keepTower = (x: number, id: string): void => {
-    const twr = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.75, 6.0, 12), stone));
-    twr.position.set(x, townY + 3.0, -64.0);
-    const cap = castShadowMesh(new THREE.Mesh(new THREE.ConeGeometry(1.9, 1.4, 12), roof));
-    // Tower top at y = 3.0 + 6.0/2 = 6.0; seat cone flush: 6.0 + 1.4/2
-    cap.position.set(x, townY + 6.7, -64.0);
-    scene.add(twr, cap);
+    const tower = createCastleTower({
+      radius: 1.75,
+      height: 6.4,
+      roofHeight: 3.1,
+      stoneMat: stone,
+      darkStoneMat: darkStone,
+      roofMat: roof,
+      windowGlowMat: lanternGlow,
+      metalMat: darkMetal,
+      bannerColor: '#7c242b',
+      bannerAngle: 0,
+      windowAngle: 0,
+      hasSpire: true,
+      hasBanner: true,
+      hasPennant: true,
+      radialSegments: 12,
+      windowCount: 2,
+      pilasterCount: 4
+    });
+    tower.position.set(x, townY, -64.0);
+    scene.add(tower);
     worldCollision.addBox(x, -64.0, 1.6, 1.6, 'keep_wall', 0, id);
   };
   keepTower(96.0, 'dawnport_exp_keep_tower_w');  // west of the gate passage (x = 102)
