@@ -4,6 +4,10 @@ import { createEmptyEquipment } from './equipment';
 import { INVENTORY_SIZE, createEmptyInventory, isValidItemId } from './items';
 import {
   DEFAULT_CHARACTER_APPEARANCE,
+  DEFAULT_PLAYER_ROT_Y,
+  DEFAULT_PLAYER_X,
+  DEFAULT_PLAYER_Y,
+  DEFAULT_PLAYER_Z,
   createInitialGameState,
   createInitialQuests,
   createInitialWorldEnemies
@@ -13,6 +17,7 @@ import {
   BOOSTABLE_SKILLS,
   CharacterAppearance,
   CombatStyle,
+  Gender,
   EQUIPMENT_SLOTS,
   GameState,
   HairStyle,
@@ -22,14 +27,30 @@ import {
   QuestStatus,
   SkillBoostsMap,
   SpellId,
-  StarterClass,
   StorageLike,
   WorldEnemyState
 } from './types';
-import { MAX_XP, createEmptySkillBoosts, levelForXp } from './xp';
+import { MAX_XP, calculateCombatLevel, createEmptySkillBoosts, levelForXp } from './xp';
 
 export const SAVE_KEY = 'eldoria_rpg_save_v1';
 export const SAVE_VERSION = 1;
+
+export const CHARACTERS_KEY = 'eldoria_characters_v1';
+export const CHARACTERS_VERSION = 1;
+export const MAX_CHARACTER_SLOTS = 5;
+
+export interface CharacterSlotMeta {
+  slotId: string;
+  name: string;
+  location: string;
+  combatLevel: number;
+  savedAt: number;
+}
+
+export interface CharactersStore {
+  version: typeof CHARACTERS_VERSION;
+  slots: Record<string, SavePayloadV1>;
+}
 
 const VALID_COMBAT_STYLES: ReadonlySet<string> = new Set<CombatStyle>([
   'accurate',
@@ -54,11 +75,7 @@ const VALID_HAIR_STYLES: ReadonlySet<string> = new Set<HairStyle>([
   'long',
   'ponytail'
 ]);
-const VALID_STARTER_CLASSES: ReadonlySet<string> = new Set<StarterClass>([
-  'swordsman',
-  'archer',
-  'battlemage'
-]);
+const VALID_GENDERS: ReadonlySet<string> = new Set<Gender>(['male', 'female']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export interface SavePayloadV1 {
@@ -66,18 +83,24 @@ export interface SavePayloadV1 {
   savedAt: number;
   playerName: string;
   appearance?: CharacterAppearance;
-  starterClass?: StarterClass;
   characterCreated?: boolean;
+  /** Persisted world position (x, y, z) and facing rotation (radians around Y). */
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  playerRotY: number;
   location: string;
   tickCount: number;
   skills: GameState['skills'];
   skillBoosts?: SkillBoostsMap;
   currentHp: number;
+  runEnergy?: number;
   combatStyle: CombatStyle;
   selectedSpell: SpellId;
   autoRetaliate?: boolean;
   inventory: (InventorySlot | null)[];
   equipment: GameState['equipment'];
+  bank: InventorySlot[];
   worldEnemies?: Record<string, WorldEnemyState>;
   quests: Record<string, QuestProgressState>;
   killCounts: Record<string, number>;
@@ -119,19 +142,62 @@ function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
+export interface PlayerSpawn {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+}
+
+export const DEFAULT_PLAYER_SPAWN: PlayerSpawn = {
+  x: DEFAULT_PLAYER_X,
+  y: DEFAULT_PLAYER_Y,
+  z: DEFAULT_PLAYER_Z,
+  rotY: DEFAULT_PLAYER_ROT_Y
+};
+
+/**
+ * Resolves the spawn to restore on load. Falls back to the default starter spawn
+ * when the saved position is missing, non-finite, or WorldCollision blocks the spot.
+ */
+export function resolvePlayerSpawn(
+  saved: { playerX?: number; playerY?: number; playerZ?: number; playerRotY?: number },
+  isWalkable: (x: number, z: number) => boolean
+): PlayerSpawn {
+  const x =
+    typeof saved.playerX === 'number' && Number.isFinite(saved.playerX) ? saved.playerX : DEFAULT_PLAYER_SPAWN.x;
+  const y =
+    typeof saved.playerY === 'number' && Number.isFinite(saved.playerY) ? saved.playerY : DEFAULT_PLAYER_SPAWN.y;
+  const z =
+    typeof saved.playerZ === 'number' && Number.isFinite(saved.playerZ) ? saved.playerZ : DEFAULT_PLAYER_SPAWN.z;
+  const rotY =
+    typeof saved.playerRotY === 'number' && Number.isFinite(saved.playerRotY)
+      ? saved.playerRotY
+      : DEFAULT_PLAYER_SPAWN.rotY;
+
+  if (!isWalkable(x, z)) {
+    return { ...DEFAULT_PLAYER_SPAWN };
+  }
+  return { x, y, z, rotY };
+}
+
 export function serializeGameState(state: GameState, now = Date.now()): SavePayloadV1 {
   return {
     version: SAVE_VERSION,
     savedAt: now,
     playerName: state.playerName,
     appearance: { ...state.appearance },
-    starterClass: state.starterClass,
     characterCreated: state.characterCreated,
+    playerX: state.playerX,
+    playerY: state.playerY,
+    playerZ: state.playerZ,
+    playerRotY: state.playerRotY,
     location: state.location,
     tickCount: state.tickCount,
     skills: structuredClone(state.skills),
     skillBoosts: structuredClone(state.skillBoosts),
     currentHp: state.currentHp,
+    runEnergy: state.runEnergy,
     combatStyle: state.combatStyle,
     selectedSpell: state.selectedSpell,
     autoRetaliate: state.autoRetaliate,
@@ -139,6 +205,7 @@ export function serializeGameState(state: GameState, now = Date.now()): SavePayl
       slot ? { itemId: slot.itemId, quantity: slot.quantity } : null
     ),
     equipment: structuredClone(state.equipment),
+    bank: state.bank.map((slot) => ({ itemId: slot.itemId, quantity: slot.quantity })),
     worldEnemies: structuredClone(state.worldEnemies ?? {}),
     quests: structuredClone(state.quests),
     killCounts: { ...state.killCounts },
@@ -260,6 +327,30 @@ export function validateSaveData(raw: unknown):
     equipment[eqSlot] = { itemId: entry.itemId, quantity: Math.floor(entry.quantity) };
   }
 
+  let bank: InventorySlot[] = [];
+  if (raw.bank !== undefined) {
+    if (!Array.isArray(raw.bank)) {
+      return { ok: false, error: 'Invalid bank array.' };
+    }
+    bank = [];
+    for (let i = 0; i < raw.bank.length; i++) {
+      const slot = raw.bank[i];
+      if (
+        !isPlainObject(slot) ||
+        typeof slot.itemId !== 'string' ||
+        !isValidItemId(slot.itemId) ||
+        !isFiniteNonNegative(slot.quantity) ||
+        Math.floor(slot.quantity) < 1
+      ) {
+        return { ok: false, error: `Invalid bank slot at index ${i}.` };
+      }
+      const q = Math.floor(slot.quantity);
+      const existing = bank.find((b) => b.itemId === slot.itemId);
+      if (existing) existing.quantity += q;
+      else bank.push({ itemId: slot.itemId, quantity: q });
+    }
+  }
+
   if (!isPlainObject(raw.quests)) {
     return { ok: false, error: 'Missing quests map.' };
   }
@@ -361,23 +452,35 @@ export function validateSaveData(raw: unknown):
       }
       appearance[colorKey] = val;
     }
-  }
-
-  let starterClass: StarterClass = 'swordsman';
-  if (raw.starterClass !== undefined) {
-    if (
-      typeof raw.starterClass !== 'string' ||
-      !VALID_STARTER_CLASSES.has(raw.starterClass)
-    ) {
-      return { ok: false, error: 'Invalid starter class.' };
+    if (raw.appearance.gender !== undefined) {
+      if (
+        typeof raw.appearance.gender !== 'string' ||
+        !VALID_GENDERS.has(raw.appearance.gender)
+      ) {
+        return { ok: false, error: 'Invalid gender.' };
+      }
+      appearance.gender = raw.appearance.gender as Gender;
     }
-    starterClass = raw.starterClass as StarterClass;
   }
 
   const characterCreated =
     typeof raw.characterCreated === 'boolean'
       ? raw.characterCreated
       : raw.playerName.trim().toLowerCase() !== 'alden';
+
+  // Position is restored defensively: non-finite or missing values fall back to
+  // the default spawn without invalidating the rest of the save. WorldCollision
+  // walkability is checked at restore time in the render layer.
+  const playerX =
+    typeof raw.playerX === 'number' && Number.isFinite(raw.playerX) ? raw.playerX : DEFAULT_PLAYER_SPAWN.x;
+  const playerY =
+    typeof raw.playerY === 'number' && Number.isFinite(raw.playerY) ? raw.playerY : DEFAULT_PLAYER_SPAWN.y;
+  const playerZ =
+    typeof raw.playerZ === 'number' && Number.isFinite(raw.playerZ) ? raw.playerZ : DEFAULT_PLAYER_SPAWN.z;
+  const playerRotY =
+    typeof raw.playerRotY === 'number' && Number.isFinite(raw.playerRotY)
+      ? raw.playerRotY
+      : DEFAULT_PLAYER_SPAWN.rotY;
 
   const worldEnemies: Record<string, WorldEnemyState> = {};
   if (raw.worldEnemies !== undefined && isPlainObject(raw.worldEnemies)) {
@@ -405,8 +508,11 @@ export function validateSaveData(raw: unknown):
       savedAt: raw.savedAt,
       playerName: raw.playerName,
       appearance,
-      starterClass,
       characterCreated,
+      playerX,
+      playerY,
+      playerZ,
+      playerRotY,
       location: raw.location,
       tickCount: Math.floor(raw.tickCount),
       skills: base.skills,
@@ -417,6 +523,7 @@ export function validateSaveData(raw: unknown):
       autoRetaliate: base.autoRetaliate,
       inventory,
       equipment,
+      bank,
       worldEnemies: Object.keys(worldEnemies).length > 0 ? worldEnemies : undefined,
       quests,
       killCounts,
@@ -481,23 +588,38 @@ export function loadGame(storage: StorageLike): LoadResult {
     };
   }
 
-  const p = validation.payload;
+  return { ok: true, savedAt: validation.payload.savedAt, state: buildStateFromPayload(validation.payload) };
+}
+
+/**
+ * Rebuilds a GameState from a validated save payload. Shared by the legacy
+ * single-slot loader and the per-character slot loader.
+ */
+function buildStateFromPayload(p: SavePayloadV1): GameState {
   const fresh = createInitialGameState(p.playerName);
   fresh.appearance = p.appearance
     ? { ...p.appearance }
     : { ...DEFAULT_CHARACTER_APPEARANCE };
-  fresh.starterClass = p.starterClass ?? 'swordsman';
   fresh.characterCreated = p.characterCreated ?? false;
   fresh.location = p.location;
+  fresh.playerX = p.playerX;
+  fresh.playerY = p.playerY;
+  fresh.playerZ = p.playerZ;
+  fresh.playerRotY = p.playerRotY;
   fresh.tickCount = p.tickCount;
   fresh.skills = p.skills;
   fresh.skillBoosts = p.skillBoosts ?? createEmptySkillBoosts();
   fresh.currentHp = p.currentHp;
+  fresh.runEnergy =
+    typeof p.runEnergy === 'number' && Number.isFinite(p.runEnergy)
+      ? Math.min(100, Math.max(0, p.runEnergy))
+      : 100;
   fresh.combatStyle = p.combatStyle;
   fresh.selectedSpell = p.selectedSpell;
   fresh.autoRetaliate = p.autoRetaliate ?? true;
   fresh.inventory = p.inventory;
   fresh.equipment = p.equipment;
+  fresh.bank = p.bank;
   fresh.worldEnemies =
     p.worldEnemies && Object.keys(p.worldEnemies).length > 0
       ? { ...createInitialWorldEnemies(), ...p.worldEnemies }
@@ -514,8 +636,7 @@ export function loadGame(storage: StorageLike): LoadResult {
     }
   ];
   fresh.nextEventId = 2;
-
-  return { ok: true, savedAt: p.savedAt, state: fresh };
+  return fresh;
 }
 
 export function resetSave(storage: StorageLike): GameState {
@@ -525,4 +646,260 @@ export function resetSave(storage: StorageLike): GameState {
     // Ignore storage removal errors in restricted environments.
   }
   return createInitialGameState();
+}
+
+/**
+ * Auto-migrates a legacy eldoria_rpg_save_v1 save into Slot 1 of the new
+ * multi-character store, so no player progress is lost. Returns true when a
+ * migration was performed. Idempotent: once the character store exists, nothing
+ * is overwritten and the legacy key is left alone.
+ */
+export function migrateLegacySaveToSlot(storage: StorageLike): boolean {
+  try {
+    if (storage.getItem(CHARACTERS_KEY) !== null) return false;
+  } catch {
+    return false;
+  }
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(SAVE_KEY);
+  } catch {
+    return false;
+  }
+  if (!raw) return false;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+
+  const validation = validateSaveData(parsed);
+  if (!validation.ok) return false;
+
+  try {
+    const store: CharactersStore = {
+      version: CHARACTERS_VERSION,
+      slots: { '1': validation.payload }
+    };
+    storage.setItem(CHARACTERS_KEY, JSON.stringify(store));
+    storage.removeItem(SAVE_KEY);
+    return true;
+  } catch {
+    // Quota-exceeded or otherwise unwritable: leave the legacy save in place.
+    return false;
+  }
+}
+
+/**
+ * Lists every character slot, migrating a legacy v1 save into Slot 1 on first
+ * launch. Slots are returned in numeric order with display metadata computed
+ * from each saved payload.
+ */
+export function listCharacterSlots(storage: StorageLike): {
+  slots: CharacterSlotMeta[];
+  migratedFromLegacy: boolean;
+} {
+  const migratedFromLegacy = migrateLegacySaveToSlot(storage);
+  const slots: CharacterSlotMeta[] = [];
+
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(CHARACTERS_KEY);
+  } catch {
+    raw = null;
+  }
+  if (!raw) return { slots, migratedFromLegacy };
+
+  let store: unknown;
+  try {
+    store = JSON.parse(raw);
+  } catch {
+    return { slots, migratedFromLegacy };
+  }
+  if (!isPlainObject(store)) return { slots, migratedFromLegacy };
+
+  const slotMap = (store as unknown as CharactersStore).slots;
+  if (!isPlainObject(slotMap)) return { slots, migratedFromLegacy };
+
+  for (const [slotId, payload] of Object.entries(slotMap)) {
+    if (!isPlainObject(payload)) continue;
+    const name =
+      typeof payload.playerName === 'string' && payload.playerName.trim().length > 0
+        ? payload.playerName
+        : 'Unknown';
+    const location = typeof payload.location === 'string' ? payload.location : 'Unknown';
+    const savedAt =
+      typeof payload.savedAt === 'number' && Number.isFinite(payload.savedAt) ? payload.savedAt : 0;
+
+    let combatLevel = 0;
+    try {
+      combatLevel = calculateCombatLevel(payload.skills);
+    } catch {
+      combatLevel = 0;
+    }
+
+    slots.push({ slotId, name, location, combatLevel, savedAt });
+  }
+
+  slots.sort(
+    (a, b) => Number(a.slotId) - Number(b.slotId) || a.slotId.localeCompare(b.slotId)
+  );
+  return { slots, migratedFromLegacy };
+}
+
+/**
+ * Loads one character slot into a full GameState. Falls back to fresh state on
+ * any storage or validation problem.
+ */
+export function loadCharacterSlot(storage: StorageLike, slotId: string): LoadResult {
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(CHARACTERS_KEY);
+  } catch {
+    return {
+      ok: false,
+      recoveredFromError: true,
+      error: 'Storage read failed.',
+      state: createInitialGameState()
+    };
+  }
+
+  if (!raw) {
+    return {
+      ok: false,
+      error: 'No character store found.',
+      state: createInitialGameState()
+    };
+  }
+
+  let store: unknown;
+  try {
+    store = JSON.parse(raw);
+  } catch {
+    return {
+      ok: false,
+      recoveredFromError: true,
+      error: 'Corrupt character store (invalid JSON). Loaded fresh state.',
+      state: createInitialGameState()
+    };
+  }
+
+  if (!isPlainObject(store)) {
+    return {
+      ok: false,
+      error: 'Character store is not an object.',
+      state: createInitialGameState()
+    };
+  }
+
+  const slotMap = (store as unknown as CharactersStore).slots;
+  if (!isPlainObject(slotMap) || !(slotId in slotMap)) {
+    return {
+      ok: false,
+      error: `Character slot "${slotId}" not found.`,
+      state: createInitialGameState()
+    };
+  }
+
+  const validation = validateSaveData(slotMap[slotId]);
+  if (!validation.ok) {
+    return {
+      ok: false,
+      recoveredFromError: true,
+      error: `Invalid save data: ${validation.error}`,
+      state: createInitialGameState()
+    };
+  }
+
+  return { ok: true, savedAt: validation.payload.savedAt, state: buildStateFromPayload(validation.payload) };
+}
+
+/**
+ * Persists a GameState into one character slot, merging into the existing
+ * character store. Caps the total number of slots at MAX_CHARACTER_SLOTS.
+ */
+export function saveCharacterSlot(
+  storage: StorageLike,
+  slotId: string,
+  state: GameState,
+  now = Date.now()
+): SaveResult {
+  try {
+    let store: CharactersStore = { version: CHARACTERS_VERSION, slots: {} };
+
+    let raw: string | null = null;
+    try {
+      raw = storage.getItem(CHARACTERS_KEY);
+    } catch {
+      raw = null;
+    }
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (
+          isPlainObject(parsed) &&
+          isPlainObject((parsed as unknown as CharactersStore).slots)
+        ) {
+          store = {
+            version: CHARACTERS_VERSION,
+            slots: { ...(parsed as unknown as CharactersStore).slots }
+          };
+        }
+      } catch {
+        store = { version: CHARACTERS_VERSION, slots: {} };
+      }
+    }
+
+    const slots = store.slots;
+    if (!(slotId in slots) && Object.keys(slots).length >= MAX_CHARACTER_SLOTS) {
+      return { ok: false, error: 'Maximum character slots reached.' };
+    }
+
+    slots[slotId] = serializeGameState(state, now);
+    storage.setItem(CHARACTERS_KEY, JSON.stringify(store));
+    return { ok: true, savedAt: now };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to persist character slot.'
+    };
+  }
+}
+
+/**
+ * Removes one character slot from the store. Removes the store key entirely
+ * when no slots remain.
+ */
+export function deleteCharacterSlot(storage: StorageLike, slotId: string): void {
+  try {
+    let raw: string | null = null;
+    try {
+      raw = storage.getItem(CHARACTERS_KEY);
+    } catch {
+      raw = null;
+    }
+    if (!raw) return;
+
+    let store: unknown;
+    try {
+      store = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!isPlainObject(store)) return;
+    const slotMap = (store as unknown as CharactersStore).slots;
+    if (!isPlainObject(slotMap) || !(slotId in slotMap)) return;
+
+    const slots = { ...slotMap };
+    delete slots[slotId];
+    if (Object.keys(slots).length === 0) {
+      storage.removeItem(CHARACTERS_KEY);
+    } else {
+      storage.setItem(CHARACTERS_KEY, JSON.stringify({ version: CHARACTERS_VERSION, slots }));
+    }
+  } catch {
+    // Ignore storage errors during deletion.
+  }
 }

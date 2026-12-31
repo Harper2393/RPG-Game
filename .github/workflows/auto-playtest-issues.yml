@@ -1,0 +1,21 @@
+name: Auto Playtest Issues
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'PLAYTEST_BUGS.md'
+
+jobs:
+  create-issues:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create issues from PLAYTEST_BUGS.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Best-effort: parse bug titles and create issues
+          grep -E '^## ' PLAYTEST_BUGS.md | sed 's/^## //' | while read -r title; do
+            gh issue create --repo Harper2393/RPG-Game --label bug --title "$title" --body "Auto-created from PLAYTEST_BUGS.md" || true
+          done

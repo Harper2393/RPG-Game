@@ -5,20 +5,20 @@ export const QUESTS_DATA: readonly QuestDef[] = [
     id: 'hearth_of_oakhaven',
     title: 'Hearth of Oakhaven',
     summary:
-      'Elara the Hearthkeeper needs firewood and cooked shrimp to keep the keep watch fed through the chilly evening.',
+      'The keep hearthkeeper tends a dying fire as the night watch grows restless. She speaks of hunger in the granary and embers that need feeding.',
     giverNpcId: 'elara',
     steps: [
       {
         stepIndex: 0,
-        title: 'Speak with Elara',
-        description: 'Meet Elara by the courtyard hearth to accept her request.',
+        title: 'The Hearthkeeper\'s Plea',
+        description: 'Seek out Elara by the courtyard hearth. She tends the cooking fire and keeps the garrison fed through the chilly evenings.',
         objectives: [{ kind: 'talk', npcId: 'elara', label: 'Speak with Elara' }],
         completeOnNpcId: 'elara'
       },
       {
         stepIndex: 1,
-        title: 'Gather Kindling & Provisions',
-        description: 'Chop 2 Logs from the Courtyard Pine and cook 2 Shrimp over the hearth.',
+        title: 'Kindling and Catch',
+        description: "Elara's kettle hungers for wood from the pines and shrimp fresh from the hearth. Bring her what she needs.",
         objectives: [
           {
             kind: 'items',
@@ -27,17 +27,17 @@ export const QUESTS_DATA: readonly QuestDef[] = [
               { itemId: 'cooked_shrimp', quantity: 2 }
             ],
             consumeOnComplete: true,
-            label: 'Deliver 2 Logs & 2 Cooked Shrimp'
+            label: 'Deliver logs and cooked shrimp'
           }
         ],
         completeOnNpcId: 'elara'
       },
       {
         stepIndex: 2,
-        title: 'Clear the Granary Cellar',
-        description: 'Drive off 2 Field Rats gnawing at the stored grain.',
+        title: 'Granary Pests',
+        description: 'Something gnaws at the granary stores beneath the keep. Clear the cellar of the field rats and report back.',
         objectives: [
-          { kind: 'kill', enemyId: 'field_rat', count: 2, label: 'Defeat 2 Field Rats' }
+          { kind: 'kill', enemyId: 'field_rat', count: 2, label: 'Defeat field rats' }
         ],
         completeOnNpcId: 'elara'
       }
@@ -52,26 +52,26 @@ export const QUESTS_DATA: readonly QuestDef[] = [
     id: 'blades_for_the_watch',
     title: 'Blades for the Watch',
     summary:
-      'Master Smith Torin is short on tempered metal for the gatehouse guards. Smelt bronze and forge a fresh dagger.',
+      'The forge grows quiet as metal runs thin. Master Smith Torin speaks of the bellows, the anvil, and a sidearm the militia lacks.',
     giverNpcId: 'torin',
     steps: [
       {
         stepIndex: 0,
         title: 'Report to Torin',
-        description: 'Find Torin at the Oakhaven forge and learn what the militia lacks.',
+        description: 'Find Torin at the Oakhaven forge. He shapes blades beside the roaring furnace and knows what the watch lacks.',
         objectives: [{ kind: 'talk', npcId: 'torin', label: 'Speak with Torin' }],
         completeOnNpcId: 'torin'
       },
       {
         stepIndex: 1,
         title: 'Smelt Bronze Ingots',
-        description: 'Mine copper and tin ore, then smelt 2 Bronze Bars for the anvil.',
+        description: "The old furnace needs bronze, melted from copper and tin. Bring Torin two bars when they cool.",
         objectives: [
           {
             kind: 'items',
             items: [{ itemId: 'bronze_bar', quantity: 2 }],
             consumeOnComplete: true,
-            label: 'Deliver 2 Bronze Bars'
+            label: 'Deliver bronze bars'
           }
         ],
         completeOnNpcId: 'torin'
@@ -79,13 +79,13 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       {
         stepIndex: 2,
         title: 'Forge a Sidearm',
-        description: 'Hammer a Bronze Dagger on the anvil and present it to Torin.',
+        description: 'Hammer a bronze dagger on the anvil and present it to Torin for the watch rack.',
         objectives: [
           {
             kind: 'items',
             items: [{ itemId: 'bronze_dagger', quantity: 1 }],
             consumeOnComplete: true,
-            label: 'Deliver 1 Bronze Dagger'
+            label: 'Deliver bronze dagger'
           }
         ],
         completeOnNpcId: 'torin'
@@ -101,7 +101,7 @@ export const QUESTS_DATA: readonly QuestDef[] = [
     id: 'shadows_whisperwood',
     title: 'Shadows on the Whisperwood Road',
     summary:
-      'Captain Aldric has lost contact with a supply caravan. Meet Scout Veylan, thin the goblin ambush, and recover the Sealed Dispatch.',
+      'Captain Aldric has lost contact with a supply caravan. A scout watches the timber gate, goblins hold the road, and a sealed dispatch awaits recovery.',
     giverNpcId: 'aldric',
     steps: [
       {
@@ -114,13 +114,13 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       {
         stepIndex: 1,
         title: 'Break the Ambush',
-        description: 'Slay 2 Goblin Raiders threatening the Whisperwood Road.',
+        description: 'Slay the goblin raiders threatening the Whisperwood Road.',
         objectives: [
           {
             kind: 'kill',
             enemyId: 'goblin_raider',
             count: 2,
-            label: 'Defeat 2 Goblin Raiders'
+            label: 'Defeat goblin raiders'
           }
         ]
       },
@@ -128,7 +128,7 @@ export const QUESTS_DATA: readonly QuestDef[] = [
         stepIndex: 2,
         title: 'Recover the Sealed Dispatch',
         description:
-          'Defeat Skeleton Archers along the road until you reclaim the Sealed Dispatch, then return it to Captain Aldric.',
+          'Skeleton Archers picked up the fallen courier\'s satchel. Reclaim the Sealed Dispatch and return it to Captain Aldric.',
         objectives: [
           {
             kind: 'items',
@@ -150,7 +150,7 @@ export const QUESTS_DATA: readonly QuestDef[] = [
     id: 'sunken_shrine',
     title: 'The Sunken Shrine of Eldoria',
     summary:
-      'Lorekeeper Mirabel fears the ancient ward beneath the Sunken Shrine is fracturing. Break the cultist guard and choose whether to bind the relic with magic or seal it by steel.',
+      'Lorekeeper Mirabel fears the ancient ward beneath the Sunken Shrine is fracturing. A dark cultist guards the flooded doorway, and a choice awaits: bind the relic with magic or seal it by steel.',
     giverNpcId: 'mirabel',
     steps: [
       {
@@ -163,16 +163,16 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       {
         stepIndex: 1,
         title: 'Clear the Shrine Steps',
-        description: 'Defeat 1 Dark Cultist guarding the flooded doorway.',
+        description: 'Defeat the dark cultist guarding the flooded doorway.',
         objectives: [
-          { kind: 'kill', enemyId: 'dark_cultist', count: 1, label: 'Defeat 1 Dark Cultist' }
+          { kind: 'kill', enemyId: 'dark_cultist', count: 1, label: 'Defeat dark cultist' }
         ]
       },
       {
         stepIndex: 2,
         title: 'Choose the Rite',
         description:
-          'Return to Mirabel to choose the Scholar path (Magic Lv 15) or the Warden path (martial seal).',
+          'Return to Mirabel to choose the Scholar path (Magic 15) or the Warden path (martial seal).',
         objectives: [{ kind: 'talk', npcId: 'mirabel', label: 'Choose a rite with Mirabel' }],
         completeOnNpcId: 'mirabel'
       },
@@ -180,7 +180,7 @@ export const QUESTS_DATA: readonly QuestDef[] = [
         stepIndex: 3,
         title: 'Complete the Binding',
         description:
-          'Scholar: deliver 2 Air Runes & 2 Cosmic Runes. Warden: recover and deliver 1 Sunken Shrine Relic.',
+          'Scholar: return with air runes and cosmic runes to harmonize the ward. Warden: reclaim the Sunken Shrine Relic from the Frost Wraith and bring it to Mirabel\'s desk.',
         objectives: [{ kind: 'talk', npcId: 'mirabel', label: 'Complete the shrine rite with Mirabel' }],
         completeOnNpcId: 'mirabel'
       }
@@ -207,40 +207,40 @@ export const QUESTS_DATA: readonly QuestDef[] = [
     id: 'kings_road_contraband',
     title: "King's Road Contraband",
     summary:
-      "Merchant Garrick suspects turncoats are taxing shipments along the King's Road. Recover the Corrupted Ledger and decide who claims its secrets.",
+      'Merchant Garrick suspects turncoats are taxing shipments along the King\'s Road. Highway bandits seized a ledger, and a choice awaits: pledge it to the Watch or strike a private deal.',
     giverNpcId: 'garrick',
     steps: [
       {
         stepIndex: 0,
         title: 'Speak with Garrick',
-        description: 'Hear Merchant Garrick’s complaint beside the market stall.',
+        description: 'Hear Merchant Garrick\'s complaint beside the market stall.',
         objectives: [{ kind: 'talk', npcId: 'garrick', label: 'Speak with Garrick' }],
         completeOnNpcId: 'garrick'
       },
       {
         stepIndex: 1,
         title: 'Drive Off the Bandits',
-        description: "Defeat 2 Highway Bandits ambushing wagons along the King's Road.",
+        description: "Thin the highway bandits ambushing wagons along the King's Road.",
         objectives: [
           {
             kind: 'kill',
             enemyId: 'highway_bandit',
             count: 2,
-            label: 'Defeat 2 Highway Bandits'
+            label: 'Defeat highway bandits'
           }
         ]
       },
       {
         stepIndex: 2,
-        title: 'Decide the Ledger’s Fate',
+        title: 'Decide the Ledger\'s Fate',
         description:
-          'Obtain the Corrupted Ledger, then pledge it either to Captain Aldric (Law) or Merchant Garrick (Broker).',
+          'Recover the Corrupted Ledger, then pledge it either to Captain Aldric (Law) or Merchant Garrick (Broker).',
         objectives: [
           {
             kind: 'items',
             items: [{ itemId: 'corrupted_ledger', quantity: 1 }],
             consumeOnComplete: false,
-            label: 'Recover 1 Corrupted Ledger'
+            label: 'Recover the Corrupted Ledger'
           }
         ],
         completeOnNpcId: 'garrick'
@@ -292,7 +292,7 @@ export const QUESTS_DATA: readonly QuestDef[] = [
     id: 'dawnport_beacon',
     title: 'Light the Dawnport Beacon',
     summary:
-      'Harbormaster Selene needs timber and rations to relight the harbor beacon and drive smugglers off the eastern road.',
+      'Harbormaster Selene needs timber and rations to relight the harbor beacon and drive smugglers off the eastern road. Innkeeper Bram waits at The Gilded Anchor.',
     giverNpcId: 'selene',
     steps: [
       {
@@ -305,7 +305,7 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       {
         stepIndex: 1,
         title: 'Supply the Beacon Crew',
-        description: 'Deliver 2 Oak Logs and 2 Cooked Chicken to Innkeeper Bram at The Gilded Anchor.',
+        description: 'Deliver oak logs and cooked chicken to Innkeeper Bram at The Gilded Anchor.',
         objectives: [
           {
             kind: 'items',
@@ -314,7 +314,7 @@ export const QUESTS_DATA: readonly QuestDef[] = [
               { itemId: 'cooked_chicken', quantity: 2 }
             ],
             consumeOnComplete: true,
-            label: 'Deliver 2 Oak Logs & 2 Cooked Chicken to Bram'
+            label: 'Deliver oak logs and cooked chicken to Bram'
           }
         ],
         completeOnNpcId: 'bram'
@@ -322,13 +322,13 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       {
         stepIndex: 2,
         title: 'Clear the Eastern Smugglers',
-        description: 'Defeat 2 Coast Smugglers harassing harbor supply wagons, then report back to Selene.',
+        description: 'Defeat coast smugglers harassing harbor supply wagons, then report back to Selene.',
         objectives: [
           {
             kind: 'kill',
             enemyId: 'coast_smuggler',
             count: 2,
-            label: 'Defeat 2 Coast Smugglers'
+            label: 'Defeat coast smugglers'
           }
         ],
         completeOnNpcId: 'selene'
@@ -342,22 +342,22 @@ export const QUESTS_DATA: readonly QuestDef[] = [
   },
   {
     id: 'harbor_guild_charter',
-    title: 'Artisans’ Guild Charter',
+    title: 'Artisans\' Guild Charter',
     summary:
-      'Master Artisan Corin is forging Dawnport’s black-iron watch gear and needs smelted steel and tanned hides from the valley.',
+      'Master Artisan Corin is forging Dawnport\'s black-iron watch gear and needs smelted steel and tanned hides from the valley.',
     giverNpcId: 'corin',
     steps: [
       {
         stepIndex: 0,
         title: 'Speak with Master Artisan Corin',
-        description: 'Visit the Artisans’ Guildhall in Dawnport Harbor.',
+        description: 'Visit the Artisans\' Guildhall in Dawnport Harbor.',
         objectives: [{ kind: 'talk', npcId: 'corin', label: 'Speak with Master Artisan Corin' }],
         completeOnNpcId: 'corin'
       },
       {
         stepIndex: 1,
         title: 'Deliver Hide & Steel',
-        description: 'Bring 2 Cowhides and 2 Steel Bars to Corin for the harbor charter.',
+        description: 'Bring cowhides and steel bars to Corin for the harbor charter.',
         objectives: [
           {
             kind: 'items',
@@ -366,7 +366,7 @@ export const QUESTS_DATA: readonly QuestDef[] = [
               { itemId: 'steel_bar', quantity: 2 }
             ],
             consumeOnComplete: true,
-            label: 'Deliver 2 Cowhides & 2 Steel Bars'
+            label: 'Deliver cowhides and steel bars'
           }
         ],
         completeOnNpcId: 'corin'
@@ -374,13 +374,13 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       {
         stepIndex: 2,
         title: 'Verify Harbor Safety',
-        description: 'Drive off 2 Road Highwaymen along Silverbrook Road and report back to Corin.',
+        description: 'Drive off road highwaymen along Silverbrook Road and report back to Corin.',
         objectives: [
           {
             kind: 'kill',
             enemyId: 'road_highwayman',
             count: 2,
-            label: 'Defeat 2 Road Highwaymen'
+            label: 'Defeat road highwaymen'
           }
         ],
         completeOnNpcId: 'corin'
@@ -390,6 +390,54 @@ export const QUESTS_DATA: readonly QuestDef[] = [
       coins: 500,
       xp: { smithing: 260, crafting: 220, defence: 180 },
       items: [{ itemId: 'black_sword', quantity: 1 }]
+    }
+  },
+  {
+    id: 'the_sealed_reliquary',
+    title: 'The Sealed Reliquary of Oakhaven',
+    summary:
+      'Mirabel’s rumor speaks of an age-old ward sealed by three rites: a forged offering laid on the altar, the old passphrase spoken in order, and a resting place where the King’s Road kneels to the Silverbrook. No waymark leads there — only world clues.',
+    giverNpcId: 'mirabel',
+    steps: [
+      {
+        stepIndex: 0,
+        title: 'The Lorekeeper’s Rumor',
+        description:
+          'Mirabel in the Keep Library speaks of the Sealed Reliquary: its wards demand a forged offering of steel, words spoken in the old order, and a resting place where the King’s Road dips low to the river.',
+        objectives: [
+          { kind: 'talk', npcId: 'mirabel', label: 'Speak with Mirabel about the Sealed Reliquary' }
+        ],
+        completeOnNpcId: 'mirabel'
+      },
+      {
+        stepIndex: 1,
+        title: 'The Dusty Ledger',
+        description:
+          "Bram's ledger at The Gilded Anchor recalls the old order: 'iron before oak, seal before storm.' Speak it in that order when you stand before the sealed door.",
+        objectives: [
+          { kind: 'talk', npcId: 'bram', label: 'Speak with Bram at the Gilded Anchor' }
+        ],
+        completeOnNpcId: 'bram'
+      },
+      {
+        stepIndex: 2,
+        title: 'Break the Seal',
+        description:
+          'The Sealed Reliquary rests where the King’s Road kneels to the Silverbrook, beside the mossy wayfarer ruin. Offer a steel bar, speak the old order, and break the seal.',
+        objectives: [
+          {
+            kind: 'items',
+            items: [{ itemId: 'steel_bar', quantity: 1 }],
+            consumeOnComplete: true,
+            label: 'Offer a steel bar at the Sealed Reliquary'
+          }
+        ]
+      }
+    ],
+    rewards: {
+      coins: 500,
+      xp: { crafting: 200, mining: 150 },
+      items: [{ itemId: 'sealed_reliquary_relic', quantity: 1 }]
     }
   }
 ];
@@ -416,7 +464,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'deliver_hearth',
-            label: 'I brought the 2 Logs and 2 Cooked Shrimp.',
+            label: 'I bring kindling and catch for the hearth.',
             nextNodeId: 'elara_rats',
             condition: {
               questId: 'hearth_of_oakhaven',
@@ -443,7 +491,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'turnin_hearth_rats',
-            label: 'The Field Rats in the granary are dealt with.',
+            label: 'The granary cellar is clear of pests.',
             nextNodeId: 'elara_complete',
             condition: {
               questId: 'hearth_of_oakhaven',
@@ -475,11 +523,11 @@ export const NPCS_DATA: readonly NpcDef[] = [
       elara_offer: {
         id: 'elara_offer',
         speaker: 'Elara',
-        text: 'Indeed I do! Gather 2 Logs from the pines and grill 2 Cooked Shrimp over the hearth. Bring them here when you are ready.',
+        text: 'Indeed I do! The embers grow cold. Wood from the courtyard pines and shrimp over the hearth would feed the watch through the night.',
         choices: [
           {
             id: 'accept_hearth',
-            label: "I'll fetch the wood and shrimp right away.",
+            label: "I'll see to the hearth.",
             nextNodeId: 'elara_accepted',
             effect: { startQuestId: 'hearth_of_oakhaven' }
           },
@@ -489,25 +537,25 @@ export const NPCS_DATA: readonly NpcDef[] = [
       elara_accepted: {
         id: 'elara_accepted',
         speaker: 'Elara',
-        text: 'Blessings upon you. Return to me once you carry 2 Logs and 2 Cooked Shrimp.',
+        text: 'Blessings upon you. Return when the kettle simmers once more.',
         choices: [{ id: 'close_ok', label: 'On it.', close: true }]
       },
       elara_remind_items: {
         id: 'elara_remind_items',
         speaker: 'Elara',
-        text: 'I still need 2 Logs and 2 Cooked Shrimp to keep the kettle simmering.',
+        text: 'I still need kindling and shrimp to keep the kettle simmering.',
         choices: [{ id: 'close_remind', label: 'Understood.', close: true }]
       },
       elara_rats: {
         id: 'elara_rats',
         speaker: 'Elara',
-        text: 'Thank you for the provisions! One last trouble: defeat 2 Field Rats prowling the granary cellar, then tell me it is clear.',
+        text: 'Thank you for the provisions! One last trouble gnaws at the granary cellar. Clear it of field rats and tell me it is done.',
         choices: [{ id: 'close_rats', label: "I'll clear the cellar.", close: true }]
       },
       elara_complete: {
         id: 'elara_complete',
         speaker: 'Elara',
-        text: 'The granary is safe and the soup smells divine. Take these coins and trout with the keep’s gratitude.',
+        text: 'The granary is safe and the soup smells divine. Take these coins and trout with the keep\'s gratitude.',
         choices: [{ id: 'close_complete', label: 'Thank you, Elara.', close: true }]
       }
     }
@@ -533,7 +581,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'deliver_bars',
-            label: 'Here are 2 Bronze Bars.',
+            label: 'Here are bronze bars.',
             nextNodeId: 'torin_forge_step',
             condition: {
               questId: 'blades_for_the_watch',
@@ -554,7 +602,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'deliver_dagger',
-            label: 'I forged a Bronze Dagger for the watch.',
+            label: 'I forged a blade for the watch.',
             nextNodeId: 'torin_complete',
             condition: {
               questId: 'blades_for_the_watch',
@@ -579,7 +627,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       torin_offer: {
         id: 'torin_offer',
         speaker: 'Torin',
-        text: 'Aye. Smelt 2 Bronze Bars from copper and tin ore, then bring them back to prove you know the bellows.',
+        text: 'Aye. The old furnace needs bronze, melted from copper and tin ore. Bring me two bars when they cool.',
         choices: [
           {
             id: 'accept_blades',
@@ -593,13 +641,13 @@ export const NPCS_DATA: readonly NpcDef[] = [
       torin_ore_tip: {
         id: 'torin_ore_tip',
         speaker: 'Torin',
-        text: 'Each Bronze Bar takes 1 Copper Ore and 1 Tin Ore in the furnace. Bring me 2 bars when they cool.',
+        text: 'Each bronze bar takes copper ore and tin ore in the furnace. Bring me two bars when they cool.',
         choices: [{ id: 'close_tip', label: 'I will get to work.', close: true }]
       },
       torin_forge_step: {
         id: 'torin_forge_step',
         speaker: 'Torin',
-        text: 'Good alloy! Now smelt another bar and forge 1 Bronze Dagger at the anvil. Present it to me for the watch rack.',
+        text: 'Good alloy! Now hammer a bronze dagger at the anvil. Present it to me for the watch rack.',
         choices: [{ id: 'close_forge', label: 'Back soon with the blade.', close: true }]
       },
       torin_complete: {
@@ -658,7 +706,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'choose_law_branch',
-            label: "I found a Corrupted Ledger on the King's Road — the Watch should have it.",
+            label: "I found a ledger on the King's Road — the Watch should have it.",
             nextNodeId: 'aldric_law_pledge',
             condition: {
               questId: 'kings_road_contraband',
@@ -713,7 +761,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       aldric_dispatch_hint: {
         id: 'aldric_dispatch_hint',
         speaker: 'Captain Aldric',
-        text: 'Skeleton Archers picked up the fallen courier’s satchel. Defeat them until you reclaim the Sealed Dispatch.',
+        text: 'Skeleton Archers picked up the fallen courier\'s satchel. Defeat them until you reclaim the Sealed Dispatch.',
         choices: [{ id: 'close_a_disp', label: 'I will recover it.', close: true }]
       },
       aldric_complete: {
@@ -749,7 +797,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       aldric_law_complete: {
         id: 'aldric_law_complete',
         speaker: 'Captain Aldric',
-        text: 'Justice stands tall on the ramparts today. Take the Royal Seal Stamp, a Super Combat Potion, and the crown’s reward.',
+        text: 'Justice stands tall on the ramparts today. Take the Royal Seal Stamp, a Super Combat Potion, and the crown\'s reward.',
         choices: [{ id: 'close_a_law', label: 'Honor to Oakhaven.', close: true }]
       }
     }
@@ -786,7 +834,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       veylan_briefing: {
         id: 'veylan_briefing',
         speaker: 'Veylan',
-        text: 'A pack of Goblin Raiders holds the bend—clear 2 of them first. Once their ambush breaks, hunt the Skeleton Archers for the Sealed Dispatch.',
+        text: 'A pack of goblin raiders holds the bend. Once their ambush breaks, hunt the Skeleton Archers for the Sealed Dispatch.',
         choices: [{ id: 'close_v_brief', label: 'I will clear the road.', close: true }]
       },
       veylan_hint_archers: {
@@ -815,6 +863,13 @@ export const NPCS_DATA: readonly NpcDef[] = [
             label: 'What troubles the Sunken Shrine?',
             nextNodeId: 'mirabel_offer',
             condition: { questId: 'sunken_shrine', status: 'not_started' }
+          },
+          {
+            id: 'start_reliquary',
+            label: 'What can you tell me of the Sealed Reliquary?',
+            nextNodeId: 'mirabel_reliquary_offer',
+            condition: { questId: 'the_sealed_reliquary', status: 'not_started' },
+            effect: { startQuestId: 'the_sealed_reliquary' }
           },
           {
             id: 'choose_scholar',
@@ -847,7 +902,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'turnin_scholar',
-            label: 'I brought 2 Air Runes and 2 Cosmic Runes to bind the shrine.',
+            label: 'I brought air runes and cosmic runes to bind the shrine.',
             nextNodeId: 'mirabel_scholar_done',
             condition: {
               questId: 'sunken_shrine',
@@ -884,6 +939,12 @@ export const NPCS_DATA: readonly NpcDef[] = [
             }
           },
           {
+            id: 'reliquary_remind',
+            label: 'Remind me about the Sealed Reliquary.',
+            nextNodeId: 'mirabel_reliquary_remind',
+            condition: { questId: 'the_sealed_reliquary', status: 'in_progress', stepIndex: 1 }
+          },
+          {
             id: 'mirabel_remind',
             label: 'Remind me what the shrine needs.',
             nextNodeId: 'mirabel_hint',
@@ -895,7 +956,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       mirabel_offer: {
         id: 'mirabel_offer',
         speaker: 'Lorekeeper Mirabel',
-        text: 'Drive off 1 Dark Cultist at the shrine entrance first. Then return here to decide whether to re-bind the seal with runes or remove the relic outright.',
+        text: 'Drive off the dark cultist at the shrine entrance first. Then return here to decide whether to re-bind the seal with runes or remove the relic outright.',
         choices: [
           {
             id: 'accept_shrine',
@@ -909,7 +970,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       mirabel_scholar_brief: {
         id: 'mirabel_scholar_brief',
         speaker: 'Lorekeeper Mirabel',
-        text: 'A scholar’s touch! Gather 2 Air Runes and 2 Cosmic Runes so we may harmonize the ward safely.',
+        text: 'A scholar\'s touch! Gather air runes and cosmic runes so we may harmonize the ward safely.',
         choices: [{ id: 'close_m_sch', label: 'I will fetch the runes.', close: true }]
       },
       mirabel_warden_brief: {
@@ -933,8 +994,28 @@ export const NPCS_DATA: readonly NpcDef[] = [
       mirabel_hint: {
         id: 'mirabel_hint',
         speaker: 'Lorekeeper Mirabel',
-        text: 'Clear a Dark Cultist first, choose either the Scholar or Warden rite, and bring the required runes or relic back to me.',
+        text: 'Clear a dark cultist first, choose either the Scholar or Warden rite, and bring the required runes or relic back to me.',
         choices: [{ id: 'close_m_hint', label: 'Understood.', close: true }]
+      },
+      mirabel_reliquary_offer: {
+        id: 'mirabel_reliquary_offer',
+        speaker: 'Lorekeeper Mirabel',
+        text:
+          'The Sealed Reliquary was warded by three rites long forgotten. It hungers for an honest forged offering — a steel bar tempered at the keep’s own anvil. The ward yields only to the old passphrase spoken in order, and it rests where the King’s Road kneels to the Silverbrook, beside the mossy wayfarer ruin. Seek it without a waymark.',
+        choices: [
+          {
+            id: 'accept_reliquary',
+            label: 'I will seek the Sealed Reliquary.',
+            close: true
+          }
+        ]
+      },
+      mirabel_reliquary_remind: {
+        id: 'mirabel_reliquary_remind',
+        speaker: 'Lorekeeper Mirabel',
+        text:
+          'A steel bar offered at the altar, the old passphrase in order, and the reliquary where the King’s Road dips to the river. Bram’s ledger in Dawnport may recall the passphrase.',
+        choices: [{ id: 'close_m_rel', label: 'Understood.', close: true }]
       }
     }
   },
@@ -1000,7 +1081,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       garrick_offer: {
         id: 'garrick_offer',
         speaker: 'Merchant Garrick',
-        text: "Two packs of Highway Bandits seized my cargo ledger along the King's Road. Thin their numbers, grab the Corrupted Ledger, and bring it to me—or to Captain Aldric if you prefer stiff ceremony.",
+        text: "Highway bandits seized my cargo ledger along the King's Road. Thin their numbers, grab the Corrupted Ledger, and bring it to me—or to Captain Aldric if you prefer stiff ceremony.",
         choices: [
           {
             id: 'accept_contraband',
@@ -1044,7 +1125,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       garrick_hint: {
         id: 'garrick_hint',
         speaker: 'Merchant Garrick',
-        text: "Defeat 2 Highway Bandits on the King's Road to recover the Corrupted Ledger, then decide between me and Captain Aldric.",
+        text: 'Thin the highway bandits on the King\'s Road to recover the Corrupted Ledger, then decide between me and Captain Aldric.',
         choices: [{ id: 'close_g_hint', label: 'Understood.', close: true }]
       }
     }
@@ -1077,7 +1158,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'turnin_beacon',
-            label: 'The Coast Smugglers on the eastern road are defeated.',
+            label: 'The coast smugglers on the eastern road are defeated.',
             nextNodeId: 'selene_complete',
             condition: {
               questId: 'dawnport_beacon',
@@ -1099,7 +1180,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       selene_offer: {
         id: 'selene_offer',
         speaker: 'Harbormaster Selene',
-        text: 'Bring 2 Oak Logs and 2 Cooked Chicken to Innkeeper Bram at The Gilded Anchor, then drive off 2 Coast Smugglers threatening our harbor road.',
+        text: 'Find Innkeeper Bram at The Gilded Anchor just off the fountain plaza with oak logs and cooked chicken for the beacon crew, then clear coast smugglers threatening our harbor road.',
         choices: [
           {
             id: 'accept_beacon',
@@ -1113,13 +1194,13 @@ export const NPCS_DATA: readonly NpcDef[] = [
       selene_supplies_hint: {
         id: 'selene_supplies_hint',
         speaker: 'Harbormaster Selene',
-        text: 'Find Innkeeper Bram at The Gilded Anchor just off the fountain plaza with 2 Oak Logs and 2 Cooked Chicken, then clear 2 Coast Smugglers.',
+        text: 'Find Innkeeper Bram at The Gilded Anchor just off the fountain plaza with oak logs and cooked chicken, then clear coast smugglers.',
         choices: [{ id: 'close_s_hint', label: 'On it.', close: true }]
       },
       selene_complete: {
         id: 'selene_complete',
         speaker: 'Harbormaster Selene',
-        text: 'The beacon blazes bright across the eastern sea! Take these crowns and freshly boiled lobsters with Dawnport’s gratitude.',
+        text: 'The beacon blazes bright across the eastern sea! Take these crowns and freshly boiled lobsters with Dawnport\'s gratitude.',
         choices: [{ id: 'close_s_done', label: 'Glad to help.', close: true }]
       }
     }
@@ -1139,7 +1220,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
         choices: [
           {
             id: 'deliver_beacon_supplies',
-            label: 'Harbormaster Selene sent 2 Oak Logs and 2 Cooked Chicken for the beacon crew.',
+            label: 'Selene sent supplies for the beacon crew.',
             nextNodeId: 'bram_thanks',
             condition: {
               questId: 'dawnport_beacon',
@@ -1158,14 +1239,45 @@ export const NPCS_DATA: readonly NpcDef[] = [
               ]
             }
           },
+          {
+            id: 'reliquary_ledger',
+            label: 'Does your ledger mention a sealed reliquary?',
+            nextNodeId: 'bram_reliquary_ledger',
+            condition: {
+              questId: 'the_sealed_reliquary',
+              status: 'in_progress',
+              stepIndex: 1
+            },
+            effect: { advanceQuestId: 'the_sealed_reliquary' }
+          },
+          {
+            id: 'reliquary_remind',
+            label: 'What was that old order again?',
+            nextNodeId: 'bram_reliquary_remind',
+            condition: { questId: 'the_sealed_reliquary', status: 'in_progress', stepIndex: 2 }
+          },
           { id: 'bram_bye', label: 'Thanks, Bram.', close: true }
         ]
       },
       bram_thanks: {
         id: 'bram_thanks',
         speaker: 'Innkeeper Bram',
-        text: 'Much obliged! The crew will carry this timber straight up the lighthouse. Now clear 2 Coast Smugglers and report back to Selene.',
+        text: 'Much obliged! The crew will carry this timber straight up the lighthouse. Now clear coast smugglers and report back to Selene.',
         choices: [{ id: 'close_b_done', label: 'Will do.', close: true }]
+      },
+      bram_reliquary_ledger: {
+        id: 'bram_reliquary_ledger',
+        speaker: 'Innkeeper Bram',
+        text:
+          'Aye, I remember an entry. The reliquary seal answers only to the old order spoken aloud: iron before oak, seal before storm. Say it in that order, or the door stays shut. And bring a steel bar — the reliquary hungers for forged steel.',
+        choices: [{ id: 'close_b_rel', label: 'Iron before oak.', close: true }]
+      },
+      bram_reliquary_remind: {
+        id: 'bram_reliquary_remind',
+        speaker: 'Innkeeper Bram',
+        text:
+          'The ledger is clear: iron before oak, seal before storm. Speak it in that order at the sealed door, with a steel bar in hand.',
+        choices: [{ id: 'close_b_rel2', label: 'Got it.', close: true }]
       }
     }
   },
@@ -1174,13 +1286,13 @@ export const NPCS_DATA: readonly NpcDef[] = [
     name: 'Master Artisan Corin',
     title: 'Guildmaster of Dawnport',
     location: 'Dawnport Harbor',
-    description: 'Forges blackened guard armor and guides the Artisans’ Guildhall.',
+    description: 'Forges blackened guard armor and guides the Artisans\' Guildhall.',
     initialNodeId: 'corin_root',
     nodes: {
       corin_root: {
         id: 'corin_root',
         speaker: 'Master Artisan Corin',
-        text: 'Welcome to the Artisans’ Guildhall. Our blast furnace turns out the finest black-iron plate on the eastern coast.',
+        text: 'Welcome to the Artisans\' Guildhall. Our blast furnace turns out the finest black-iron plate on the eastern coast.',
         choices: [
           {
             id: 'start_charter',
@@ -1197,7 +1309,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'deliver_charter_mats',
-            label: 'Here are 2 Cowhides and 2 Steel Bars.',
+            label: 'Here are hides and steel bars.',
             nextNodeId: 'corin_highwaymen',
             condition: {
               questId: 'harbor_guild_charter',
@@ -1218,7 +1330,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
           },
           {
             id: 'turnin_charter',
-            label: 'I drove off 2 Road Highwaymen along Silverbrook Road.',
+            label: 'The road is clear of highwaymen.',
             nextNodeId: 'corin_complete',
             condition: {
               questId: 'harbor_guild_charter',
@@ -1240,7 +1352,7 @@ export const NPCS_DATA: readonly NpcDef[] = [
       corin_offer: {
         id: 'corin_offer',
         speaker: 'Master Artisan Corin',
-        text: 'Bring me 2 Cowhides and 2 Steel Bars so we can fit out the harbor watch, then clear 2 Road Highwaymen off Silverbrook Road.',
+        text: 'Bring me cowhides and steel bars so we can fit out the harbor watch, then clear road highwaymen off Silverbrook Road.',
         choices: [
           {
             id: 'accept_charter',
@@ -1254,13 +1366,13 @@ export const NPCS_DATA: readonly NpcDef[] = [
       corin_hint: {
         id: 'corin_hint',
         speaker: 'Master Artisan Corin',
-        text: 'Deliver 2 Cowhides and 2 Steel Bars, then defeat 2 Road Highwaymen along Silverbrook Road.',
+        text: 'Deliver cowhides and steel bars, then clear road highwaymen along Silverbrook Road.',
         choices: [{ id: 'close_c_hint', label: 'Understood.', close: true }]
       },
       corin_highwaymen: {
         id: 'corin_highwaymen',
         speaker: 'Master Artisan Corin',
-        text: 'Fine hide and clean steel! Now clear 2 Road Highwaymen from Silverbrook Road so our caravans can move freely.',
+        text: 'Fine hide and clean steel! Now clear road highwaymen from Silverbrook Road so our caravans can move freely.',
         choices: [{ id: 'close_c_step', label: 'I will clear the road.', close: true }]
       },
       corin_complete: {
@@ -1268,6 +1380,134 @@ export const NPCS_DATA: readonly NpcDef[] = [
         speaker: 'Master Artisan Corin',
         text: 'The Guild Charter is fulfilled! Accept these crowns and a forged Black Sword crafted right here in Dawnport.',
         choices: [{ id: 'close_c_done', label: 'Thank you, Corin.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_market_woman',
+    name: 'Market Woman',
+    title: 'Townsfolk',
+    location: 'Harbor Market',
+    description: 'A Dawnport townsfolk going about their day.',
+    initialNodeId: 'dawnport_market_woman_root',
+    nodes: {
+      dawnport_market_woman_root: {
+        id: 'dawnport_market_woman_root',
+        speaker: 'Market Woman',
+        text: 'The market\'s busy today. Fresh fish from the pier, warm bread from the bakery—what can I tell you?',
+        choices: [{ id: 'close_mw', label: 'Farewell.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_fishmonger',
+    name: 'Fishmonger',
+    title: 'Harbor Market',
+    location: 'Harbor Market',
+    description: 'Sells the day\'s catch from the Dawnport pier.',
+    initialNodeId: 'dawnport_fishmonger_root',
+    nodes: {
+      dawnport_fishmonger_root: {
+        id: 'dawnport_fishmonger_root',
+        speaker: 'Fishmonger',
+        text: 'Fresh shrimp, trout, salmon and lobster, straight off the east pier. Need anything for the pot?',
+        choices: [{ id: 'close_fm', label: 'Maybe later.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_baker',
+    name: 'Baker',
+    title: 'Townsfolk',
+    location: 'Harbor Market',
+    description: 'Bakes bread at the market ovens.',
+    initialNodeId: 'dawnport_baker_root',
+    nodes: {
+      dawnport_baker_root: {
+        id: 'dawnport_baker_root',
+        speaker: 'Baker',
+        text: 'Just pulled a batch from the oven. Smells like home, doesn\'t it?',
+        choices: [{ id: 'close_bk', label: 'Smells wonderful.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_dockworker_1',
+    name: 'Dockworker',
+    title: 'Harbor Dock',
+    location: 'East Quay',
+    description: 'Loads and unloads merchant ships at the Dawnport pier.',
+    initialNodeId: 'dawnport_dockworker_1_root',
+    nodes: {
+      dawnport_dockworker_1_root: {
+        id: 'dawnport_dockworker_1_root',
+        speaker: 'Dockworker',
+        text: 'Another galley come in with the tide. These crates won\'t unload themselves.',
+        choices: [{ id: 'close_dw1', label: 'Hard at it, I see.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_dockworker_2',
+    name: 'Dockworker',
+    title: 'Harbor Dock',
+    location: 'East Quay',
+    description: 'Loads and unloads merchant ships at the Dawnport pier.',
+    initialNodeId: 'dawnport_dockworker_2_root',
+    nodes: {
+      dawnport_dockworker_2_root: {
+        id: 'dawnport_dockworker_2_root',
+        speaker: 'Dockworker',
+        text: 'Watch your step on the planks—sea spray makes them slick.',
+        choices: [{ id: 'close_dw2', label: 'I will.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_guard_market',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    location: 'Harbor Market',
+    description: 'Keeps the peace around the market square.',
+    initialNodeId: 'dawnport_guard_market_root',
+    nodes: {
+      dawnport_guard_market_root: {
+        id: 'dawnport_guard_market_root',
+        speaker: 'City Guard',
+        text: 'Move along, citizen. The market stays orderly under the Watch.',
+        choices: [{ id: 'close_gm', label: 'Yes, sir.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_guard_docks',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    location: 'East Quay',
+    description: 'Guards the harbor gate and pier approaches.',
+    initialNodeId: 'dawnport_guard_docks_root',
+    nodes: {
+      dawnport_guard_docks_root: {
+        id: 'dawnport_guard_docks_root',
+        speaker: 'City Guard',
+        text: 'The pier gate is open to honest traders. Smugglers keep clear.',
+        choices: [{ id: 'close_gd', label: 'Understood.', close: true }]
+      }
+    }
+  },
+  {
+    id: 'dawnport_guard_keep',
+    name: 'City Guard',
+    title: 'Dawnport Watch',
+    location: 'Upper Keep',
+    description: 'Guards the north gate and keep grounds.',
+    initialNodeId: 'dawnport_guard_keep_root',
+    nodes: {
+      dawnport_guard_keep_root: {
+        id: 'dawnport_guard_keep_root',
+        speaker: 'City Guard',
+        text: 'The keep stands firm. Nothing gets past the Watch on the ramparts.',
+        choices: [{ id: 'close_gk', label: 'Safe travels.', close: true }]
       }
     }
   }

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/engine/game';
 import { addItem, countItem, findItemSlot } from '../src/engine/items';
-import { SAVE_KEY, createMemoryStorage } from '../src/engine/persistence';
+import { createMemoryStorage } from '../src/engine/persistence';
 import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/orientation';
 import { HudController } from '../src/ui/HudController';
 
@@ -103,20 +103,6 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     hud.renderAll();
     expect(root.querySelector('[data-role="gold-display"]')?.textContent).toContain('200');
 
-    // Save / Load / Reset
-    (root.querySelector('button[data-action="save"]') as HTMLButtonElement).click();
-    expect(storage.getItem(SAVE_KEY)).not.toBeNull();
-    expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Saved');
-
-    addItem(engine.state.inventory, 'coins', 500);
-    (root.querySelector('button[data-action="load"]') as HTMLButtonElement).click();
-    expect(countItem(engine.state.inventory, 'coins')).toBe(200);
-    expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Loaded');
-
-    (root.querySelector('button[data-action="reset"]') as HTMLButtonElement).click();
-    expect(storage.getItem(SAVE_KEY)).toBeNull();
-    expect(countItem(engine.state.inventory, 'coins')).toBe(50);
-    expect(root.querySelector('[data-role="save-badge"]')?.textContent).toBe('Reset');
 
     hud.dispose();
     root.remove();
@@ -184,7 +170,7 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     root.remove();
   });
 
-  it('auto-launches Character Creation, validates 2-16 names, swaps starter classes, and wires zoom controls', () => {
+  it('auto-launches Character Creation, validates 2-16 names, supports gender selection, and wires zoom controls', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
@@ -211,6 +197,19 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
       immediate: true
     });
 
+    // No starter-class picker remains; Gender sits directly below Hero Name.
+    const charModal = root.querySelector('[data-role="char-create-modal"]') as HTMLElement;
+    expect(charModal.textContent).not.toContain('STARTER CLASS');
+    expect(charModal.textContent).not.toContain('Swordsman');
+    expect(charModal.textContent).not.toContain('Archer');
+    expect(charModal.textContent).not.toContain('Battlemage');
+    expect(root.querySelector('button[data-action="set-class"]')).toBeNull();
+    const heroInput = charModal.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
+    const genderLabel = heroInput.nextElementSibling as HTMLElement;
+    expect(genderLabel.classList.contains('section-cap')).toBe(true);
+    expect(genderLabel.textContent).toBe('Gender');
+    expect(genderLabel.nextElementSibling).toBe(charModal.querySelector('.modal-subtabs'));
+
     // Hair style, hair color, skin tone, tunic, and cape swatches
     (root.querySelector('button[data-action="set-hair-style"][data-id="ponytail"]') as HTMLButtonElement).click();
     (root.querySelector('button[data-action="set-hair-color"][data-id="#d4a24c"]') as HTMLButtonElement).click();
@@ -223,35 +222,17 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
       hairColor: '#d4a24c',
       skinColor: '#c99b72',
       tunicColor: '#244c8a',
-      capeColor: '#26452c'
+      capeColor: '#26452c',
+      gender: 'male'
     });
 
-    // Starter class weapon swaps without duplicating items
-    const countTotalWeapons = (): number => {
-      const invCount = engine.state.inventory.reduce(
-        (sum, s) =>
-          sum +
-          (s && (s.itemId === 'bronze_sword' || s.itemId === 'shortbow' || s.itemId === 'apprentice_staff')
-            ? s.quantity
-            : 0),
-        0
-      );
-      const eq = engine.state.equipment.weapon;
-      const eqCount =
-        eq && (eq.itemId === 'bronze_sword' || eq.itemId === 'shortbow' || eq.itemId === 'apprentice_staff')
-          ? 1
-          : 0;
-      return invCount + eqCount;
-    };
-    const initialWeaponTotal = countTotalWeapons();
-    (root.querySelector('button[data-action="set-class"][data-id="archer"]') as HTMLButtonElement).click();
-    expect(engine.state.starterClass).toBe('archer');
-    expect(engine.state.equipment.weapon?.itemId).toBe('shortbow');
-    expect(countTotalWeapons()).toBe(initialWeaponTotal);
-    (root.querySelector('button[data-action="set-class"][data-id="battlemage"]') as HTMLButtonElement).click();
-    expect(engine.state.starterClass).toBe('battlemage');
-    expect(engine.state.equipment.weapon?.itemId).toBe('apprentice_staff');
-    expect(countTotalWeapons()).toBe(initialWeaponTotal);
+    // Gender selector swaps appearance without touching starter gear
+    (root.querySelector('button[data-action="set-gender"][data-id="female"]') as HTMLButtonElement).click();
+    expect(engine.state.appearance.gender).toBe('female');
+    (root.querySelector('button[data-action="set-gender"][data-id="male"]') as HTMLButtonElement).click();
+    expect(engine.state.appearance.gender).toBe('male');
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_sword');
+    expect(engine.state.equipment.shield?.itemId).toBe('wooden_shield');
 
     // 2-16 character name validation rejects too-short and too-long names
     const input = root.querySelector('[data-role="hero-name-input"]') as HTMLInputElement;
@@ -313,6 +294,384 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
       npcId: undefined,
       immediate: undefined
     });
+
+    hud.dispose();
+    root.remove();
+  });
+});
+
+describe('Backpack slot short-tap (OSRS primary actions)', () => {
+  function openInventoryWith(items: { itemId: string; quantity: number }[]) {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    for (const item of items) addItem(engine.state.inventory, item.itemId, item.quantity);
+    const hud = new HudController({ root, engine, storage });
+    (root.querySelector('button[data-tab="inventory"]') as HTMLButtonElement).click();
+    return { root, engine, hud };
+  }
+
+  function pointerEvent(type: string, clientX: number, clientY: number): PointerEvent {
+    const evt = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+    Object.defineProperty(evt, 'clientX', { value: clientX, configurable: true, writable: true });
+    Object.defineProperty(evt, 'clientY', { value: clientY, configurable: true, writable: true });
+    Object.defineProperty(evt, 'pointerId', { value: 1, configurable: true, writable: true });
+    Object.defineProperty(evt, 'button', { value: 0, configurable: true, writable: true });
+    return evt;
+  }
+
+  // Short tap on a filled inventory slot: pointerdown then pointerup at the
+  // same point, no lift (hold-to-lift drag never starts).
+  function tapSlot(root: HTMLElement, index: number): void {
+    const slot = root.querySelector(`.inventory-grid .inv-slot[data-slot="${index}"]`) as HTMLElement;
+    slot.dispatchEvent(pointerEvent('pointerdown', 100, 100));
+    slot.dispatchEvent(pointerEvent('pointerup', 100, 100));
+  }
+
+  it('executes Eat in one tap for food: HP restored up to max, item consumed, nothing selected', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'cooked_lobster', quantity: 1 }]);
+    engine.state.currentHp = 4;
+    const idx = findItemSlot(engine.state.inventory, 'cooked_lobster');
+    tapSlot(root, idx);
+    expect(engine.state.currentHp).toBe(10); // 4 + 12, capped at hitpoints level 10
+    expect(engine.state.inventory[idx]).toBeNull();
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it('consumes only the tapped food slot when several are present', () => {
+    const { root, engine, hud } = openInventoryWith([]);
+    // Initial state carries cooked_shrimp x4 across four single-item slots.
+    const shrimpSlots = engine.state.inventory
+      .map((s, i) => (s?.itemId === 'cooked_shrimp' ? i : -1))
+      .filter((i) => i >= 0);
+    expect(shrimpSlots.length).toBe(4);
+    engine.state.currentHp = 1;
+    tapSlot(root, shrimpSlots[0]);
+    expect(engine.state.currentHp).toBe(4); // 1 + 3
+    expect(engine.state.inventory[shrimpSlots[0]]).toBeNull();
+    expect(countItem(engine.state.inventory, 'cooked_shrimp')).toBe(3);
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it('executes Drink in one tap for a potion: boost applied, potion consumed', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'attack_potion', quantity: 1 }]);
+    const idx = findItemSlot(engine.state.inventory, 'attack_potion');
+    tapSlot(root, idx);
+    expect(engine.state.skillBoosts.attack).toBe(4);
+    expect(engine.state.inventory[idx]).toBeNull();
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it('executes Equip/Wield in one tap for gear: equipped and removed from the backpack', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'bronze_dagger', quantity: 1 }]);
+    const idx = findItemSlot(engine.state.inventory, 'bronze_dagger');
+    tapSlot(root, idx);
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_dagger');
+    // The previously equipped bronze sword is displaced into the vacated slot.
+    expect(engine.state.inventory[idx]?.itemId).toBe('bronze_sword');
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it.each([
+    ['thread', 'Thread'],
+    ['water_rune', 'Water Rune'],
+    ['iron_bar', 'Iron Bar']
+  ])('tapping %s selects it and reveals the action bar instead of dropping it', (itemId, name) => {
+    const { root, engine, hud } = openInventoryWith([{ itemId, quantity: 1 }]);
+    const idx = findItemSlot(engine.state.inventory, itemId);
+    tapSlot(root, idx);
+    const detail = root.querySelector('[data-role="inv-detail"]');
+    expect(detail).not.toBeNull();
+    expect(detail?.textContent).toContain(name);
+    expect(engine.state.inventory[idx]).not.toBeNull(); // never dropped on a single tap
+    hud.dispose();
+  });
+
+  it('still allows manual Drop after selecting a drop-only item', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'thread', quantity: 3 }]);
+    const idx = findItemSlot(engine.state.inventory, 'thread');
+    tapSlot(root, idx);
+    expect(root.querySelector('[data-role="inv-detail"]')).not.toBeNull();
+    (root.querySelector('button[data-action="drop-slot"]') as HTMLButtonElement).click();
+    expect(engine.state.inventory[idx]).toBeNull();
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull();
+    hud.dispose();
+  });
+
+  it('falls back to select + action bar when the primary action cannot run', () => {
+    const { root, engine, hud } = openInventoryWith([{ itemId: 'cooked_shrimp', quantity: 1 }]);
+    engine.state.eatCooldownTicks = 5;
+    const idx = findItemSlot(engine.state.inventory, 'cooked_shrimp');
+    tapSlot(root, idx);
+    expect(engine.state.inventory[idx]).not.toBeNull(); // not consumed while on cooldown
+    expect(root.querySelector('[data-role="inv-detail"]')).not.toBeNull();
+    hud.dispose();
+  });
+});
+
+describe('Bank modal: click-to-deposit / click-to-withdraw', () => {
+  function pointerEvent(type: string, clientX: number, clientY: number): PointerEvent {
+    const evt = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+    Object.defineProperty(evt, 'clientX', { value: clientX, configurable: true, writable: true });
+    Object.defineProperty(evt, 'clientY', { value: clientY, configurable: true, writable: true });
+    Object.defineProperty(evt, 'pointerId', { value: 1, configurable: true, writable: true });
+    Object.defineProperty(evt, 'button', { value: 0, configurable: true, writable: true });
+    return evt;
+  }
+
+  function tapSlot(root: HTMLElement, selector: string): void {
+    const slot = root.querySelector(selector) as HTMLElement;
+    slot.dispatchEvent(pointerEvent('pointerdown', 100, 100));
+    slot.dispatchEvent(pointerEvent('pointerup', 100, 100));
+  }
+
+  const roots: HTMLElement[] = [];
+  const bankHuds: HudController[] = [];
+
+  function openBankHud() {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    addItem(engine.state.inventory, 'cooked_shrimp', 6); // cooked_shrimp slot 6 becomes x10
+    addItem(engine.state.inventory, 'coins', 100);
+    engine.state.bank.push({ itemId: 'bronze_sword', quantity: 1 });
+    engine.state.bank.push({ itemId: 'coins', quantity: 100 });
+    const hud = new HudController({ root, engine, storage });
+    hud.openBank();
+    roots.push(root);
+    bankHuds.push(hud);
+    return { root, engine, hud };
+  }
+
+  afterEach(() => {
+    for (const hud of bankHuds) hud.dispose();
+    bankHuds.length = 0;
+    for (const root of roots) root.remove();
+    roots.length = 0;
+    for (const el of document.querySelectorAll('.inv-drag-icon')) el.remove();
+  });
+
+  it('withdraws a tapped bank slot immediately using the default qty of 1', () => {
+    const { root, engine, hud } = openBankHud();
+    tapSlot(root, '[data-role="bank-bank-grid"] .inv-slot[data-slot="0"]');
+    expect(document.querySelector('.inv-drag-icon')).toBeNull();
+    expect(root.querySelector('.bank-slot.selected')).toBeNull();
+    expect(engine.state.bank).toHaveLength(1); // bronze_sword withdrawn, coins x100 remains
+    expect(countItem(engine.state.bank, 'bronze_sword')).toBe(0);
+    expect(countItem(engine.state.inventory, 'bronze_sword')).toBe(1);
+    // Already equipped bronze sword is not re-equipped / duplicated by the tap
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_sword');
+    hud.dispose();
+  });
+
+  it('withdraws the active selector qty (5 / 10 / All) from a tapped bank slot', () => {
+    const { root, engine, hud } = openBankHud();
+
+    (root.querySelector('button[data-action="bank-qty"][data-qty="5"]') as HTMLButtonElement).click();
+    tapSlot(root, '[data-role="bank-bank-grid"] .inv-slot[data-slot="1"]'); // bank coins x100
+    expect(countItem(engine.state.bank, 'coins')).toBe(95);
+    expect(countItem(engine.state.inventory, 'coins')).toBe(155); // 50 + 100 + 5
+
+    (root.querySelector('button[data-action="bank-qty"][data-qty="all"]') as HTMLButtonElement).click();
+    tapSlot(root, '[data-role="bank-bank-grid"] .inv-slot[data-slot="1"]');
+    expect(countItem(engine.state.bank, 'coins')).toBe(0);
+    expect(countItem(engine.state.inventory, 'coins')).toBe(250);
+    hud.dispose();
+  });
+
+  it('deposits a tapped inventory slot inside the Bank modal immediately, never equips/eats/drinks', () => {
+    const { root, engine, hud } = openBankHud();
+    engine.state.currentHp = 4; // cooked_shrimp is food: tapping must NOT heal it
+
+    (root.querySelector('button[data-action="bank-qty"][data-qty="5"]') as HTMLButtonElement).click();
+    tapSlot(root, '[data-role="bank-inv-grid"] .inv-slot[data-slot="6"]'); // cooked_shrimp x10
+
+    expect(engine.state.currentHp).toBe(4); // not eaten
+    expect(countItem(engine.state.inventory, 'cooked_shrimp')).toBe(5);
+    expect(countItem(engine.state.bank, 'cooked_shrimp')).toBe(5);
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_sword'); // not equipped
+    hud.dispose();
+  });
+
+  it('deposits every stack of the item when All is selected', () => {
+    const { root, engine, hud } = openBankHud();
+
+    (root.querySelector('button[data-action="bank-qty"][data-qty="all"]') as HTMLButtonElement).click();
+    tapSlot(root, '[data-role="bank-inv-grid"] .inv-slot[data-slot="6"]'); // cooked_shrimp x10
+
+    expect(countItem(engine.state.inventory, 'cooked_shrimp')).toBe(0);
+    expect(countItem(engine.state.bank, 'cooked_shrimp')).toBe(10);
+    hud.dispose();
+  });
+
+  it('deposits from the Backpack side drawer while the Bank modal is open and never equips/eats/drinks/drops', () => {
+    const { root, engine, hud } = openBankHud();
+    engine.state.currentHp = 4;
+
+    // Open the Backpack drawer on top of the open Bank modal.
+    (root.querySelector('button[data-tab="inventory"]') as HTMLButtonElement).click();
+    expect(hud.isDrawerOpenState()).toBe(true);
+    expect(root.querySelector('.inventory-grid')).not.toBeNull();
+
+    tapSlot(root, '.inventory-grid .inv-slot[data-slot="6"]'); // cooked_shrimp x10 (food)
+
+    expect(engine.state.currentHp).toBe(4); // never eaten
+    expect(engine.state.equipment.weapon?.itemId).toBe('bronze_sword'); // never equipped
+    expect(root.querySelector('[data-role="inv-detail"]')).toBeNull(); // no action bar
+    expect(countItem(engine.state.inventory, 'cooked_shrimp')).toBe(9);
+    expect(countItem(engine.state.bank, 'cooked_shrimp')).toBe(1);
+    hud.dispose();
+  });
+
+  it('fires exactly once: the synthesized iOS-style click after a tap is swallowed', () => {
+    const { root, engine, hud } = openBankHud();
+    const bankSlot = root.querySelector(
+      '[data-role="bank-bank-grid"] .inv-slot[data-slot="0"]'
+    ) as HTMLButtonElement;
+
+    tapSlot(root, '[data-role="bank-bank-grid"] .inv-slot[data-slot="0"]'); // withdraw 1 via pointerup
+    expect(countItem(engine.state.bank, 'bronze_sword')).toBe(0);
+    expect(countItem(engine.state.inventory, 'bronze_sword')).toBe(1);
+
+    bankSlot.click(); // synthesized click must not withdraw again (nothing left, but must not error/re-select)
+    expect(countItem(engine.state.bank, 'bronze_sword')).toBe(0);
+    expect(countItem(engine.state.inventory, 'bronze_sword')).toBe(1);
+    expect(root.querySelector('.bank-slot.selected')).toBeNull();
+    hud.dispose();
+  });
+});
+
+describe('Station modal: wait for explicit recipe choice', () => {
+  function makeHud() {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    const hud = new HudController({ root, engine, storage });
+    return { root, engine, hud };
+  }
+
+  it('cooking modal displays recipes and cooks nothing until a recipe is tapped and Cook is clicked', () => {
+    const { root, engine, hud } = makeHud();
+
+    hud.openStationModal('cooking');
+
+    const modal = root.querySelector('[data-role="station-modal"]');
+    expect(modal).not.toBeNull();
+    expect(root.querySelectorAll('[data-role="station-grid"] .modal-item-card').length).toBeGreaterThan(0);
+
+    // Opening the modal alone starts nothing and consumes nothing.
+    expect(engine.state.activeTask.kind).toBe('idle');
+    expect(countItem(engine.state.inventory, 'raw_shrimp')).toBe(2);
+
+    // The Cook button is disabled until a recipe is chosen.
+    const cookBtn = root.querySelector('button.btn-primary[data-action="cook"]') as HTMLButtonElement;
+    expect(cookBtn.disabled).toBe(true);
+
+    // Tapping a recipe selects it but starts nothing.
+    const shrimpCard = root.querySelector(
+      'button[data-action="select-station-recipe"][data-id="cook_shrimp"]'
+    ) as HTMLButtonElement;
+    shrimpCard.click();
+    expect(root.querySelector('.modal-item-card.is-selected')).not.toBeNull();
+    expect(engine.state.activeTask.kind).toBe('idle');
+    expect(countItem(engine.state.inventory, 'raw_shrimp')).toBe(2);
+    const cookBtnAfter = root.querySelector('button.btn-primary[data-action="cook"]') as HTMLButtonElement;
+    expect(cookBtnAfter.disabled).toBe(false);
+
+    // Clicking Cook starts the task (consumption happens later on tick completion).
+    cookBtnAfter.click();
+    expect(engine.state.activeTask.kind).toBe('cooking');
+    expect((engine.state.activeTask as { kind: 'cooking'; recipeId: string }).recipeId).toBe('cook_shrimp');
+    expect(countItem(engine.state.inventory, 'raw_shrimp')).toBe(2); // not consumed yet
+    expect(root.querySelector('[data-role="station-modal"]')).toBeNull();
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('crafting modal displays recipes and crafts nothing until a recipe is tapped and Make is clicked', () => {
+    const { root, engine, hud } = makeHud();
+    addItem(engine.state.inventory, 'normal_logs', 1);
+
+    hud.openStationModal('crafting');
+    expect(root.querySelector('[data-role="station-modal"]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-role="station-grid"] .modal-item-card').length).toBeGreaterThan(0);
+    expect(engine.state.activeTask.kind).toBe('idle');
+
+    const makeBtn = root.querySelector('button.btn-primary[data-action="craft"]') as HTMLButtonElement;
+    expect(makeBtn.disabled).toBe(true);
+
+    const shaftsCard = root.querySelector(
+      'button[data-action="select-station-recipe"][data-id="craft_arrow_shafts"]'
+    ) as HTMLButtonElement;
+    shaftsCard.click();
+    expect(root.querySelector('.modal-item-card.is-selected')).not.toBeNull();
+    expect(engine.state.activeTask.kind).toBe('idle');
+    const makeBtnAfter = root.querySelector('button.btn-primary[data-action="craft"]') as HTMLButtonElement;
+    expect(makeBtnAfter.disabled).toBe(false);
+
+    makeBtnAfter.click();
+    expect(engine.state.activeTask.kind).toBe('crafting');
+    expect((engine.state.activeTask as { kind: 'crafting'; recipeId: string }).recipeId).toBe('craft_arrow_shafts');
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('smithing modal displays recipes and smiths nothing until a recipe is tapped and Smith is clicked', () => {
+    const { root, engine, hud } = makeHud();
+    addItem(engine.state.inventory, 'copper_ore', 1);
+    addItem(engine.state.inventory, 'tin_ore', 1);
+
+    hud.openStationModal('smithing');
+    expect(root.querySelector('[data-role="station-modal"]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-role="station-grid"] .modal-item-card').length).toBeGreaterThan(0);
+    expect(engine.state.activeTask.kind).toBe('idle');
+
+    const smithBtn = root.querySelector('button.btn-primary[data-action="smith"]') as HTMLButtonElement;
+    expect(smithBtn.disabled).toBe(true);
+
+    const barCard = root.querySelector(
+      'button[data-action="select-station-recipe"][data-id="smelt_bronze_bar"]'
+    ) as HTMLButtonElement;
+    barCard.click();
+    expect(root.querySelector('.modal-item-card.is-selected')).not.toBeNull();
+    expect(engine.state.activeTask.kind).toBe('idle');
+    const smithBtnAfter = root.querySelector('button.btn-primary[data-action="smith"]') as HTMLButtonElement;
+    expect(smithBtnAfter.disabled).toBe(false);
+
+    smithBtnAfter.click();
+    expect(engine.state.activeTask.kind).toBe('smithing');
+    expect((engine.state.activeTask as { kind: 'smithing'; recipeId: string }).recipeId).toBe('smelt_bronze_bar');
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('switching station sub-tabs clears the chosen recipe', () => {
+    const { root, hud } = makeHud();
+
+    hud.openStationModal('cooking');
+    const shrimpCard = root.querySelector(
+      'button[data-action="select-station-recipe"][data-id="cook_shrimp"]'
+    ) as HTMLButtonElement;
+    shrimpCard.click();
+    expect(root.querySelector('.modal-item-card.is-selected')).not.toBeNull();
+
+    (root.querySelector('button[data-action="station-sub"][data-id="smithing"]') as HTMLButtonElement).click();
+    expect(root.querySelector('.modal-item-card.is-selected')).toBeNull();
+    const smithBtn = root.querySelector('button.btn-primary[data-action="smith"]') as HTMLButtonElement;
+    expect(smithBtn.disabled).toBe(true);
 
     hud.dispose();
     root.remove();

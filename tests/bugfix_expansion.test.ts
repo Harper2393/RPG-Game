@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getEnemyDef } from '../src/data/enemiesData';
 import {
   dropEnemyAggro,
+  setAutoRetaliate,
   setEnemyPursuitState,
   startCombat,
   stopActiveTask
@@ -28,6 +29,12 @@ describe('Bugfix & Map Expansion Regression Tests', () => {
       // Engage rat_1 and damage it
       engine.startCombat('field_rat', 'rat_1');
       engine.state.combat!.enemyHp = ratDef.maxHp - 4;
+      // Under delayed-aggro semantics the enemy is provoked only once the
+      // player's first attack roll lands. Simulate that provocation so that
+      // fleeing mid-engagement keeps its aggro (keepAggro preserves existing
+      // aggro but never creates it from an unprovoked state).
+      engine.state.worldEnemies['rat_1'].aggroed = true;
+      engine.state.worldEnemies['rat_1'].inCombat = true;
 
       // 1) Flee / stopActiveTask
       engine.stopTask();
@@ -73,6 +80,10 @@ describe('Bugfix & Map Expansion Regression Tests', () => {
       const state = createInitialGameState();
       // Deterministic rng = 0.01 ensures hits land
       const engine = new GameEngine(state, () => 0.01);
+      // Auto-Retaliate is off here so this test isolates the
+      // "chasing enemy swings while the player flees" behavior; auto-re-engage
+      // is covered by tests/combat.test.ts.
+      setAutoRetaliate(engine.state, false);
       const startHp = engine.state.currentHp;
       const startEvents = engine.state.events.length;
 

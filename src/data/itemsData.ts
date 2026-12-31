@@ -18,6 +18,14 @@ export const ITEMS_DATA: readonly ItemDef[] = [
     stackable: false,
     value: 0
   },
+  {
+    id: 'sealed_reliquary_relic',
+    name: 'Sealed Reliquary Relic',
+    description: 'An ancient relic recovered from the Sealed Reliquary of Oakhaven, humming with dormant ward-power.',
+    category: 'quest',
+    stackable: false,
+    value: 0
+  },
 
   // Logs
   {

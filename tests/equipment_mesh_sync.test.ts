@@ -149,7 +149,8 @@ describe('Player Equipment 3D Mesh Sync', () => {
       hairColor: '#6b4423',
       tunicColor: '#2d5a36',
       capeColor: '#7c1d26',
-      skinColor: '#e2c2a3'
+      skinColor: '#e2c2a3',
+      gender: 'male'
     });
 
     syncPlayerEquipmentMeshes(rig, withItems({ head: 'steel_helm' }));

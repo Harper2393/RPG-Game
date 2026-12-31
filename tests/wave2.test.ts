@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { SoundEffects, soundEffects } from '../src/audio/SoundEffects';
+import { MusicPlayer } from '../src/audio/MusicPlayer';
 import { ENEMIES_DATA } from '../src/data/enemiesData';
 import { NPCS_DATA } from '../src/data/questsData';
 import { SHOPS_DATA } from '../src/data/shopsData';
@@ -86,9 +87,22 @@ describe('Wave 2: Procedural Sound Synthesizer', () => {
       soundEffects.playSmithAnvilClink();
       soundEffects.playCraftTick();
       soundEffects.playLevelUpFanfare();
+      soundEffects.playLevelUpFanfare(10);
+      soundEffects.playLevelUpFanfare(99);
       soundEffects.playCoinPickupChime();
       soundEffects.playQuestFanfare();
       soundEffects.playUiClick();
+
+      const music = new MusicPlayer();
+      music.setZone('oakhaven');
+      music.setZone('dawnport');
+      music.setZone('wilderness');
+      music.setZone('combat');
+      music.toggle();
+      music.setEnabled(true);
+      music.setEnabled(false);
+      music.setMusicVolume(0.7);
+      music.dispose();
     }).not.toThrow();
   });
 });
@@ -160,8 +174,10 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
   it('produces sunken pond basin, level central plaza, and elevated outer crags', () => {
     expect(getTerrainHeight(-13.2, 7.6)).toBeLessThan(-0.15);
     expect(Math.abs(getTerrainHeight(0, 0))).toBeLessThan(0.1);
-    expect(getTerrainHeight(-146, 0)).toBeGreaterThan(1.0);
-    expect(getTerrainHeight(0, -146)).toBeGreaterThan(1.0);
+    // Outer crags rise just beyond the expanded 340x340 world edge (170),
+    // where the horizon ridge ring peaks.
+    expect(getTerrainHeight(-175, 0)).toBeGreaterThan(1.0);
+    expect(getTerrainHeight(0, -175)).toBeGreaterThan(1.0);
   });
 
   it('initializes SceneShell, exposes valid catalog IDs, handles fallback, and syncs state', () => {
@@ -303,7 +319,8 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
         hairColor: '#d4a24c',
         tunicColor: '#244c8a',
         capeColor: '#26452c',
-        skinColor: '#c99b72'
+        skinColor: '#c99b72',
+        gender: 'male'
       });
       expect(playerRig.hairStyles[style].visible).toBe(true);
       expect(playerRig.hairMat.color.getHexString()).toBe('d4a24c');
@@ -321,7 +338,8 @@ describe('Wave 2: Sculpted Terrain & SceneShell Contracts', () => {
       hairColor: '#6b4423',
       tunicColor: '#2d5a36',
       capeColor: '#7c1d26',
-      skinColor: '#e2c2a3'
+      skinColor: '#e2c2a3',
+      gender: 'male'
     });
     expect(playerRig.hoodGroup.visible).toBe(false);
     expect(playerRig.helmGroup.visible).toBe(true);

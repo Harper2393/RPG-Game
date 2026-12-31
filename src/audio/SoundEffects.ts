@@ -2,41 +2,61 @@
  * Procedural Web Audio API Sound Synthesizer for Eldoria: Keep of Oakhaven.
  * 100% procedural (zero external audio asset dependencies).
  * Safe in headless environments, test runners, and browsers with suspended AudioContext.
+ *
+ * Audio output is shared with MusicPlayer through AudioEngine: one AudioContext
+ * and one master output node, with a per-instance bus for volume/mute.
  */
+
+import { MAX_LEVEL } from '../engine/xp';
+import { getAudioEngine } from './AudioEngine';
 
 export class SoundEffects {
   private ctx: AudioContext | null = null;
+  /** This instance's bus -> shared master output (shared AudioContext). */
   private masterGain: GainNode | null = null;
   private isMuted = false;
   private volume = 0.5;
-  private unlocked = false;
 
   constructor() {
     this.setupAutoUnlock();
   }
 
   /**
+   * Resolve the shared AudioContext and this instance's bus on the shared
+   * output chain (AudioContext -> shared master -> destination). Returns null
+   * when running headless or Web Audio is unavailable. The context is
+   * created/resumed via AudioEngine so SFX and music share one context and one
+   * master output.
+   */
+  private syncGraph(ensureContext = false): { ctx: AudioContext; masterGain: GainNode } | null {
+    const engine = getAudioEngine();
+    if (!engine) return null;
+
+    if (!engine.context) {
+      // Playing audio should make sure the shared context exists; volume/mute
+      // changes must not create one (they may run before any user gesture).
+      if (!ensureContext) return null;
+      void engine.unlock();
+    }
+    const ctx = engine.context;
+    const master = engine.master;
+    if (!ctx || !master) return null;
+
+    this.ctx = ctx;
+    if (!this.masterGain) {
+      const bus = ctx.createGain();
+      bus.gain.value = this.isMuted ? 0 : this.volume;
+      bus.connect(master);
+      this.masterGain = bus;
+    }
+    return { ctx, masterGain: this.masterGain };
+  }
+
+  /**
    * Safe getter for AudioContext. Returns null if running headless or unsupported.
    */
   private getContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
-    if (this.ctx) return this.ctx;
-
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
-      this.masterGain.connect(this.ctx.destination);
-    } catch {
-      this.ctx = null;
-      this.masterGain = null;
-    }
-    return this.ctx;
+    return this.syncGraph(true)?.ctx ?? null;
   }
 
   /**
@@ -60,35 +80,29 @@ export class SoundEffects {
   }
 
   /**
-   * Unlock AudioContext safely upon user interaction.
+   * Unlock the shared AudioContext safely upon user interaction. SFX and music
+   * share the same context/output chain, so unlocking here also resumes music.
    */
   public unlock(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
-    if (this.unlocked && ctx.state === 'running') return;
-    if (ctx.state === 'suspended') {
-      ctx.resume().then(() => {
-        this.unlocked = true;
-      }).catch(() => {
-        // Safe no-op on headless or permissions block
-      });
-    } else {
-      this.unlocked = true;
-    }
+    const engine = getAudioEngine();
+    if (!engine) return;
+    void engine.unlock().then(() => {
+      // Create the SFX bus on the shared chain even when idle, so SFX and
+      // music are guaranteed to share the same context/master output.
+      this.syncGraph(false);
+    });
   }
 
   public isUnlocked(): boolean {
-    return this.unlocked;
+    return getAudioEngine()?.isUnlocked ?? false;
   }
 
   public setMuted(muted: boolean): void {
     this.isMuted = muted;
-    if (this.masterGain && this.ctx) {
+    const graph = this.syncGraph(false);
+    if (graph) {
       try {
-        this.masterGain.gain.setValueAtTime(
-          muted ? 0 : this.volume,
-          this.ctx.currentTime
-        );
+        graph.masterGain.gain.setValueAtTime(muted ? 0 : this.volume, graph.ctx.currentTime);
       } catch {
         // Safe no-op
       }
@@ -106,9 +120,10 @@ export class SoundEffects {
 
   public setMasterVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
-    if (this.masterGain && this.ctx && !this.isMuted) {
+    const graph = this.syncGraph(false);
+    if (graph && !this.isMuted) {
       try {
-        this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+        graph.masterGain.gain.setValueAtTime(this.volume, graph.ctx.currentTime);
       } catch {
         // Safe no-op
       }
@@ -562,14 +577,34 @@ export class SoundEffects {
 
   /**
    * Triumphant level up fanfare arpeggio (C4 - E4 - G4 - C5).
+   * Milestone levels (10, 20, …, 90 and 99) sound a grander, bell-laden chime.
    */
-  public playLevelUpFanfare(): void {
+  public playLevelUpFanfare(newLevel?: number): void {
     if (this.isMuted) return;
     const ctx = this.getContext();
     if (!ctx || !this.masterGain) return;
 
     try {
       const now = ctx.currentTime;
+      const isMilestone =
+        newLevel !== undefined && (newLevel % 10 === 0 || newLevel === MAX_LEVEL);
+      if (isMilestone) {
+        this.playMilestoneFanfare(now);
+      } else {
+        this.playLevelUpArpeggio(now);
+      }
+    } catch {
+      // Safe no-op
+    }
+  }
+
+  /**
+   * Standard level up arpeggio: C4 - E4 - G4 - C5.
+   */
+  private playLevelUpArpeggio(now: number): void {
+    const ctx = this.getContext();
+    if (!ctx || !this.masterGain) return;
+    try {
       const notes = [
         { freq: 261.63, time: 0, dur: 0.1 },
         { freq: 329.63, time: 0.09, dur: 0.1 },
@@ -594,6 +629,70 @@ export class SoundEffects {
         osc.start(start);
         osc.stop(start + note.dur + 0.02);
       });
+    } catch {
+      // Safe no-op
+    }
+  }
+
+  /**
+   * Grand milestone chime: two-octave arpeggio plus sustained bell-like high
+   * C/E/G chimes and a low royal swell. Used for levels 10/20/…/90 and 99.
+   */
+  private playMilestoneFanfare(now: number): void {
+    const ctx = this.getContext();
+    if (!ctx || !this.masterGain) return;
+    try {
+      // Two-octave arpeggio: C4 E4 G4 C5 E5 G5 C6
+      const arp = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99, 1046.5];
+      arp.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + i * 0.09;
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.3, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.5);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain!);
+        osc.start(start);
+        osc.stop(start + 0.55);
+      });
+
+      // Bell-like chimes on high C / E / G with long decay
+      [523.25, 783.99, 1046.5].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + 0.28 + i * 0.07;
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.22, start + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 1.0);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain!);
+        osc.start(start);
+        osc.stop(start + 1.1);
+      });
+
+      // Low royal swell on C2
+      const swell = ctx.createOscillator();
+      const swellGain = ctx.createGain();
+      swell.type = 'sine';
+      swell.frequency.setValueAtTime(130.81, now);
+      swellGain.gain.setValueAtTime(0.001, now);
+      swellGain.gain.linearRampToValueAtTime(0.18, now + 0.3);
+      swellGain.gain.exponentialRampToValueAtTime(0.001, now + 2.2);
+      swell.connect(swellGain);
+      swellGain.connect(this.masterGain!);
+      swell.start(now);
+      swell.stop(now + 2.3);
     } catch {
       // Safe no-op
     }
@@ -635,7 +734,8 @@ export class SoundEffects {
   }
 
   /**
-   * Majestic quest complete fanfare flourish.
+   * Majestic quest complete fanfare flourish — grander than a level-up fanfare,
+   * with a low harmony layer beneath the arpeggio and a sustained tonic finish.
    */
   public playQuestFanfare(): void {
     if (this.isMuted) return;
@@ -649,10 +749,12 @@ export class SoundEffects {
         { freq: 523.25, time: 0.11, dur: 0.12 },
         { freq: 587.33, time: 0.22, dur: 0.12 },
         { freq: 659.25, time: 0.33, dur: 0.14 },
-        { freq: 783.99, time: 0.46, dur: 0.5 }
+        { freq: 783.99, time: 0.44, dur: 0.14 },
+        { freq: 1046.5, time: 0.6, dur: 0.8 }
       ];
 
       notes.forEach((note) => {
+        // Lead arpeggio
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         const start = now + note.time;
@@ -668,6 +770,20 @@ export class SoundEffects {
         gain.connect(this.masterGain!);
         osc.start(start);
         osc.stop(start + note.dur + 0.02);
+
+        // Low harmony layer (one octave below) for grandeur
+        const bass = ctx.createOscillator();
+        const bassGain = ctx.createGain();
+        const bassStart = now + note.time;
+        bass.type = 'sine';
+        bass.frequency.setValueAtTime(note.freq / 2, bassStart);
+        bassGain.gain.setValueAtTime(0.001, bassStart);
+        bassGain.gain.linearRampToValueAtTime(0.14, bassStart + 0.03);
+        bassGain.gain.exponentialRampToValueAtTime(0.001, bassStart + note.dur + 0.2);
+        bass.connect(bassGain);
+        bassGain.connect(this.masterGain!);
+        bass.start(bassStart);
+        bass.stop(bassStart + note.dur + 0.25);
       });
     } catch {
       // Safe no-op
@@ -701,6 +817,18 @@ export class SoundEffects {
     } catch {
       // Safe no-op
     }
+  }
+
+  /**
+   * Exposed for diagnostics/tests: shared context and this instance's bus.
+   * Both are wired into the shared AudioEngine output chain.
+   */
+  get audioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  get outputBus(): GainNode | null {
+    return this.masterGain;
   }
 }
 

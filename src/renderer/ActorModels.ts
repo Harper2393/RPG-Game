@@ -6,6 +6,7 @@ import {
   CombatStyle,
   EnemyDef,
   EquipmentState,
+  Gender,
   HairStyle
 } from '../engine/types';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
@@ -25,6 +26,8 @@ export interface ArticulatedPlayerRig {
   weaponMount: THREE.Group;
   rightHandSocket: THREE.Group;
   leftHandSocket: THREE.Group;
+  rightHand: THREE.Group;
+  leftHand: THREE.Group;
   headSocket: THREE.Group;
   torsoSocket: THREE.Group;
   legsSocket: THREE.Group;
@@ -51,6 +54,7 @@ export interface ArticulatedPlayerRig {
   capeBasePositions: Float32Array | null;
   hoodLiningMat?: THREE.MeshStandardMaterial;
   preferredHeadgear: CharacterAppearance['headgear'];
+  gender: Gender;
   equippedWeaponKind: WeaponAnimKind | null;
   equipmentSignatures: {
     weapon: string;
@@ -60,6 +64,10 @@ export interface ArticulatedPlayerRig {
     legs: string;
     cape: string;
   };
+  /** Proportional override meshes applied by applyPlayerAppearance for the selected gender. */
+  tunicMesh: THREE.Mesh;
+  chinMesh: THREE.Mesh;
+  eyeLids: THREE.Mesh[];
 }
 
 export interface PlayerAnimOptions {
@@ -178,6 +186,19 @@ function woodMaps(textures: ProceduralTextureLibrary, key: 'timber' | 'bark' = '
   };
 }
 
+function cowMaps(
+  textures: ProceduralTextureLibrary,
+  key: 'cow' | 'cowAccent'
+): Partial<THREE.MeshStandardMaterialParameters> {
+  const tex = textures.get(key);
+  return {
+    ...(tex.map ? { map: tex.map } : {}),
+    ...(tex.normalMap ? { normalMap: tex.normalMap, normalScale: new THREE.Vector2(0.35, 0.35) } : {}),
+    ...(tex.bumpMap ? { bumpMap: tex.bumpMap, bumpScale: 0.012 } : {}),
+    ...(tex.roughnessMap ? { roughnessMap: tex.roughnessMap } : {})
+  };
+}
+
 function createSculptedHeadGeometry(radialSegs = 20): THREE.LatheGeometry {
   // Contoured jawline -> cheekbones -> temples -> crown
   const pts = [
@@ -272,7 +293,7 @@ function addSculptedFaceFeatures(
   irisHex: string,
   browHex: string,
   pointedEars: boolean
-): { browMat: THREE.MeshStandardMaterial } {
+): { browMat: THREE.MeshStandardMaterial; chinMesh: THREE.Mesh; eyeLids: THREE.Mesh[] } {
   const scleraMat = new THREE.MeshStandardMaterial({ color: '#f6f8fc', roughness: 0.2 });
   const irisOuterMat = new THREE.MeshStandardMaterial({ color: irisHex, roughness: 0.18 });
   const innerCol = new THREE.Color(irisHex).offsetHSL(0.02, 0.08, 0.22);
@@ -282,6 +303,8 @@ function addSculptedFaceFeatures(
   const lidMat = actorMat({ color: '#1b1416', roughness: 0.7 }, 0.18, 0.3, 0.08);
   const browMat = actorMat({ color: browHex, roughness: 0.76 }, 0.32, 0.34, 0.12);
   const lipMat = actorMat({ color: '#cc9786', roughness: 0.66 }, 0.22, 0.28, 0.12);
+
+  const eyeLids: THREE.Mesh[] = [];
 
   // Recessed jaw blend (flush inside LatheGeometry head so no protruding chin seam forms)
   const chin = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), skinMat);
@@ -324,6 +347,7 @@ function addSculptedFaceFeatures(
       new THREE.Vector3(0.039 * side, 0.003, 0.004)
     ]);
     const lid = new THREE.Mesh(new THREE.TubeGeometry(lidCurve, 10, 0.0055, 6, false), lidMat);
+    eyeLids.push(lid);
 
     const irisOuter = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), irisOuterMat);
     irisOuter.scale.set(0.96, 0.96, 0.42);
@@ -369,28 +393,62 @@ function addSculptedFaceFeatures(
     }
   }
 
-  return { browMat };
+  return { browMat, chinMesh: chin, eyeLids };
 }
 
-function createSculptedHand(mat: THREE.Material): THREE.Group {
+// Pitch (around X) added to the melee grip socket so equipped swords, scimitars,
+// axes and pickaxes extend forward out of the fist instead of up through the
+// wrist/forearm. Combined with weaponMount's 0.55 rad tilt this points the blade
+// forward and slightly up (~80 deg from vertical, ~perpendicular to a hanging forearm).
+const MELEE_GRIP_PITCH = 0.85;
+
+// Hand poses. Each finger is a capsule whose local +Y is the finger bone, so
+// rotating around X swings the tip in the Y/Z plane and lets fingers curl around
+// a grip. Thumbs are mirrored (s) so left and right hands keep thumb symmetry.
+function applyHandPose(hand: THREE.Group, pose: 'open' | 'fist' | 'relaxed'): void {
+  const mirror = hand.userData.mirror === true;
+  const s = mirror ? -1 : 1;
+  const fingers = hand.userData.fingers as THREE.Mesh[];
+  const thumb = hand.userData.thumb as THREE.Mesh;
+  if (pose === 'fist') {
+    // Closed fist curled around a forward-pointing weapon grip.
+    for (const finger of fingers) finger.rotation.set(2.05, 0, 0);
+    thumb.rotation.set(0.35, 0, s * 0.85);
+  } else if (pose === 'relaxed') {
+    // Natural slight curl at the side instead of a stiff flat paddle.
+    for (const finger of fingers) finger.rotation.set(1.75, 0, 0);
+    thumb.rotation.set(0.5, 0, s * 0.55);
+  } else {
+    // Default open hand (fingers point up-forward).
+    for (const finger of fingers) finger.rotation.set(0.95, 0, 0);
+    thumb.rotation.set(0.45, 0, s * 0.65);
+  }
+}
+
+function createSculptedHand(mat: THREE.Material, mirror = false, pose: 'open' | 'fist' | 'relaxed' = 'open'): THREE.Group {
+  const s = mirror ? -1 : 1;
   const hand = new THREE.Group();
   const palm = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), mat);
   palm.scale.set(0.92, 1.05, 0.68);
   hand.add(palm);
 
   const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.035, 5, 8), mat);
-  thumb.position.set(-0.044, -0.01, 0.025);
-  thumb.rotation.z = 0.65;
-  thumb.rotation.x = 0.45;
+  thumb.position.set(s * -0.044, -0.01, 0.025);
   hand.add(thumb);
 
+  const fingers: THREE.Mesh[] = [];
   for (let f = 0; f < 4; f++) {
-    const fx = -0.028 + f * 0.019;
+    const fx = s * (-0.028 + f * 0.019);
     const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.042, 4, 7), mat);
     finger.position.set(fx, -0.042, 0.022);
-    finger.rotation.x = 0.95;
     hand.add(finger);
+    fingers.push(finger);
   }
+
+  hand.userData.mirror = mirror;
+  hand.userData.fingers = fingers;
+  hand.userData.thumb = thumb;
+  applyHandPose(hand, pose);
   return hand;
 }
 
@@ -1546,7 +1604,7 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const headMesh = new THREE.Mesh(createSculptedHeadGeometry(20), skinMat);
   headMesh.position.y = 0.02;
   headPivot.add(neck, headMesh);
-  const { browMat } = addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
+  const { browMat, chinMesh, eyeLids } = addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
 
   // Tucked temple locks hidden whenever a helmet is equipped
   const templeLocksGroup = new THREE.Group();
@@ -1752,18 +1810,19 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const rTrim = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.011, 8, 16), goldMat);
   rTrim.rotation.x = Math.PI / 2 - 0.42;
   rTrim.position.set(0, -0.38, 0.13);
-  const rHand = createSculptedHand(skinMat);
+  const rHand = createSculptedHand(skinMat, true, 'relaxed');
   rHand.position.set(0, -0.46, 0.165);
   rightArmPivot.add(rUpper, rElbow, rBracer, rTrim, rHand);
 
   const weaponMount = new THREE.Group();
-  weaponMount.position.set(0.06, -0.44, 0.18);
-  weaponMount.rotation.set(0.68, 0.18, -0.32);
+  weaponMount.position.set(0, -0.46, 0.2);
+  weaponMount.rotation.set(0.55, 0, 0);
   const rightHandSocket = new THREE.Group();
   rightHandSocket.name = 'rightHandSocket';
   const swordGroup = new THREE.Group();
   swordGroup.name = 'swordGroup';
   swordGroup.visible = false;
+  swordGroup.rotation.x = MELEE_GRIP_PITCH;
   const bowGroup = new THREE.Group();
   bowGroup.name = 'bowGroup';
   bowGroup.visible = false;
@@ -1786,7 +1845,7 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   lBracer.position.set(0, -0.02, 0.02);
   lBracer.rotation.x = -0.42;
   const lTrim = rTrim.clone();
-  const lHand = createSculptedHand(skinMat);
+  const lHand = createSculptedHand(skinMat, false, 'relaxed');
   lHand.position.set(0, -0.46, 0.165);
 
   const leftHandSocket = new THREE.Group();
@@ -1816,6 +1875,8 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     weaponMount,
     rightHandSocket,
     leftHandSocket,
+    rightHand: rHand,
+    leftHand: lHand,
     headSocket,
     torsoSocket,
     legsSocket,
@@ -1842,6 +1903,10 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
     capeBasePositions: null,
     hoodLiningMat,
     preferredHeadgear: DEFAULT_CHARACTER_APPEARANCE.headgear,
+    gender: DEFAULT_CHARACTER_APPEARANCE.gender,
+    tunicMesh: tunic,
+    chinMesh,
+    eyeLids,
     equippedWeaponKind: null,
     equipmentSignatures: {
       weapon: '__init__',
@@ -1885,6 +1950,22 @@ export function applyPlayerAppearance(
     rig.hoodLiningMat.color.set(appearance.tunicColor).multiplyScalar(0.75);
     rig.hoodLiningMat.emissive.set(appearance.tunicColor).multiplyScalar(0.32);
   }
+
+  // Gender-based proportions: female = slimmer shoulders/waist (fitted tunic
+  // silhouette), softer jawline, and more pronounced eyelashes. Male resets to
+  // the default athletic build. Hair styles, colors, and equipped gear are
+  // unaffected and keep working cleanly for either gender.
+  const isFemale = appearance.gender === 'female';
+  const shoulderX = isFemale ? 0.305 : 0.355;
+  rig.rightArmPivot.position.x = shoulderX;
+  rig.leftArmPivot.position.x = -shoulderX;
+  rig.rightArmPivot.scale.x = isFemale ? 0.86 : 1;
+  rig.leftArmPivot.scale.x = isFemale ? 0.86 : 1;
+  rig.tunicMesh.scale.x = isFemale ? 0.90 : 1;
+  rig.chinMesh.scale.set(isFemale ? 0.80 : 0.95, isFemale ? 0.80 : 0.72, isFemale ? 0.95 : 0.9);
+  rig.eyeLids.forEach((lid) => {
+    lid.scale.set(1, isFemale ? 1.25 : 1, 1);
+  });
 }
 
 export function syncPlayerEquipmentMeshes(
@@ -2006,6 +2087,12 @@ export function syncPlayerEquipmentMeshes(
       rig.capeBasePositions = built.basePositions;
     }
   }
+
+  // Pose the hands: the weapon hand closes into a fist curled around a melee grip,
+  // while an empty off-hand relaxes into a natural side curl with mirrored thumbs.
+  const isMelee = rig.equippedWeaponKind === 'melee';
+  applyHandPose(rig.rightHand, isMelee ? 'fist' : 'relaxed');
+  applyHandPose(rig.leftHand, 'relaxed');
 }
 
 export function animatePlayer(rig: ArticulatedPlayerRig, opts: PlayerAnimOptions): void {
@@ -2592,10 +2679,10 @@ export function createArticulatedMonster(
     hitHeight = 1.45;
     barOffsetY = 2.35;
     tagOffsetY = 2.95;
-    const hideMat = actorMat({ color: '#f2ece2', roughness: 0.85 }, 0.45, 0.4);
-    const spotMat = actorMat({ color: '#2b241e', roughness: 0.88 }, 0.4, 0.42);
-    const snoutMat = actorMat({ color: '#dfb2aa', roughness: 0.78 }, 0.45, 0.36);
-    const hornMat = actorMat({ color: '#d7c8a5', roughness: 0.52 }, 0.48, 0.34);
+    const hideMat = actorMat({ color: '#ffffff', roughness: 0.88, ...cowMaps(textures, 'cow') }, 0.5, 0.42);
+    const spotMat = actorMat({ color: '#1a1715', roughness: 0.9 }, 0.42, 0.44);
+    const snoutMat = actorMat({ roughness: 0.8, ...cowMaps(textures, 'cowAccent') }, 0.5, 0.38);
+    const hornMat = actorMat({ color: '#d9cbaa', roughness: 0.55 }, 0.5, 0.34);
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#140e0c' });
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.62, 1.24), hideMat);

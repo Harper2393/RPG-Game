@@ -1,7 +1,7 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
   EAT_COOLDOWN_TICKS,
-  ENEMY_RESPAWN_TICKS,
   TICK_MS,
   calculateAttackRoll,
   calculateDefenceRoll,
@@ -14,12 +14,15 @@ import {
   setCombatStyle,
   setSelectedSpell,
   startCombat,
+  stepChasingEnemiesTick,
   stepCombatTick,
+  stopActiveTask,
   triggerEnemyAggro
 } from '../src/engine/combat';
 import { equipItem } from '../src/engine/equipment';
 import { GameEngine } from '../src/engine/game';
 import { addItem, countItem, findItemSlot } from '../src/engine/items';
+import { SceneShell } from '../src/renderer/SceneShell';
 import { createInitialGameState } from '../src/engine/state';
 import { xpForLevel } from '../src/engine/xp';
 
@@ -33,6 +36,14 @@ function seqRng(values: number[]): () => number {
 }
 
 describe('Tick-Based Combat', () => {
+  function engineAt(pos: { x: number; y: number; z: number }, rng = () => 0.0) {
+    const state = createInitialGameState();
+    state.playerX = pos.x;
+    state.playerY = pos.y;
+    state.playerZ = pos.z;
+    return { state, engine: new GameEngine(state, rng) };
+  }
+
   it('computes OSRS accuracy, attack/defence rolls, hit chance, and max hit formulas', () => {
     const effAtk = calculateEffectiveLevel(20, 3);
     expect(effAtk).toBe(31);
@@ -218,7 +229,14 @@ describe('Tick-Based Combat', () => {
     expect(state.killCounts.field_rat).toBe(1);
     expect(state.groundLoot.length).toBeGreaterThan(0);
     expect(countItem(state.inventory, 'coins')).toBe(coinsBefore);
-    expect(state.combat?.respawnDelayTicks).toBe(ENEMY_RESPAWN_TICKS);
+    // The slain enemy is no longer the player's combat target and the combat
+    // task is cleared: it must be manually re-targeted when it respawns instead
+    // of the player resuming auto-attacks on it.
+    expect(state.combat).toBeNull();
+    expect(state.activeTask.kind).toBe('idle');
+    // The world enemy stays dead (HP 0) until the player re-engages.
+    expect(state.worldEnemies['field_rat']?.currentHp).toBe(0);
+    expect(state.worldEnemies['field_rat']?.inCombat).toBe(false);
 
     // Full inventory rejects picking up non-stackable loot safely
     const fullState = createInitialGameState();
@@ -236,10 +254,15 @@ describe('Tick-Based Combat', () => {
     expect(state.groundLoot.length).toBe(0);
     expect(countItem(state.inventory, 'coins')).toBeGreaterThan(coinsBefore);
 
-    for (let i = 0; i < ENEMY_RESPAWN_TICKS; i++) {
-      stepCombatTick(state, seqRng([0.5]));
-    }
+    // Stepping ticks no longer auto-resumes combat on the dead enemy.
+    stepCombatTick(state, seqRng([0.5]));
+    expect(state.combat).toBeNull();
+    expect(state.activeTask.kind).toBe('idle');
+
+    // Re-engaging the enemy restores it to full HP (engine-side respawn on re-target).
+    startCombat(state, 'field_rat');
     expect(state.combat?.enemyHp).toBe(5);
+    stopActiveTask(state);
   });
 
   it('defaults autoRetaliate to true and honors triggerEnemyAggro toggle', () => {
@@ -259,11 +282,51 @@ describe('Tick-Based Combat', () => {
     expect(calm.events.some((e) => e.message.includes('attacks you'))).toBe(true);
   });
 
+  it('auto-retaliates when an aggroed enemy attacks an idle player', () => {
+    const state = createInitialGameState();
+    expect(state.autoRetaliate).toBe(true);
+    state.worldEnemies['field_rat'] = {
+      enemyId: 'field_rat',
+      currentHp: 5,
+      maxHp: 5,
+      inCombat: true,
+      aggroed: true,
+      inAttackRange: true,
+      attackCooldownTicks: 1
+    };
+
+    // Enemy's cooldown is ready and it is in attack range: it strikes the idle
+    // player, and Auto-Retaliate makes the player strike back.
+    stepChasingEnemiesTick(state, seqRng([0.0]));
+    expect(state.activeTask.kind).toBe('combat');
+    expect(state.combat?.enemyId).toBe('field_rat');
+
+    // With Auto-Retaliate off the player takes the hit but does not fight back.
+    const calm = createInitialGameState();
+    setAutoRetaliate(calm, false);
+    calm.worldEnemies['field_rat'] = {
+      enemyId: 'field_rat',
+      currentHp: 5,
+      maxHp: 5,
+      inCombat: true,
+      aggroed: true,
+      inAttackRange: true,
+      attackCooldownTicks: 1
+    };
+    stepChasingEnemiesTick(calm, seqRng([0.0]));
+    expect(calm.activeTask.kind).toBe('idle');
+    expect(calm.combat).toBeNull();
+  });
+
   it('respawns player safely at Oakhaven Keep at full HP on death', () => {
     const state = createInitialGameState();
     state.currentHp = 1;
     addItem(state.inventory, 'coins', 5);
     startCombat(state, 'ironcrag_guard');
+    // Enemies only retaliate once provoked by the player's first attack roll.
+    // Simulate that provocation so the guard's counter-attack can fire here.
+    state.worldEnemies['ironcrag_guard']!.aggroed = true;
+    state.worldEnemies['ironcrag_guard']!.inCombat = true;
     state.combat!.playerCooldownTicks = 99;
     state.combat!.enemyCooldownTicks = 1;
 
@@ -274,5 +337,365 @@ describe('Tick-Based Combat', () => {
     expect(state.location).toBe('Oakhaven Keep');
     expect(state.activeTask.kind).toBe('idle');
     expect(state.combat).toBeNull();
+  });
+
+  describe('Delayed aggression on first attack roll', () => {
+    function combatState() {
+      const state = createInitialGameState();
+      state.skills.attack = { level: 30, xp: xpForLevel(30) };
+      state.skills.strength = { level: 30, xp: xpForLevel(30) };
+      setCombatStyle(state, 'accurate');
+      return state;
+    }
+
+    it('does not aggro a passive enemy on select; aggroes on the first attack roll (hit)', () => {
+      const state = combatState();
+      startCombat(state, 'field_rat');
+
+      const key = 'field_rat';
+      expect(state.activeTask.kind).toBe('combat');
+      // Selection / entering combat must not provoke a passive enemy.
+      expect(state.worldEnemies[key]?.aggroed).toBe(false);
+      expect(state.worldEnemies[key]?.inCombat).toBe(false);
+
+      // First attack roll (a hit) provokes aggression.
+      stepCombatTick(state, seqRng([0.0, 0.99]));
+      expect(state.worldEnemies[key]!.aggroed).toBe(true);
+      expect(state.worldEnemies[key]!.inCombat).toBe(true);
+    });
+
+    it('provokes aggression on a missed first attack roll too', () => {
+      const state = combatState();
+      // Strip attack bonuses and use a defensive stance so the roll reliably misses.
+      state.skills.attack = { level: 1, xp: 0 };
+      state.equipment.weapon = null;
+      state.equipment.shield = null;
+      state.equipment.cape = null;
+      setCombatStyle(state, 'defensive');
+
+      startCombat(state, 'field_rat');
+      expect(state.worldEnemies['field_rat']?.aggroed).toBe(false);
+
+      // rng = 0.99 is above the hit chance -> a miss, but it still provokes.
+      stepCombatTick(state, seqRng([0.99, 0.99]));
+      expect(
+        state.events.some((e) => e.message.includes('You miss'))
+      ).toBe(true);
+      expect(state.worldEnemies['field_rat']!.aggroed).toBe(true);
+      expect(state.worldEnemies['field_rat']!.inCombat).toBe(true);
+    });
+
+    it('does not retaliate before the first attack roll, then retaliates after', () => {
+      const state = combatState();
+      state.skills.defence = { level: 1, xp: 0 };
+      // Strip defence gear so a weak field_rat can hit back reliably.
+      state.equipment.weapon = null;
+      state.equipment.shield = null;
+      state.equipment.cape = null;
+      state.currentHp = state.skills.hitpoints.level;
+
+      startCombat(state, 'field_rat');
+      const key = 'field_rat';
+      const hpBefore = state.currentHp;
+      expect(state.worldEnemies[key]?.aggroed).toBe(false);
+
+      // Tick 1: the first attack roll executes, but the enemy must not
+      // retaliate before it has been provoked.
+      stepCombatTick(state, seqRng([0.0]));
+      expect(state.currentHp).toBe(hpBefore); // no pre-roll retaliation
+      expect(state.worldEnemies[key]!.aggroed).toBe(true);
+
+      // Tick 2: now aggroed and cooldown expired -> enemy retaliation lands.
+      state.combat!.enemyCooldownTicks = 0;
+      stepCombatTick(state, seqRng([0.0, 0.0]));
+      expect(state.currentHp).toBeLessThan(hpBefore);
+    });
+
+    it('leaves a passive enemy completely unaggroed when cancelled before the first swing', () => {
+      const state = combatState();
+      startCombat(state, 'field_rat');
+
+      const key = 'field_rat';
+      expect(state.activeTask.kind).toBe('combat');
+      expect(state.worldEnemies[key]?.aggroed).toBe(false);
+
+      // Player walks away / cancels before the first swing lands (no ticks run).
+      stopActiveTask(state);
+
+      expect(state.activeTask.kind).toBe('idle');
+      expect(state.combat).toBeNull();
+      // No attack roll ever executed -> enemy remains completely unaggroed.
+      expect(state.worldEnemies[key]?.aggroed).toBe(false);
+      expect(state.worldEnemies[key]?.inCombat).toBe(false);
+    });
+
+    it('still runs normal combat: the player damages the enemy on the first swing', () => {
+      const state = combatState();
+      state.skills.attack = { level: 50, xp: xpForLevel(50) };
+      state.skills.strength = { level: 70, xp: xpForLevel(70) };
+
+      startCombat(state, 'field_rat');
+      const hpBefore = state.combat!.enemyHp;
+      // rng = 0.0 hits and deals minimum damage (1) without killing, so
+      // handleEnemyDeath does not clear the aggro that the first roll set.
+      stepCombatTick(state, seqRng([0.0, 0.0]));
+      expect(state.combat!.enemyHp).toBeLessThan(hpBefore);
+      expect(state.worldEnemies['field_rat']?.aggroed).toBe(true);
+    });
+  });
+
+  describe('Strict 3D tile-distance combat gating', () => {
+    it('never deals melee damage when the target is out of weapon range (~1.8 tiles)', () => {
+      const { state, engine } = engineAt({ x: 0, y: 0, z: 0 });
+      // ~28 tiles away: far outside melee range.
+      engine.setEnemyPosition('field_rat', 20, 0, 20);
+      engine.startCombat('field_rat');
+
+      const hpBefore = state.combat!.enemyHp;
+      const dmgBefore = state.stats.totalDamageDealt;
+      engine.tick(1);
+
+      expect(state.combat!.enemyHp).toBe(hpBefore);
+      expect(state.stats.totalDamageDealt).toBe(dmgBefore);
+      expect(state.combat).not.toBeNull(); // combat stays active, paused until in range
+    });
+
+    it('deals melee damage when the target is within weapon range (~1.8 tiles)', () => {
+      const { state, engine } = engineAt({ x: 0, y: 0, z: 0 });
+      state.skills.attack = { level: 50, xp: xpForLevel(50) };
+      state.skills.strength = { level: 70, xp: xpForLevel(70) };
+      // ~1.4 tiles away: inside melee range.
+      engine.setEnemyPosition('field_rat', 1, 0, 1);
+      engine.startCombat('field_rat');
+
+      const hpBefore = state.combat!.enemyHp;
+      engine.tick(1);
+
+      expect(state.combat!.enemyHp).toBeLessThan(hpBefore);
+      expect(state.stats.totalDamageDealt).toBeGreaterThan(0);
+    });
+
+    it('never deals ranged damage when the target is out of weapon range (~7 tiles)', () => {
+      const { state, engine } = engineAt({ x: 0, y: 0, z: 0 });
+      state.equipment.weapon = { itemId: 'shortbow', quantity: 1 };
+      state.equipment.ammo = { itemId: 'bronze_arrow', quantity: 5 };
+      setCombatStyle(state, 'ranged_accurate');
+      // ~28 tiles away: far outside ranged range.
+      engine.setEnemyPosition('goblin_raider', 20, 0, 20);
+      engine.startCombat('goblin_raider');
+
+      const hpBefore = state.combat!.enemyHp;
+      const ammoBefore = state.equipment.ammo!.quantity;
+      const dmgBefore = state.stats.totalDamageDealt;
+      engine.tick(1);
+
+      expect(state.combat!.enemyHp).toBe(hpBefore);
+      expect(state.equipment.ammo!.quantity).toBe(ammoBefore); // no arrow consumed
+      expect(state.stats.totalDamageDealt).toBe(dmgBefore);
+    });
+
+    it('deals ranged damage and consumes an arrow when the target is within weapon range (~7 tiles)', () => {
+      const { state, engine } = engineAt({ x: 0, y: 0, z: 0 });
+      state.equipment.weapon = { itemId: 'shortbow', quantity: 1 };
+      state.equipment.ammo = { itemId: 'bronze_arrow', quantity: 5 };
+      setCombatStyle(state, 'ranged_accurate');
+      // ~1.4 tiles away: inside ranged range.
+      engine.setEnemyPosition('goblin_raider', 1, 0, 1);
+      engine.startCombat('goblin_raider');
+
+      const hpBefore = state.combat!.enemyHp;
+      const ammoBefore = state.equipment.ammo!.quantity;
+      engine.tick(1);
+
+      expect(state.combat!.enemyHp).toBeLessThan(hpBefore);
+      expect(state.equipment.ammo!.quantity).toBe(ammoBefore - 1);
+      expect(state.skills.ranged.xp).toBeGreaterThan(0);
+    });
+
+    it('does not let an out-of-range enemy retaliate while the player is in combat', () => {
+      const { state, engine } = engineAt({ x: 0, y: 0, z: 0 });
+      state.skills.defence = { level: 1, xp: 0 };
+      state.equipment.weapon = null;
+      state.equipment.shield = null;
+      state.equipment.cape = null;
+      state.currentHp = state.skills.hitpoints.level;
+      // Aggroed enemy ready to strike, but out of range.
+      state.worldEnemies['field_rat'] = {
+        enemyId: 'field_rat',
+        currentHp: 5,
+        maxHp: 5,
+        inCombat: true,
+        aggroed: true,
+        inAttackRange: false,
+        attackCooldownTicks: 0
+      };
+      state.combat = {
+        enemyId: 'field_rat',
+        enemyHp: 5,
+        enemyMaxHp: 5,
+        playerCooldownTicks: 1,
+        enemyCooldownTicks: 0,
+        respawnDelayTicks: 0,
+        spawnId: 'field_rat'
+      };
+      state.activeTask = {
+        kind: 'combat',
+        enemyId: 'field_rat',
+        ticksElapsed: 0,
+        ticksRequired: 1
+      };
+      engine.setEnemyPosition('field_rat', 20, 0, 20);
+
+      const hpBefore = state.currentHp;
+      engine.tick(1);
+
+      expect(state.currentHp).toBe(hpBefore); // no out-of-range retaliation
+      expect(state.combat).not.toBeNull(); // still engaged, paused until in range
+    });
+
+    it('does not let an out-of-range enemy attack an idle player', () => {
+      const state = createInitialGameState();
+      state.worldEnemies['field_rat'] = {
+        enemyId: 'field_rat',
+        currentHp: 5,
+        maxHp: 5,
+        inCombat: true,
+        aggroed: true,
+        inAttackRange: false,
+        attackCooldownTicks: 1
+      };
+      state.currentHp = state.skills.hitpoints.level;
+      const hpBefore = state.currentHp;
+
+      stepChasingEnemiesTick(state, () => 0.0);
+
+      expect(state.currentHp).toBe(hpBefore);
+      expect(state.activeTask.kind).toBe('idle');
+    });
+  });
+
+  describe('Enemy death wipes combat target and aggro state', () => {
+    it('wipes the player combat target and the slain enemy aggro on death', () => {
+      const { state, engine } = engineAt({ x: 0, y: 0, z: 0 });
+      state.skills.attack = { level: 50, xp: xpForLevel(50) };
+      state.skills.strength = { level: 70, xp: xpForLevel(70) };
+      engine.setEnemyPosition('field_rat', 1, 0, 1);
+      engine.startCombat('field_rat');
+
+      // Wound to 1 HP so the next swing kills it.
+      state.combat!.enemyHp = 1;
+      state.worldEnemies['field_rat']!.currentHp = 1;
+      engine.tick(1);
+
+      // The slain enemy is no longer the player's combat target.
+      expect(state.combat).toBeNull();
+      expect(state.activeTask.kind).toBe('idle');
+      // Enemy aggro/combat state is wiped.
+      const we = state.worldEnemies['field_rat'];
+      expect(we!.currentHp).toBe(0);
+      expect(we!.aggroed).toBe(false);
+      expect(we!.inCombat).toBe(false);
+      expect(we!.inAttackRange).toBe(false);
+    });
+
+    it('keeps a killed chicken passive so it never re-engages on respawn', () => {
+      const { state, engine } = engineAt({ x: 0, y: 0, z: 0 });
+      engine.setEnemyPosition('chicken', 1, 0, 1);
+      engine.startCombat('chicken');
+
+      state.combat!.enemyHp = 1;
+      state.worldEnemies['chicken'].currentHp = 1;
+      engine.tick(1); // kill it
+
+      expect(state.combat).toBeNull();
+      expect(state.activeTask.kind).toBe('idle');
+      expect(state.worldEnemies['chicken'].currentHp).toBe(0);
+      expect(state.worldEnemies['chicken'].aggroed).toBe(false);
+      expect(state.worldEnemies['chicken'].inCombat).toBe(false);
+
+      // Respawn at full HP must remain passive; aggro is not restored.
+      state.worldEnemies['chicken'].currentHp = state.worldEnemies['chicken'].maxHp;
+      expect(state.worldEnemies['chicken'].aggroed).toBe(false);
+      expect(state.worldEnemies['chicken'].inCombat).toBe(false);
+
+      // Selecting/respawning a chicken does not pre-aggro it; only the first
+      // attack roll provokes aggression.
+      engine.startCombat('chicken');
+      expect(state.worldEnemies['chicken'].aggroed).toBe(false);
+      expect(state.worldEnemies['chicken'].inCombat).toBe(false);
+      expect(state.combat!.enemyHp).toBe(state.worldEnemies['chicken'].maxHp);
+    });
+  });
+
+  describe('Death / respawn lifecycle (OSRS instance identity)', () => {
+    it('a killed chicken respawns with a fresh instance id and zero combat/aggro', () => {
+      const container = document.createElement('div');
+      Object.defineProperty(container, 'clientWidth', { value: 844, configurable: true });
+      Object.defineProperty(container, 'clientHeight', { value: 390, configurable: true });
+      document.body.appendChild(container);
+      const shell = new SceneShell(container);
+
+      try {
+        const state = createInitialGameState();
+        state.playerX = 0;
+        state.playerY = 0;
+        state.playerZ = 0;
+        state.skills.attack = { level: 50, xp: xpForLevel(50) };
+        state.skills.strength = { level: 70, xp: xpForLevel(70) };
+        const engine = new GameEngine(state, seqRng([0.0, 0.99]));
+        engine.setEnemyPosition('chicken_1', 1, 0, 1); // in melee range of the player at (0, 0, 0)
+
+        // First life: stable spawn id, generation 0.
+        const before = shell.getMonsterInstance('chicken_1')!;
+        expect(before.spawnId).toBe('chicken_1');
+        expect(before.spawnGeneration).toBe(0);
+        expect(before.instanceId).toBe('chicken_1');
+
+        engine.startCombat('chicken', 'chicken_1');
+        engine.tick(1); // lethal hit: chicken maxHp is 3
+
+        // Death wipes the player's combat target and the slain enemy's aggro.
+        expect(state.combat).toBeNull();
+        expect(state.activeTask.kind).toBe('idle');
+        expect(state.worldEnemies['chicken_1']!.currentHp).toBe(0);
+        expect(state.worldEnemies['chicken_1']!.aggroed).toBe(false);
+        expect(state.worldEnemies['chicken_1']!.inCombat).toBe(false);
+
+        // Scene marks it dead and starts the level-scaled respawn timer.
+        shell.syncState(state);
+        const dying = shell.getMonsterInstance('chicken_1')!;
+        expect(dying.isDead).toBe(true);
+        expect(dying.respawnTimer).toBeGreaterThan(0);
+
+        // Advance the scene render loop past the chicken's ~15s respawn timer.
+        let resurrected = dying;
+        for (let i = 0; i < 300 && resurrected.isDead; i++) {
+          shell.render(100);
+          resurrected = shell.getMonsterInstance('chicken_1')!;
+        }
+        expect(resurrected.isDead).toBe(false);
+
+        // Respawn: fresh instance identity at home coords, wiped aggro.
+        expect(resurrected.spawnGeneration).toBe(1);
+        expect(resurrected.instanceId).not.toBe('chicken_1');
+        expect(resurrected.instanceId).toBe('chicken_1:gen1');
+        expect(resurrected.curX).toBeCloseTo(8.6);
+        expect(resurrected.curZ).toBeCloseTo(-3.6);
+
+        // Zero combat / aggro on the new life: passive chicken never re-engages.
+        const we = state.worldEnemies['chicken_1']!;
+        expect(we.currentHp).toBe(we.maxHp);
+        expect(we.aggroed).toBe(false);
+        expect(we.inCombat).toBe(false);
+        expect(we.inAttackRange).toBe(false);
+        expect(we.attackCooldownTicks).toBeUndefined();
+        expect(state.combat).toBeNull();
+        expect(state.activeTask.kind).toBe('idle');
+        expect(shell.getTargetState().targetedSpawnId).toBeNull();
+      } finally {
+        shell.dispose();
+        container.remove();
+      }
+    });
   });
 });

@@ -163,6 +163,10 @@ export interface GroundLootItem {
   quantity: number;
   enemyId?: string;
   spawnedAtTick: number;
+  /** World X where the loot dropped (the enemy's death position), when known. */
+  x?: number;
+  /** World Z where the loot dropped (the enemy's death position), when known. */
+  z?: number;
 }
 
 export interface EnemyDef {
@@ -388,7 +392,8 @@ export type GameEventKind =
   | 'quest'
   | 'warning'
   | 'heal'
-  | 'shop';
+  | 'shop'
+  | 'bank';
 
 export interface GameEvent {
   id: number;
@@ -409,7 +414,7 @@ export interface GameStats {
 
 export type HeadgearStyle = 'hood' | 'helm' | 'hair';
 export type HairStyle = 'swept' | 'short' | 'long' | 'ponytail';
-export type StarterClass = 'swordsman' | 'archer' | 'battlemage';
+export type Gender = 'male' | 'female';
 
 export interface CharacterAppearance {
   headgear: HeadgearStyle;
@@ -418,6 +423,7 @@ export interface CharacterAppearance {
   tunicColor: string;
   capeColor: string;
   skinColor: string;
+  gender: Gender;
 }
 
 export interface WorldEnemyState {
@@ -433,13 +439,18 @@ export interface WorldEnemyState {
 export interface GameState {
   playerName: string;
   appearance: CharacterAppearance;
-  starterClass: StarterClass;
   characterCreated: boolean;
+  // Persisted world position (x, y, z) and facing rotation (radians, y-axis).
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  playerRotY: number;
   location: string;
   tickCount: number;
   skills: SkillsMap;
   skillBoosts: SkillBoostsMap;
   currentHp: number;
+  runEnergy: number;
   eatCooldownTicks: number;
   potionCooldownTicks: number;
   combatStyle: CombatStyle;
@@ -447,6 +458,7 @@ export interface GameState {
   autoRetaliate: boolean;
   inventory: (InventorySlot | null)[];
   equipment: EquipmentState;
+  bank: InventorySlot[];
   groundLoot: GroundLootItem[];
   nextLootId: number;
   activeTask: ActiveTask;

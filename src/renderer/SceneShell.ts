@@ -8,8 +8,13 @@ import { soundEffects } from '../audio/SoundEffects';
 import { getEnemyDef } from '../data/enemiesData';
 import { QUESTS_DATA } from '../data/questsData';
 import { getCraftingRecipeDef, getGatheringNodeDef } from '../data/skillsData';
-import { getItemDef } from '../engine/items';
+import { getItemDef, getItemExamineLine } from '../engine/items';
 import { CombatStyle, GameEvent, GameState, GroundLootItem } from '../engine/types';
+import {
+  DEFAULT_PLAYER_X,
+  DEFAULT_PLAYER_Z,
+  DEFAULT_PLAYER_ROT_Y
+} from '../engine/state';
 import { calculateCombatLevel } from '../engine/xp';
 import {
   ArticulatedMonsterRig,
@@ -36,6 +41,23 @@ import {
 } from './TwilightShader';
 import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
+import { TerrainEdgeBlender, sampleTerrainColorGrid, type TerrainEdgePatch } from './terrainEdges';
+import { buildDawnportExpansion, type GrassKeepout } from '../world/dawnportExpansion';
+import {
+  buildEcosystemClusters,
+  createOreVeinMaterial,
+  getOreVeinDef,
+  rebakeNavigationGrid,
+  type OreVeinType
+} from '../world/ecosystemClusters';
+import {
+  NavGrid,
+  normalizeYawAngle,
+  pickWanderTarget,
+  rotateYawToward,
+  type NavWaypoint
+} from '../world/NavGrid';
+import { ContactShadowManager } from './ContactShadows';
 
 export const DEFAULT_STAGE_WIDTH = 844;
 export const DEFAULT_STAGE_HEIGHT = 390;
@@ -50,10 +72,22 @@ export const DEFAULT_CAMERA_PITCH_DEG = 28;
 export const DEFAULT_CAMERA_PITCH = THREE.MathUtils.degToRad(DEFAULT_CAMERA_PITCH_DEG);
 export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
 
-export const WORLD_MIN_X = -140;
-export const WORLD_MAX_X = 140;
-export const WORLD_MIN_Z = -140;
-export const WORLD_MAX_Z = 140;
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export const WORLD_MIN_X = -170;
+export const WORLD_MAX_X = 170;
+export const WORLD_MIN_Z = -170;
+export const WORLD_MAX_Z = 170;
+
+const HARBOR_SHALLOW_COLOR = new THREE.Color('#2587a6');
+const HARBOR_DEEP_COLOR = new THREE.Color('#134e6f');
 
 export const KEEP_HALF_X = 21.5;
 export const NORTH_WALL_Z = -16.0;
@@ -64,18 +98,27 @@ export const EAST_ARCH_HALF_W = 3.2;
 export const SILVERBROOK_RIVER_X = 54.0;
 export const DAWNPORT_CENTER_X = 102.0;
 export const DAWNPORT_CENTER_Z = 6.0;
-export const DAWNPORT_MIN_X = 82.0;
-export const DAWNPORT_MAX_X = 136.0;
+// 2x Dawnport footprint: land x ∈ [44, 160], z ∈ [-64, 76] (kept in sync with
+// dawnportExpansion.ts and getTerrainHeight / the harbor water mesh).
+export const DAWNPORT_MIN_X = 44.0;
+export const DAWNPORT_MAX_X = 160.0;
 export const POND_CENTER_X = -13.2;
 export const POND_CENTER_Z = 7.6;
 export const POND_WATER_Y = 0.02;
 export const OCEAN_WATER_Y = -0.18;
 export const ACTOR_RADIUS = 0.36;
 
+/** Radians per second ambient NPCs turn when facing a new NavGrid waypoint. */
+export const NPC_YAW_TURN_SPEED = 2.8;
+
+/** Radians per second monsters/animals turn when facing a waypoint or the player. */
+export const MONSTER_YAW_TURN_SPEED = 3.2;
+
 const FOG_COLOR_HEX = '#2d2236';
 const FOG_DENSITY = 0.0072;
 const RUN_SPEED = 6.0;
 const WALK_SPEED = 3.3;
+
 const SUN_DIR = TWILIGHT_SUN_DIR;
 const MOON_DIR = new THREE.Vector3(-0.36, 0.24, -0.9).normalize();
 
@@ -88,6 +131,8 @@ export interface SceneInteraction {
     | 'crafting'
     | 'npc'
     | 'shop'
+    | 'bank'
+    | 'inspect'
     | 'loot'
     | 'move';
   id?: string;
@@ -159,8 +204,13 @@ export interface ContextMenuAction {
 export function getWeaponRangeForStyle(style: CombatStyle): number {
   if (style === 'ranged_accurate') return 7.2;
   if (style === 'longrange' || style === 'magic_autocast') return 8.4;
-  return 1.55;
+  return 1.55; // melee
 }
+
+// Enemy attack ranges (tiles). Enemies close to these before attacking and never
+// strike from out of range; beyond leash they drop aggro.
+const ENEMY_MELEE_RANGE_TILES = 1.8;
+const ENEMY_RANGED_RANGE_TILES = 7.0;
 
 function getOsrsLevelColor(monsterLevel: number, playerLevel: number): string {
   const diff = monsterLevel - playerLevel;
@@ -180,6 +230,23 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+const GRASS_CLEARANCE = 0.4;
+const GRASS_EPS = 1e-6;
+
+function grassRectDistance(
+  x: number,
+  z: number,
+  r: { minX: number; maxX: number; minZ: number; maxZ: number }
+): number {
+  const dx = Math.max(r.minX - x, 0, x - r.maxX);
+  const dz = Math.max(r.minZ - z, 0, z - r.maxZ);
+  return Math.hypot(dx, dz);
+}
+
+function tradeRoadCenterZ(x: number): number {
+  return x < 50 ? -4.0 * smoothstep(22, 46, x) : -4.0 + 10.0 * smoothstep(58, 82, x);
+}
+
 /**
  * Returns true if (x, z) lies on the walkable wooden boardwalk piers / docks
  * extending over the Saltmere Cove ocean in the South Zone.
@@ -197,12 +264,9 @@ export function isOnRiverBridge(x: number, z: number): boolean {
 }
 
 export function isOnDawnportDock(x: number, z: number): boolean {
-  // Main East Harbor Pier extending over Eastern Harbor Sea (x in [119, 135], z in [2.6, 9.4])
-  if (x >= 119.0 && x <= 135.0 && z >= 2.6 && z <= 9.4) return true;
-  // North finger dock (x in [121, 133], z in [-5.8, -1.8])
-  if (x >= 121.0 && x <= 133.0 && z >= -5.8 && z <= -1.8) return true;
-  // South finger dock (x in [121, 133], z in [13.8, 17.8])
-  if (x >= 121.0 && x <= 133.0 && z >= 13.8 && z <= 17.8) return true;
+  // East waterfront pier over the expanded harbor sea (x in [150, 169], z in [0, 12]).
+  // The old inner docks (x in [119, 136]) were pushed out to the new 2x waterfront.
+  if (x >= 150.0 && x <= 169.0 && z >= 0.0 && z <= 12.0) return true;
   return false;
 }
 
@@ -219,12 +283,12 @@ export function isOnCoastalDock(x: number, z: number): boolean {
 /**
  * Deterministic sculpted terrain height shared across terrain vertices,
  * grounded props, NPCs, monsters, loot, and moving actors.
- * Covers the full 280x280 explorable world (x, z ∈ [-140, +140]):
+ * Covers the full 340x340 explorable world (x, z ∈ [-170, +170]):
  *  - Center (x ∈ [-21.5, 21.5], z ∈ [-16, 15]): Oakhaven Keep
  *  - South (z ∈ [+19, +64], x ∈ [-68, +68]): Saltmere Cove beach & ocean bay
  *  - North (z < -18): Whisperwood & Ironcrag Ridge
- *  - East Wilderness (x ∈ [22, 82]): Silverbrook Valley & Silverbrook River (x ≈ 54)
- *  - Far East (x ∈ [82, 136], z ∈ [-18, +32]): Dawnport Harbor & Eastern Harbor Sea
+ *  - East Wilderness (x ∈ [22, 84]): Silverbrook Valley & Silverbrook River (x ≈ 54)
+ *  - Far East (x ∈ [44, 160], z ∈ [-64, +76]): 2x Dawnport Harbor & Eastern Harbor Sea
  */
 export function getTerrainHeight(x: number, z: number): number {
   let y = 0;
@@ -313,7 +377,19 @@ export function getTerrainHeight(x: number, z: number): number {
     y += valleyHills * (1 - Math.max(onTradeRoad, onFootPath) * 0.9);
   }
 
-  // 8. Silverbrook River carved north-south channel (x ≈ 54, z in [-110, +70])
+  // 9. Dawnport Harbor level town terrace (2x footprint: x in [44, 160], z in [-64, +76])
+  if (x >= 44 && x <= 160 && z >= -68 && z <= 80) {
+    const townMask =
+      smoothstep(44, 49, x) *
+      (1 - smoothstep(155, 160, x)) *
+      smoothstep(-64, -58, z) *
+      (1 - smoothstep(70, 76, z));
+    y *= 1 - townMask;
+  }
+
+  // 10. Silverbrook River carved north-south channel (x ≈ 54, z in [-110, +70]).
+  // Applied after the Dawnport flatten so the river keeps cutting through the
+  // western edge of the expanded ward instead of being filled in.
   if (x > 46 && x < 63 && z > -115 && z < 75) {
     const riverX = getSilverbrookRiverCenterX(z);
     const rd = Math.abs(x - riverX);
@@ -324,26 +400,16 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // 9. Dawnport Harbor level town terrace (x in [80, 121], z in [-20, +34])
-  if (x >= 78 && x <= 122 && z >= -24 && z <= 38) {
-    const townMask =
-      smoothstep(78, 83, x) *
-      (1 - smoothstep(118, 122, x)) *
-      smoothstep(-24, -18, z) *
-      (1 - smoothstep(32, 38, z));
-    y *= 1 - townMask;
-  }
-
-  // 10. Eastern Harbor Sea basin (x > 119.5, z in [-26, +38])
-  if (x > 119.5 && z >= -30 && z <= 42) {
-    const seaZFade = smoothstep(-30, -22, z) * (1 - smoothstep(34, 42, z));
-    const harborDrop = smoothstep(119.5, 125.0, x) * seaZFade;
+  // 11. Eastern Harbor Sea basin (x > 160.5, z in [-64, +76])
+  if (x > 160.5 && z >= -68 && z <= 80) {
+    const seaZFade = smoothstep(-68, -58, z) * (1 - smoothstep(72, 80, z));
+    const harborDrop = smoothstep(160.5, 166.0, x) * seaZFade;
     y -= harborDrop * 1.15;
   }
 
-  // 11. Encircling outer horizon ridges rising outside the 280x280 explorable world (|x|, |z| > 137)
-  const edgeX = Math.max(0, Math.abs(x) - 137);
-  const edgeZ = Math.max(0, Math.abs(z) - 137);
+  // 12. Encircling outer horizon ridges rising outside the 340x340 explorable world (|x|, |z| > 167)
+  const edgeX = Math.max(0, Math.abs(x) - 167);
+  const edgeZ = Math.max(0, Math.abs(z) - 167);
   const edge = Math.hypot(edgeX, edgeZ);
   if (edge > 0) {
     const ramp = smoothstep(0, 14, edge);
@@ -353,7 +419,7 @@ export function getTerrainHeight(x: number, z: number): number {
       0.18 * Math.cos(x * 0.25 - z * 0.21);
     // Keep south ocean and east harbor sea open toward horizon
     const southOpen = z > 130 && Math.abs(x) < 70 ? 0.08 : 1.0;
-    const eastOpen = x > 130 && z > -26 && z < 38 ? 0.06 : 1.0;
+    const eastOpen = x > 160 && z > -64 && z < 76 ? 0.06 : 1.0;
     y += ramp * (5.2 + ridge * 6.4) * Math.min(southOpen, eastOpen);
   }
 
@@ -572,36 +638,45 @@ function createSoftParticleTexture(): THREE.CanvasTexture | null {
   }
 }
 
-interface WorldMonsterSpawnDef {
+export interface WorldMonsterSpawnDef {
   spawnId: string;
   enemyId: string;
   x: number;
   z: number;
+  /** Wander/roam radius around the home point (NavGrid tile picks). */
   radius: number;
   speed: number;
   phase: number;
 }
 
-const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
+/**
+ * Starter-zone spawns. Goblins and field rats (the "giant rat" sightings) sit
+ * outside the Oakhaven Keep curtain wall — clear of the stone walls and the
+ * training-yard fence — in open ground spread around the keep. Pasture creatures
+ * use a much larger wander radius so they are never stuck in narrow corners.
+ */
+export const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
   // Oakhaven Keep Training Yard / Pasture & Immediate Gates (non-aggressive Lv 1-3)
-  { spawnId: 'chicken_1', enemyId: 'chicken', x: 8.6, z: -3.6, radius: 1.1, speed: 0.72, phase: 0.2 },
-  { spawnId: 'chicken_2', enemyId: 'chicken', x: 11.4, z: -4.8, radius: 1.0, speed: 0.78, phase: 1.5 },
-  { spawnId: 'chicken_3', enemyId: 'chicken', x: 13.8, z: -2.9, radius: 0.95, speed: 0.74, phase: 2.9 },
-  { spawnId: 'chicken_4', enemyId: 'chicken', x: 16.2, z: -4.2, radius: 0.9, speed: 0.8, phase: 4.1 },
-  { spawnId: 'chicken_5', enemyId: 'chicken', x: 9.8, z: -6.2, radius: 0.95, speed: 0.76, phase: 0.8 },
-  { spawnId: 'chicken_6', enemyId: 'chicken', x: 14.8, z: -6.6, radius: 0.95, speed: 0.73, phase: 3.4 },
-  { spawnId: 'cow_1', enemyId: 'meadow_cow', x: 10.2, z: -9.8, radius: 1.0, speed: 0.42, phase: 0.6 },
-  { spawnId: 'cow_2', enemyId: 'meadow_cow', x: 15.6, z: -9.6, radius: 1.0, speed: 0.38, phase: 2.2 },
-  { spawnId: 'cow_3', enemyId: 'meadow_cow', x: 17.8, z: -12.0, radius: 0.9, speed: 0.4, phase: 3.7 },
-  { spawnId: 'cow_4', enemyId: 'meadow_cow', x: 12.6, z: -12.2, radius: 0.95, speed: 0.41, phase: 1.3 },
-  { spawnId: 'rat_1', enemyId: 'field_rat', x: 6.4, z: -11.4, radius: 0.85, speed: 0.88, phase: 0.4 },
-  { spawnId: 'rat_2', enemyId: 'field_rat', x: -16.8, z: 1.8, radius: 0.9, speed: 0.85, phase: 2.0 },
-  { spawnId: 'rat_3', enemyId: 'field_rat', x: -16.6, z: 12.0, radius: 0.85, speed: 0.82, phase: 3.3 },
-  { spawnId: 'rat_4', enemyId: 'field_rat', x: -13.8, z: -12.2, radius: 0.85, speed: 0.84, phase: 4.8 },
-  { spawnId: 'goblin_start_1', enemyId: 'goblin', x: 17.6, z: 2.6, radius: 0.9, speed: 0.68, phase: 1.1 },
-  { spawnId: 'goblin_start_2', enemyId: 'goblin', x: 18.2, z: 11.8, radius: 0.9, speed: 0.65, phase: 2.8 },
-  { spawnId: 'goblin_start_3', enemyId: 'goblin', x: 7.4, z: -12.4, radius: 0.85, speed: 0.64, phase: 4.4 },
-  { spawnId: 'goblin_start_4', enemyId: 'goblin', x: 24.5, z: 6.5, radius: 0.95, speed: 0.67, phase: 1.9 },
+  { spawnId: 'chicken_1', enemyId: 'chicken', x: 8.6, z: -3.6, radius: 4.0, speed: 0.72, phase: 0.2 },
+  { spawnId: 'chicken_2', enemyId: 'chicken', x: 11.4, z: -4.8, radius: 4.0, speed: 0.78, phase: 1.5 },
+  { spawnId: 'chicken_3', enemyId: 'chicken', x: 13.8, z: -2.9, radius: 4.0, speed: 0.74, phase: 2.9 },
+  { spawnId: 'chicken_4', enemyId: 'chicken', x: 16.2, z: -4.2, radius: 4.0, speed: 0.8, phase: 4.1 },
+  { spawnId: 'chicken_5', enemyId: 'chicken', x: 9.8, z: -6.2, radius: 4.0, speed: 0.76, phase: 0.8 },
+  { spawnId: 'chicken_6', enemyId: 'chicken', x: 14.8, z: -6.6, radius: 4.0, speed: 0.73, phase: 3.4 },
+  { spawnId: 'cow_1', enemyId: 'meadow_cow', x: 10.2, z: -9.8, radius: 5.0, speed: 0.42, phase: 0.6 },
+  { spawnId: 'cow_2', enemyId: 'meadow_cow', x: 15.6, z: -9.6, radius: 5.0, speed: 0.38, phase: 2.2 },
+  { spawnId: 'cow_3', enemyId: 'meadow_cow', x: 17.8, z: -12.0, radius: 5.0, speed: 0.4, phase: 3.7 },
+  { spawnId: 'cow_4', enemyId: 'meadow_cow', x: 12.6, z: -12.2, radius: 5.0, speed: 0.41, phase: 1.3 },
+  // Field rats / giant rats: open ground outside the keep, clear of walls & fence.
+  { spawnId: 'rat_1', enemyId: 'field_rat', x: 18.0, z: -24.0, radius: 5.0, speed: 0.88, phase: 0.4 },
+  { spawnId: 'rat_2', enemyId: 'field_rat', x: 30.0, z: 7.0, radius: 5.0, speed: 0.85, phase: 2.0 },
+  { spawnId: 'rat_3', enemyId: 'field_rat', x: -29.0, z: 19.0, radius: 5.0, speed: 0.82, phase: 3.3 },
+  { spawnId: 'rat_4', enemyId: 'field_rat', x: -29.0, z: -6.0, radius: 5.0, speed: 0.84, phase: 4.8 },
+  // Goblins: open ground outside the keep, spread apart around the curtain wall.
+  { spawnId: 'goblin_start_1', enemyId: 'goblin', x: 0.0, z: -25.0, radius: 6.0, speed: 0.68, phase: 1.1 },
+  { spawnId: 'goblin_start_2', enemyId: 'goblin', x: 27.0, z: -7.0, radius: 6.0, speed: 0.65, phase: 2.8 },
+  { spawnId: 'goblin_start_3', enemyId: 'goblin', x: 0.0, z: 22.0, radius: 6.0, speed: 0.64, phase: 4.4 },
+  { spawnId: 'goblin_start_4', enemyId: 'goblin', x: -29.0, z: 7.0, radius: 6.0, speed: 0.67, phase: 1.9 },
 
   // South Zone: Saltmere Cove beach (non-aggressive Lv 3 Sandclaw Crabs + outer flank Corsairs)
   { spawnId: 'cove_crab_1', enemyId: 'coastal_crab', x: -11.5, z: 28.2, radius: 1.3, speed: 0.85, phase: 0.3 },
@@ -639,6 +714,62 @@ const MONSTER_SPAWNS: readonly WorldMonsterSpawnDef[] = [
   { spawnId: 'silverbrook_bandit_1', enemyId: 'highway_bandit', x: 72.5, z: 14.5, radius: 1.1, speed: 0.72, phase: 4.2 }
 ];
 
+/**
+ * Level-scaled respawn timers (seconds):
+ *   low-level  ~15s (25 ticks), mid-level ~30s, higher-level ~50s.
+ * Defeated monsters respawn at their home coordinates after this delay,
+ * never where they died.
+ */
+function respawnSecondsForLevel(combatLevel: number): number {
+  if (combatLevel < 10) return 15;
+  if (combatLevel < 25) return 32;
+  return 52;
+}
+
+/**
+ * Logical walk/chase speeds per creature type so speeds are not uniform.
+ * Agile beasts move faster; standard humanoids move at a normal pace;
+ * heavy/armored foes move noticeably slower.
+ */
+export const MONSTER_SPEED_BY_ID: Record<string, number> = {
+  // Agile beasts — faster
+  field_rat: 1.05,
+  young_wolf: 1.05,
+  dire_wolf: 1.0,
+  // Standard humanoids — normal pace
+  chicken: 0.8,
+  goblin: 0.72,
+  goblin_raider: 0.72,
+  road_highwayman: 0.72,
+  coast_smuggler: 0.74,
+  highway_bandit: 0.72,
+  cove_pirate: 0.72,
+  coastal_crab: 0.85,
+  meadow_cow: 0.4,
+  dark_cultist: 0.55,
+  ironcrag_guard: 0.62,
+  // Heavy / armored — noticeably slower
+  skeleton_archer: 0.5,
+  adamant_golem: 0.45,
+};
+
+export function monsterSpeedFor(enemyId: string, fallback: number): number {
+  return MONSTER_SPEED_BY_ID[enemyId] ?? fallback;
+}
+
+/**
+ * Chase speed (world units per second) applied in the live monster update
+ * loop. Scales with the creature's per-type speed but stays inside a fixed
+ * band so no enemy can outrun or crawl past reasonable bounds.
+ */
+const CHASE_SPEED_BASE = 3.4;
+const CHASE_SPEED_MIN = 3.4;
+const CHASE_SPEED_MAX = 3.9;
+
+export function chaseSpeedFor(monsterSpeed: number): number {
+  return Math.max(CHASE_SPEED_MIN, Math.min(CHASE_SPEED_MAX, CHASE_SPEED_BASE + monsterSpeed * 0.45));
+}
+
 interface WorldMonsterInstance {
   spawnId: string;
   enemyId: string;
@@ -657,6 +788,42 @@ interface WorldMonsterInstance {
   curZ: number;
   aiState: 'idle' | 'chasing' | 'returning';
   leashRadius: number;
+  /** Spawn generation, incremented on every respawn so the instance identity
+   *  changes between lives. Stale combat-target / aggro / retaliation
+   *  references from a previous life can never match the new one. */
+  spawnGeneration: number;
+  /** Unique instance id for this life; equals spawnId for the first life and
+   *  `${spawnId}:gen<N>` after each respawn. */
+  instanceId: string;
+  /** Current NavGrid A* waypoint route (cell centres), or null. */
+  navPath: NavWaypoint[] | null;
+  /** Index into navPath of the next waypoint to reach. */
+  navPathIdx: number;
+  /** Seconds until the next chase repath (chasing only). */
+  navRepath: number;
+  /** Seconds to stay settled at home after returning before wandering again. */
+  idleSettleTimer: number;
+  /** Seconds remaining until this dead monster respawns at home (-1 when not pending). */
+  respawnTimer: number;
+  /** Previous frame position, used to detect teleports/respawns and repath. */
+  lastX: number;
+  lastZ: number;
+}
+
+interface AmbientNpcInstance {
+  id: string;
+  rig: ArticulatedNpcRig;
+  homeX: number;
+  homeZ: number;
+  curX: number;
+  curZ: number;
+  speed: number;
+  radius: number;
+  phase: number;
+  /** Current NavGrid A* waypoint route (cell centres), or null. */
+  navPath: NavWaypoint[] | null;
+  /** Index into navPath of the next waypoint to reach. */
+  navPathIdx: number;
 }
 
 interface GroundLootVisual {
@@ -733,6 +900,10 @@ export class SceneShell {
   private onContextLost: ((e: Event) => void) | null = null;
   private onContextRestored: (() => void) | null = null;
   private fallbackEl: HTMLElement | null = null;
+  /** Set when the WebGL context is lost; cleared on restore. */
+  private webglContextLost = false;
+  /** Temporary debug toggle: bypass EffectComposer and render straight to renderer. */
+  private forceDirectRenderer = false;
   private hitsplatMgr: HitsplatManager;
   private textures: ProceduralTextureLibrary;
   private waterMesh: WaterMesh | null = null;
@@ -752,6 +923,7 @@ export class SceneShell {
   private playerRig!: ArticulatedPlayerRig;
   private playerGroup!: THREE.Group;
   private npcRigs: ArticulatedNpcRig[] = [];
+  private ambientNpcs: AmbientNpcInstance[] = [];
   private monsters: WorldMonsterInstance[] = [];
   private monsterMap = new Map<string, WorldMonsterInstance>();
   private lastPursuitSync = new Map<string, string>();
@@ -766,8 +938,18 @@ export class SceneShell {
   private splatFallbackTextures: THREE.Texture[] = [];
   private treeAnchorPositions: Array<[number, number, number]> = [];
   private boulderAnchorPositions: Array<[number, number, number]> = [];
+  private grassKeepouts: GrassKeepout[] = [];
   private lootVisuals = new Map<number, GroundLootVisual>();
   private lastDeadMonsterPos: { x: number; z: number } | null = null;
+  /** The latest GameState synced from the engine, used to reset world-enemy aggro on respawn. */
+  private gameState?: GameState;
+
+  // Lightweight grounded contact shadows (shared radial-gradient disc, no shadow maps)
+  private contactShadows!: ContactShadowManager;
+
+  public get contactShadowCount(): number {
+    return this.contactShadows.count();
+  }
 
   // Target & Hover state
   private targetedSpawnId: string | null = null;
@@ -777,7 +959,6 @@ export class SceneShell {
   private playerCombatLevel = 3;
   private runEnabled = true;
   private playerAttackPulse = 0;
-  private lastWasCombatEnemyHp = 0;
 
   // Overhead Monster Tag Sprite
   private tagSprite: THREE.Sprite | null = null;
@@ -802,17 +983,12 @@ export class SceneShell {
   private crystalMesh!: THREE.Mesh;
   private shrineAuraRing!: THREE.Mesh;
 
-  // Atmospheric Particles
-  private pyrefliesPoints: THREE.Points | null = null;
-  private pyreflyBasePos: Float32Array | null = null;
-  private pyreflyPhases: Float32Array | null = null;
-  private emberPoints: THREE.Points | null = null;
-  private emberOrigins: Float32Array | null = null;
-  private emberAges: Float32Array | null = null;
   private particleTexture: THREE.CanvasTexture | null = null;
 
   // Interactive world meshes
   private groundMesh!: THREE.Mesh;
+  private groundColorBox: THREE.Box3 | null = null;
+  private terrainEdges!: TerrainEdgeBlender;
   private interactiveObjects: { object: THREE.Object3D; interaction: SceneInteraction }[] = [];
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -832,6 +1008,8 @@ export class SceneShell {
   private targetDistance = DEFAULT_CAMERA_DISTANCE;
   private focusMode: CameraFocusMode = 'gameplay';
   private focusNpcId: string | null = null;
+  /** NPC currently turning toward its dialogue facing angle (smoothed in render). */
+  private dialogueNpcTurn: { id: string; targetYaw: number } | null = null;
   private savedGameplayCamera: { yaw: number; pitch: number; distance: number } | null = null;
   private currentLookAt = DEFAULT_IDLE_LOOK.clone();
   private targetLookAt = DEFAULT_IDLE_LOOK.clone();
@@ -862,11 +1040,18 @@ export class SceneShell {
   private pendingTargetSpawnId: string | null = null;
   private walkTime = 0;
 
+  /** Unified navigation grid, baked once the full world collision is registered. */
+  private navGrid: NavGrid | null = null;
+
   // Animation & lifecycle state
   private currentStationKey = 'idle';
   private animTime = 0;
   private lastEventId = 0;
   private resizeObserver: ResizeObserver | null = null;
+  private windowResizeHandler: (() => void) | null = null;
+  private visibilityHandler: (() => void) | null = null;
+  private pageshowHandler: (() => void) | null = null;
+  private focusHandler: (() => void) | null = null;
 
   constructor(
     container: HTMLElement,
@@ -967,8 +1152,8 @@ export class SceneShell {
         if (Math.abs(x) <= 68 && z > 31.2 && y <= -0.13) return true;
         // Silverbrook River channel (x ≈ 54) — off-bridge wading blocked
         if (x > 46 && x < 63 && z > -115 && z < 75 && y <= -0.22) return true;
-        // Eastern Harbor Sea east of Dawnport Harbor (x > 119.5)
-        if (x > 119.5 && z >= -26 && z <= 38 && y <= -0.13) return true;
+        // Eastern Harbor Sea east of the 2x Dawnport waterfront (x > 160.5)
+        if (x > 160.5 && z >= -64 && z <= 76 && y <= -0.13) return true;
         // Courtyard SW mill pond water plane sits at y = 0.02
         const pd = Math.hypot((x - POND_CENTER_X) / 4.2, (z - POND_CENTER_Z) / 3.0);
         if (pd < 1.18 && y <= 0.01) return true;
@@ -977,6 +1162,7 @@ export class SceneShell {
     });
 
     this.particleTexture = createSoftParticleTexture();
+    this.contactShadows = new ContactShadowManager();
     this.hitsplatMgr = new HitsplatManager(this.scene);
     this.initOverheadTagSprite();
 
@@ -984,9 +1170,9 @@ export class SceneShell {
     this.buildMountainRings();
     this.buildVolumetricSunbeams();
     this.buildWorld();
+
     this.buildInstancedGrass();
     this.buildBotanicalClusters();
-    this.buildParticles();
 
     // Check WebGL availability
     this.hasWebGL = canCreateWebGLContext();
@@ -1007,12 +1193,20 @@ export class SceneShell {
         }
         this.initPostProcessing(width, height);
         this.onContextLost = (e: Event) => {
-          e.preventDefault();
+          try {
+            e.preventDefault();
+          } catch {
+            /* noop */
+          }
           this.contextLost = true;
+          this.webglContextLost = true;
+          console.warn('[SceneShell] WebGL context lost:', e.type);
           this.disposeComposer();
         };
         this.onContextRestored = () => {
           this.contextLost = false;
+          this.webglContextLost = false;
+          console.info('[SceneShell] WebGL context restored; re-initializing renderer state.');
           if (!this.renderer) return;
           const w = this.container.clientWidth || DEFAULT_STAGE_WIDTH;
           const h = this.container.clientHeight || DEFAULT_STAGE_HEIGHT;
@@ -1033,6 +1227,9 @@ export class SceneShell {
         );
         this.renderer.domElement.className = 'scene-canvas';
         this.renderer.domElement.style.cursor = 'grab';
+        this.renderer.domElement.style.position = 'absolute';
+        this.renderer.domElement.style.inset = '0';
+        this.renderer.domElement.style.zIndex = '0';
         this.container.appendChild(this.renderer.domElement);
         this.bindPointerEvents(this.renderer.domElement);
       } catch {
@@ -1051,6 +1248,72 @@ export class SceneShell {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.container);
+    }
+
+    // Window resize / orientationchange also drive the canvas + camera aspect so
+    // the 3D canvas stays edge-to-edge on Chrome, Firefox, Safari and mobile
+    // tablets/desktops when the view or device orientation changes.
+    if (typeof window !== 'undefined') {
+      this.windowResizeHandler = () => this.resize();
+      window.addEventListener('resize', this.windowResizeHandler);
+      window.addEventListener('orientationchange', this.windowResizeHandler);
+
+      // Resume rendering when returning to the tab/app. Browsers may pause
+      // requestAnimationFrame and drop the WebGL context while backgrounded.
+      const resume = () => {
+        try {
+          this.resize();
+        } catch {
+          /* noop */
+        }
+        const tryRecover = () => {
+          let lost = this.webglContextLost;
+          try {
+            const ctx = this.renderer?.getContext?.();
+            if (ctx && typeof ctx.isContextLost === 'function' && ctx.isContextLost()) lost = true;
+          } catch {
+            /* noop */
+          }
+          if (lost) {
+            try {
+              this.recreateRenderer();
+            } catch (err) {
+              console.error('[SceneShell] renderer recreate failed:', err);
+            }
+          }
+          try {
+            if (this.tagTexture) this.tagTexture.needsUpdate = true;
+            if (this.particleTexture) this.particleTexture.needsUpdate = true;
+          } catch {
+            /* noop */
+          }
+          try {
+            this.resize();
+          } catch {
+            /* noop */
+          }
+          try {
+            if (this.composer) {
+              this.composer.render();
+            } else if (this.renderer) {
+              this.renderer.render(this.scene, this.camera);
+            }
+          } catch (err) {
+            console.error('[SceneShell] resume render failed:', err);
+          }
+        };
+        tryRecover();
+        setTimeout(tryRecover, 150);
+        setTimeout(tryRecover, 500);
+      };
+      this.visibilityHandler = () => {
+        if (document.visibilityState === 'visible') resume();
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+      this.pageshowHandler = () => resume();
+      window.addEventListener('pageshow', this.pageshowHandler);
+      this.focusHandler = () => resume();
+      window.addEventListener('focus', this.focusHandler);
     }
 
     this.initContextMenu();
@@ -1362,6 +1625,7 @@ export class SceneShell {
     cap.position.x = 0.38;
     group.add(base, post, arm, cage, cap);
     this.scene.add(group);
+    this.addContactShadow(() => x, () => z, 0.25);
     this.lanternGroups.push(group);
     this.lanternPositions.push(new THREE.Vector3(x + 0.38, y + 1.72, z));
 
@@ -1550,6 +1814,36 @@ export class SceneShell {
     this.camera.lookAt(center);
   }
 
+  /**
+   * Returns false when the camera position or look-at target contains NaN or
+   * Infinity, which would cause Three.js to produce blank frames. Used as a
+   * defensive render-loop guard so a single bad frame cannot darken the scene.
+   */
+  private isCameraFinite(): boolean {
+    const p = this.camera.position;
+    const l = this.currentLookAt;
+    return (
+      p !== null &&
+      Number.isFinite(p.x) &&
+      Number.isFinite(p.y) &&
+      Number.isFinite(p.z) &&
+      Number.isFinite(l.x) &&
+      Number.isFinite(l.y) &&
+      Number.isFinite(l.z)
+    );
+  }
+
+  /** Temporary debug toggle: bypass EffectComposer and render straight to renderer. */
+  public setForceDirectRenderer(enabled: boolean): void {
+    this.forceDirectRenderer = enabled;
+    console.info(`[SceneShell] forceDirectRenderer = ${enabled}`);
+  }
+
+  /** Returns whether the WebGL context is currently lost. */
+  public isWebGLContextLost(): boolean {
+    return this.webglContextLost;
+  }
+
   public setZoomDistance(dist: number, immediate = false): void {
     this.setTargetZoomDistance(dist, true);
     if (immediate) {
@@ -1563,6 +1857,7 @@ export class SceneShell {
   }
 
   public setCameraFocusMode(mode: CameraFocusMode, npcId?: string, immediate = false): void {
+    if (mode !== 'npc_dialogue') this.dialogueNpcTurn = null;
     if (mode === 'character_creation') {
       if (this.focusMode === 'gameplay') {
         this.savedGameplayCamera = {
@@ -1625,7 +1920,8 @@ export class SceneShell {
         const dz = nz - pz;
         const faceAngle = Math.atan2(dx, dz);
         this.playerGroup.rotation.y = faceAngle;
-        npc.root.rotation.y = faceAngle + Math.PI;
+        // Smoothly turn the NPC to face the player instead of snapping 180°.
+        this.dialogueNpcTurn = { id: npc.id, targetYaw: faceAngle + Math.PI };
 
         // Score perpendicular 3/4 azimuths around the pair midpoint clear of Hearth & lanterns
         const lookX = THREE.MathUtils.lerp(px, nx, 0.5);
@@ -1859,6 +2155,36 @@ export class SceneShell {
     }
   }
 
+  /**
+   * Bilinear sample of the sculpted terrain vertex colors. The ground is a
+   * 320x320 PlaneGeometry with 180x180 segments rotated to XZ, so the grid is
+   * regular and cheap to index. Used by TerrainEdgeBlender to feather overlay
+   * edges toward the actual underlying terrain color (grass, sand, water bed,
+   * already-paved plaza, etc.).
+   */
+  private sampleGroundColor(x: number, z: number, out = new THREE.Color()): THREE.Color {
+    // The Dawnport harbor sea begins beyond the 320-unit terrain plane; use the
+    // water shader's deep/shallow tones so pier feather bands blend into water.
+    if (x > 160.5 && z >= -64 && z <= 76) {
+      const t = Math.min(1, Math.max(0, (x - 160.5) / 8));
+      return out.copy(HARBOR_SHALLOW_COLOR).lerp(HARBOR_DEEP_COLOR, t);
+    }
+
+    const geometry = this.groundMesh?.geometry;
+    const position = geometry?.attributes.position;
+    const color = geometry?.attributes.color;
+    if (
+      !(position instanceof THREE.BufferAttribute) ||
+      !(color instanceof THREE.BufferAttribute)
+    ) {
+      return out.setHex(0x648249);
+    }
+    if (!this.groundColorBox) {
+      this.groundColorBox = new THREE.Box3().setFromBufferAttribute(position);
+    }
+    return sampleTerrainColorGrid(position, color, x, z, out, this.groundColorBox);
+  }
+
   private buildSculptedTerrain(): THREE.Mesh {
     const geo = new THREE.PlaneGeometry(320, 320, 180, 180);
     geo.rotateX(-Math.PI / 2);
@@ -1886,7 +2212,7 @@ export class SceneShell {
       const pd = Math.hypot((x - POND_CENTER_X) / 4.0, (z - POND_CENTER_Z) / 2.9);
       const riverX = getSilverbrookRiverCenterX(z);
       const inRiver = x > 46 && x < 63 && z > -115 && z < 75 && Math.abs(x - riverX) < 4.4 && y < -0.14;
-      const inEastSea = x > 119.5 && z >= -26 && z <= 38 && y < -0.1;
+      const inEastSea = x > 160.5 && z >= -64 && z <= 76 && y < -0.1;
       const noise = (Math.sin(x * 0.9 + z * 0.7) + Math.cos(x * 0.45 - z * 1.1)) * 0.25 + 0.5;
 
       if (y > 1.35) {
@@ -2043,8 +2369,14 @@ export class SceneShell {
          dCobble = min(dCobble, tpSdBox(sp, vec2(13.6, -7.8), vec2(6.05, 5.7)));
          dCobble = min(dCobble, tpSdBox(sp, vec2(13.8, 7.6), vec2(6.25, 5.25)));
          dCobble = min(dCobble, tpSdCircle(sp, vec2(102.0, 6.0), 11.2));
-         dCobble = min(dCobble, tpSdBox(sp, vec2(100.8, 6.0), vec2(19.0, 3.05)));
-         dCobble = min(dCobble, tpSdBox(sp, vec2(102.0, 6.0), vec2(3.0, 13.0)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(102.0, 6.0), vec2(6.0, 72.0)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(112.0, 6.0), vec2(48.0, 6.0)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(112.0, -30.0), vec2(48.0, 5.0)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(112.0, 42.0), vec2(48.0, 5.0)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(70.0, 6.0), vec2(5.0, 72.0)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(140.0, 6.0), vec2(5.0, 72.0)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(102.0, 30.0), vec2(13.0, 10.0)));
+         dCobble = min(dCobble, tpSdBox(sp, vec2(102.0, -12.0), vec2(36.0, 4.5)));
          float wCobble = 1.0 - smoothstep(-0.55, 0.85, dCobble + fbmEdge * 0.72);
 
          // --- Packed Dirt SDFs (East Trade Road, South coastal road, Silverbrook footpaths, road shoulders & banks) ---
@@ -2180,8 +2512,278 @@ export class SceneShell {
     return mesh;
   }
 
+  private registerKeepTerrainPatches(
+    cobbleMat: THREE.MeshStandardMaterial,
+    roadMat: THREE.MeshStandardMaterial,
+    woodMat: THREE.MeshStandardMaterial,
+    dirtMat: THREE.MeshStandardMaterial
+  ): void {
+    const edges = this.terrainEdges;
+
+    const addPatch = (patch: TerrainEdgePatch): void => {
+      edges.addPatch(patch);
+      // Grass must stay off every paved (cobble/wood) surface; dirt paths and
+      // lawn/meadow terrain remain valid scatter areas.
+      if (patch.kind !== 'dirt') {
+        if (patch.isDisc) {
+          this.registerGrassKeepoutCircle(patch.centerX!, patch.centerZ!, patch.radius!);
+        } else {
+          this.registerGrassKeepoutRect(patch.minX, patch.maxX, patch.minZ, patch.maxZ);
+        }
+      }
+    };
+
+    // Keep courtyard: central disc plaza + N-S/E-W avenues + district pads.
+    addPatch({
+      id: 'keep_plaza',
+      isDisc: true,
+      centerX: 0,
+      centerZ: 0,
+      radius: 4.8,
+      minX: -4.8,
+      maxX: 4.8,
+      minZ: -4.8,
+      maxZ: 4.8,
+      y: 0.05,
+      kind: 'cobble',
+      overlayColor: cobbleMat.color,
+      feather: 2.2
+    });
+    addPatch({
+      id: 'keep_north_road',
+      minX: -2.2,
+      maxX: 2.2,
+      minZ: -17.25,
+      maxZ: 16.25,
+      y: 0.042,
+      kind: 'cobble',
+      overlayColor: roadMat.color,
+      feather: 2.0
+    });
+    addPatch({
+      id: 'keep_cross_road',
+      minX: -20.75,
+      maxX: 20.75,
+      minZ: -2.2,
+      maxZ: 2.2,
+      y: 0.041,
+      kind: 'cobble',
+      overlayColor: roadMat.color,
+      feather: 2.0
+    });
+    addPatch({
+      id: 'keep_market_pad',
+      minX: -20,
+      maxX: -7,
+      minZ: -13.55,
+      maxZ: -2.05,
+      y: 0.034,
+      kind: 'cobble',
+      overlayColor: cobbleMat.color,
+      feather: 1.8
+    });
+    addPatch({
+      id: 'keep_training_pad',
+      minX: 7.5,
+      maxX: 19.7,
+      minZ: -13.55,
+      maxZ: -2.05,
+      y: 0.033,
+      kind: 'cobble',
+      overlayColor: roadMat.color,
+      feather: 1.8
+    });
+    addPatch({
+      id: 'keep_smithy_pad',
+      minX: 7.5,
+      maxX: 20.1,
+      minZ: 2.3,
+      maxZ: 12.9,
+      y: 0.034,
+      kind: 'cobble',
+      overlayColor: cobbleMat.color,
+      feather: 1.8
+    });
+    addPatch({
+      id: 'keep_south_road',
+      minX: -2.2,
+      maxX: 2.2,
+      minZ: 12.75,
+      maxZ: 33.25,
+      y: 0.01,
+      kind: 'cobble',
+      overlayColor: roadMat.color,
+      feather: 2.0
+    });
+
+    // Dirt footpath through the Silverbrook Valley (central flattened section).
+    addPatch({
+      id: 'wilderness_dirt_path',
+      minX: 50,
+      maxX: 60,
+      minZ: 14.8,
+      maxZ: 16.8,
+      y: 0.2,
+      kind: 'dirt',
+      overlayColor: dirtMat.color,
+      feather: 1.8
+    });
+
+    // Wooden boardwalks: mill pond pier and the Saltmere Cove piers/wings.
+    addPatch({
+      id: 'keep_pond_pier',
+      minX: -12.55,
+      maxX: -8.55,
+      minZ: 6.75,
+      maxZ: 8.45,
+      y: 0.27,
+      kind: 'wood',
+      overlayColor: woodMat.color,
+      feather: 1.6,
+      skirtAtOverlayTop: true
+    });
+    addPatch({
+      id: 'cove_main_pier',
+      minX: -2.2,
+      maxX: 2.2,
+      minZ: 30.8,
+      maxZ: 52.8,
+      y: 0.34,
+      kind: 'wood',
+      overlayColor: woodMat.color,
+      feather: 2.0,
+      skirtAtOverlayTop: true
+    });
+    addPatch({
+      id: 'cove_west_wing',
+      minX: -14.5,
+      maxX: -1.9,
+      minZ: 41.75,
+      maxZ: 45.55,
+      y: 0.34,
+      kind: 'wood',
+      overlayColor: woodMat.color,
+      feather: 1.8,
+      skirtAtOverlayTop: true
+    });
+    addPatch({
+      id: 'cove_east_wing',
+      minX: 1.9,
+      maxX: 14.5,
+      minZ: 43.75,
+      maxZ: 47.55,
+      y: 0.34,
+      kind: 'wood',
+      overlayColor: woodMat.color,
+      feather: 1.8,
+      skirtAtOverlayTop: true
+    });
+  }
+
+  private registerGrassKeepoutRect(
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number
+  ): void {
+    if (maxX <= minX || maxZ <= minZ) return;
+    this.grassKeepouts.push({ minX, maxX, minZ, maxZ });
+  }
+
+  private registerGrassKeepoutCircle(x: number, z: number, radius: number): void {
+    if (radius > 0) this.grassKeepouts.push({ x, z, radius });
+  }
+
+  private isGrassKeepoutHit(x: number, z: number): boolean {
+    for (const k of this.grassKeepouts) {
+      if ('minX' in k) {
+        if (grassRectDistance(x, z, k) <= GRASS_CLEARANCE + GRASS_EPS) return true;
+      } else if (Math.hypot(x - k.x, z - k.z) <= k.radius + GRASS_CLEARANCE + GRASS_EPS) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isGrassWaterAt(x: number, z: number, y: number): boolean {
+    // Courtyard pond water plane.
+    const pondD = Math.hypot((x - POND_CENTER_X) / 4.2, (z - POND_CENTER_Z) / 3.0);
+    if (pondD < 1.18 && y <= 0.01) return true;
+    // Silverbrook River channel.
+  const riverX = getSilverbrookRiverCenterX(z);
+  if (x > 46 && x < 63 && z > -115 && z < 75 && Math.abs(x - riverX) < 4.2 && y < -0.15) return true;
+    // Saltmere Cove ocean (scoped to |x| <= 68).
+    if (Math.abs(x) <= 68 && z > 31.2 && y <= -0.13) return true;
+    // Eastern Harbor Sea east of the Dawnport waterfront.
+    if (x > 160.5 && z >= -64 && z <= 76 && y <= -0.13) return true;
+    return false;
+  }
+
+  private buildGrassKeepouts(): void {
+    // Every registered collider (buildings, props, walls, trees, rocks, ...) is
+    // a no-grass footprint; the 0.4u clearance is applied on lookup.
+    for (const c of this.worldCollision.getColliders()) {
+      if (c.kind === 'box') {
+        const cos = Math.cos(c.rotY ?? 0);
+        const sin = Math.sin(c.rotY ?? 0);
+        const hx = Math.abs(c.halfW * cos) + Math.abs(c.halfD * sin);
+        const hz = Math.abs(c.halfW * sin) + Math.abs(c.halfD * cos);
+        this.registerGrassKeepoutRect(c.cx - hx, c.cx + hx, c.cz - hz, c.cz + hz);
+      } else {
+        this.registerGrassKeepoutCircle(c.x, c.z, c.radius);
+      }
+    }
+
+    // Wooden decks, boardwalks and bridges are walkable surfaces, never grass.
+    for (const d of this.worldCollision.getWalkableDecks()) {
+      this.registerGrassKeepoutRect(d.minX, d.maxX, d.minZ, d.maxZ);
+    }
+
+    // Winding cobblestone Trade Road (cobble-colored terrain, no overlay patch).
+    for (let x = 2; x <= 84; x += 1.25) {
+      this.registerGrassKeepoutCircle(x, tradeRoadCenterZ(x), 2.25);
+    }
+
+    // Winding mossy flagstone path north from the North Gatehouse.
+    for (let z = -17.5; z >= -58; z -= 3) {
+      this.registerGrassKeepoutCircle(Math.sin((z + 16) * 0.09) * 3.0, z, 2.06);
+    }
+
+    // Dawnport compass plaza disc and road overlays (not terrain patches).
+    this.registerGrassKeepoutCircle(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z, 11.4);
+    this.registerGrassKeepoutRect(
+      100.8 - 19,
+      100.8 + 19,
+      DAWNPORT_CENTER_Z - 3.1,
+      DAWNPORT_CENTER_Z + 3.1
+    );
+    this.registerGrassKeepoutRect(
+      DAWNPORT_CENTER_X - 3,
+      DAWNPORT_CENTER_X + 3,
+      DAWNPORT_CENTER_Z - 13,
+      DAWNPORT_CENTER_Z + 13
+    );
+
+    // Cone-roof Dawnport buildings: collision boxes are smaller than the roofs.
+    this.registerGrassKeepoutRect(93.5 - 3.8, 93.5 + 3.8, -5.5 - 2.8, -5.5 + 2.8);
+    this.registerGrassKeepoutRect(93.5 - 3.85, 93.5 + 3.85, 17.5 - 2.9, 17.5 + 2.9);
+
+    // Fishing huts have rotated roof cones; use a circular footprint per hut.
+    for (const [hx, hz] of [
+      [-9.6, 22.8],
+      [-17.8, 26.8],
+      [9.4, 22.5],
+      [17.6, 26.2]
+    ]) {
+      this.registerGrassKeepoutCircle(hx, hz, 2.85);
+    }
+
+    // Keep bank/guildhall roof overhang.
+    this.registerGrassKeepoutRect(-20.5, -15.5, -13.8, -10.2);
+  }
+
   private buildInstancedGrass(): void {
-    const tuftCount = 1100;
+    const tuftCount = 1800;
     // 5-blade curved tapered grass tuft with desaturated Twilight Princess olive/sage gradient
     const positions: number[] = [];
     const colors: number[] = [];
@@ -2253,13 +2855,12 @@ export class SceneShell {
     const placeTuft = (gx: number, gz: number, scaleBias = 1.0): boolean => {
       if (placed >= tuftCount) return false;
       const y = getTerrainHeight(gx, gz);
-      const onWall =
-        (Math.abs(gz - NORTH_WALL_Z) < 1.05 && Math.abs(gx) > GATE_ARCH_HALF_W) ||
-        (Math.abs(gz - SOUTH_WALL_Z) < 1.05 && Math.abs(gx) > SOUTH_ARCH_HALF_W && Math.abs(gx) < KEEP_HALF_X) ||
-        (Math.abs(Math.abs(gx) - KEEP_HALF_X) < 0.95 && gz > NORTH_WALL_Z && gz < SOUTH_WALL_Z);
-      const onGuild = Math.hypot(gx + 15.2, gz + 9.8) < 2.8;
-      const onBeachOrSea = gz > 19.5 || isOnCoastalDock(gx, gz);
-      if (y < -0.04 || y > 1.35 || onWall || onGuild || onBeachOrSea) return false;
+      if (y < -0.08 || y > 1.35) return false;
+      // Never spawn on water, paving, plazas, wooden walkways, building
+      // footprints, or any collider/props. The 0.4u keep-out clearance is
+      // enforced by the registry built in buildGrassKeepouts().
+      if (this.isGrassWaterAt(gx, gz, y)) return false;
+      if (this.isGrassKeepoutHit(gx, gz)) return false;
       dummy.position.set(gx, y - 0.025, gz);
       dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.18);
       const sc = (0.62 + rand() * 0.72) * scaleBias;
@@ -2272,59 +2873,31 @@ export class SceneShell {
       return true;
     };
 
-    // ~400 edge tufts framing cobblestone plaza, N-S avenue, pond shoreline & wall/buttress bases
-    for (let i = 0; i < 420 && placed < 400; i++) {
-      const mode = i % 4;
-      if (mode === 0) {
-        const ang = rand() * Math.PI * 2;
-        const r = 4.65 + rand() * 1.15;
-        const gx = Math.cos(ang) * r;
-        const gz = Math.sin(ang) * r;
-        if (Math.abs(gx) < 2.2 || Math.abs(gz) < 2.2) continue;
-        placeTuft(gx, gz, 0.92);
-      } else if (mode === 1) {
-        const side = rand() > 0.5 ? 1 : -1;
-        const gx = side * (2.25 + rand() * 1.05);
-        const gz = -13.5 + rand() * 26.5;
-        if (Math.abs(gz - NORTH_WALL_Z) < 1.5 || Math.hypot(gx, gz) < 4.7) continue;
-        placeTuft(gx, gz, 0.88);
-      } else if (mode === 2) {
-        const ang = rand() * Math.PI * 2;
-        const pr = 1.06 + rand() * 0.32;
-        placeTuft(POND_CENTER_X + Math.cos(ang) * 4.2 * pr, POND_CENTER_Z + Math.sin(ang) * 3.0 * pr, 1.06);
-      } else {
-        const side = rand() > 0.5 ? 1 : -1;
-        const gx = side * (KEEP_HALF_X - 1.15 - rand() * 0.75);
-        const gz = -13.2 + rand() * 26.5;
-        if (side === 1 && Math.abs(gz) < 3.6) continue;
-        placeTuft(gx, gz, 1.04);
+    const scatterRegion = (
+      minX: number,
+      maxX: number,
+      minZ: number,
+      maxZ: number,
+      target: number,
+      scaleBias = 1.0
+    ): void => {
+      const maxAttempts = Math.max(target * 160, 1600);
+      let attempts = 0;
+      while (placed < target && attempts < maxAttempts) {
+        attempts++;
+        const gx = minX + rand() * (maxX - minX);
+        const gz = minZ + rand() * (maxZ - minZ);
+        placeTuft(gx, gz, scaleBias);
       }
-    }
+    };
 
-    // ~320 tufts across courtyard groves & meadows
-    for (let attempt = 0; attempt < 950 && placed < 720; attempt++) {
-      const gx = (rand() - 0.5) * 40;
-      const gz = (rand() - 0.5) * 28;
-      const pd = Math.hypot((gx - POND_CENTER_X) / 4.2, (gz - POND_CENTER_Z) / 3.0);
-      const onPath =
-        Math.hypot(gx, gz) < 4.8 ||
-        (Math.abs(gx) < 2.4 && gz > -16 && gz < 15) ||
-        (Math.abs(gz) < 2.4 && Math.abs(gx) < 22) ||
-        (gx > -20.2 && gx < -6.8 && gz > -13.8 && gz < -1.8) ||
-        (gx > 7.2 && gx < 19.8 && gz > -13.8 && gz < -1.8) ||
-        (gx > 7.2 && gx < 20.2 && gz > 2.2 && gz < 13.0);
-      if (pd < 1.08 || onPath) continue;
-      placeTuft(gx, gz, 1.0);
-    }
-
-    // ~380 tufts across northern Whisperwood forest floor (z ∈ [-54, -17])
-    for (let attempt = 0; attempt < 1100 && placed < tuftCount; attempt++) {
-      const gx = (rand() - 0.5) * 76;
-      const gz = -17 - rand() * 40;
-      const roadCenter = Math.sin((gz + 16) * 0.09) * 3.0;
-      if (Math.abs(gx - roadCenter) < 2.8) continue;
-      placeTuft(gx, gz, 1.08);
-    }
+    // Keep courtyard, inner meadows and the eastern approach toward Dawnport.
+    scatterRegion(-40, 42, -20, 18, 650);
+    // Northern Whisperwood forest floor (z ∈ [-58, -20]).
+    scatterRegion(-40, 42, -58, -20, 400);
+    // Dawnport expanded footprint; water, piers, roads, plazas and buildings
+    // are all rejected by the keep-out registry above.
+    scatterRegion(42, 160, -64, 76, 700);
 
     inst.count = placed;
     inst.instanceMatrix.needsUpdate = true;
@@ -2642,6 +3215,7 @@ export class SceneShell {
     const barkTex = this.textures.getRepeat('bark', 1, 2);
     const slateRoof = this.textures.getRepeat('slate', 2.4, 1.6);
     const runesTex = this.textures.getRepeat('runes', 1, 1.6);
+    const fabricTex = this.textures.getRepeat('fabric', 2, 2);
 
     const nScale = (sx: number, sy = sx) => new THREE.Vector2(sx, sy);
 
@@ -2669,7 +3243,18 @@ export class SceneShell {
       ...(masonrySide.bumpMap ? { bumpMap: masonrySide.bumpMap, bumpScale: 0.06 } : {}),
       ...(masonrySide.roughnessMap ? { roughnessMap: masonrySide.roughnessMap } : {})
     });
-    const plasterMat = new THREE.MeshStandardMaterial({ color: '#c7b699', roughness: 0.88 });
+    // Color-only references for registerKeepTerrainPatches (visible roads render via the terrain splat shader).
+    const cobbleMat = new THREE.MeshStandardMaterial({ color: '#b8a890', roughness: 0.8 });
+    const roadMat = new THREE.MeshStandardMaterial({ color: '#aa9a82', roughness: 0.82 });
+    const dirtMat = new THREE.MeshStandardMaterial({ color: '#9c8669', roughness: 0.96, metalness: 0 });
+    const plasterMat = new THREE.MeshStandardMaterial({
+      color: '#c7b699',
+      roughness: 0.88,
+      ...(fabricTex.map ? { map: fabricTex.map } : {}),
+      ...(fabricTex.normalMap ? { normalMap: fabricTex.normalMap, normalScale: nScale(0.6) } : {}),
+      ...(fabricTex.bumpMap ? { bumpMap: fabricTex.bumpMap, bumpScale: 0.04 } : {}),
+      ...(fabricTex.roughnessMap ? { roughnessMap: fabricTex.roughnessMap } : {})
+    });
     const woodMat = new THREE.MeshStandardMaterial({
       color: '#69462a',
       roughness: 0.82,
@@ -2791,6 +3376,19 @@ export class SceneShell {
     // 1. Sculpted Organic Splat-Blended Terrain (no harsh rectangular/cylindrical road overlay boxes!)
     this.groundMesh = this.buildSculptedTerrain();
     this.scene.add(this.groundMesh);
+
+    this.terrainEdges = new TerrainEdgeBlender({
+      featherWidth: 1.9,
+      noiseAmount: 1.15,
+      noiseScale: 0.3,
+      splatStrength: 0.62,
+      splatFalloff: 1.85,
+      surfaceFilter: (_x, _z, y) => y > -0.08,
+      // SceneShell.buildInstancedGrass performs the grass scatter with full
+      // paved/building keep-out filtering. The edge blender's border scatter
+      // would place tufts as close as 0.2u from paved surfaces, so it is disabled.
+      scatter: false
+    });
 
     // Central Octagonal Tiered Stone Fountain & Glowing Arcane Lodestone (`(0, 0)`)
     const fountainGroup = new THREE.Group();
@@ -3016,9 +3614,9 @@ export class SceneShell {
       this.worldCollision.addCircle(lx, lz, 0.28, 'lantern_post');
     }
 
-    // 3. Half-Timbered Oakhaven Bank & Guildhall (Northwest Market Square)
-    const ghX = -15.2;
-    const ghZ = -9.8;
+    // 3. Half-Timbered Oakhaven Bank & Guildhall (East Courtyard Edge)
+    const ghX = -18.0;
+    const ghZ = -12.0;
     const guildGroup = new THREE.Group();
     guildGroup.position.set(ghX, getTerrainHeight(ghX, ghZ), ghZ);
     this.addFoundationAoSkirt(ghX + 0.35, ghZ + 0.15, 6.2, 4.9, getTerrainHeight(ghX, ghZ), 0, 0.52);
@@ -3114,10 +3712,35 @@ export class SceneShell {
     vaultBox.position.set(-1.3, 0.28, 1.85);
     const vaultTrim = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.56), goldMat);
     vaultTrim.position.set(-1.3, 0.58, 1.85);
-    guildGroup.add(awningRoof, awnPost1, awnPost2, tellerCounter, tellerBrass, vaultBox, vaultTrim);
+    // Gold coin emblem mounted above the bank teller booth (world-space bank signage)
+    const bankY = getTerrainHeight(ghX, ghZ);
+    const coinEmblem = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 16), goldMat));
+    coinEmblem.position.set(ghX + 2.9, bankY + 1.9, ghZ + 1.05);
+    guildGroup.add(awningRoof, awnPost1, awnPost2, tellerCounter, tellerBrass, vaultBox, vaultTrim, coinEmblem);
     this.scene.add(guildGroup);
     this.worldCollision.addBox(ghX, ghZ, 2.35, 1.65, 'building', 0, 'guildhall_bank');
     this.worldCollision.addBox(ghX + 2.9, ghZ + 1.05, 0.95, 0.48, 'bank_counter', 0, 'bank_teller');
+    this.registerInteractive(tellerCounter, { type: 'bank', id: 'oakhaven_bank', name: 'Bank Booth' });
+    this.addContactShadow(() => ghX + 2.9, () => ghZ + 1.05, 0.6);
+
+    // Warm lantern light above the Oakhaven bank booth (diegetic signage, not a shader change)
+    const bankLight = new THREE.PointLight('#fde047', 3.4, 13);
+    bankLight.position.set(ghX + 2.9, bankY + 2.55, ghZ + 1.05);
+    this.scene.add(bankLight);
+    this.addGlowHalo(new THREE.Vector3(ghX + 2.9, bankY + 2.55, ghZ + 1.05), '#fde047', 1.7, 4.2);
+
+    // Weathered stone plaque — Sealed Reliquary rumor (Oakhaven Keep, east courtyard edge)
+    const plaqueY = getTerrainHeight(20.0, 0.0);
+    const plaqueGroup = new THREE.Group();
+    plaqueGroup.position.set(20.0, plaqueY, 0.0);
+    const plaquePost = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.6, 0.14), stoneMat));
+    plaquePost.position.y = 0.3;
+    const plaqueFace = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 0.08), stoneMat));
+    plaqueFace.position.set(0.62, 0.75, 0);
+    plaqueGroup.add(plaquePost, plaqueFace);
+    this.scene.add(plaqueGroup);
+    this.worldCollision.addBox(20.0, 0.0, 0.9, 0.9, 'prop', 0, 'oakhaven_plaque');
+    this.registerInteractive(plaqueGroup, { type: 'inspect', id: 'oakhaven_plaque', name: 'Weathered Stone Plaque' });
 
     // Artisan Crafting Workbench (`craft_arrow_shafts`) — NW Market Square
     const wbX = -8.8;
@@ -3565,19 +4188,15 @@ export class SceneShell {
     }
 
     // 6. Quarry Mining Outcrops (sculpted noise-displaced boulders + crystalline ore veins)
-    const makeOreRock = (x: number, z: number, color: string, nodeId: string, name: string) => {
+    const makeOreRock = (x: number, z: number, type: OreVeinType, name: string) => {
+      const def = getOreVeinDef(type);
       const rockGroup = new THREE.Group();
       rockGroup.position.set(x, getTerrainHeight(x, z), z);
       this.boulderAnchorPositions.push([x, z, 1.15]);
       const baseRock = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(0.95, 2, x * 1.3 + z), stoneMat));
       baseRock.position.y = 0.54;
       baseRock.scale.set(1.22, 0.85, 1.08);
-      const oreMat = new THREE.MeshStandardMaterial({
-        color,
-        roughness: 0.28,
-        metalness: 0.74,
-        flatShading: false
-      });
+      const oreMat = createOreVeinMaterial(type);
       applyTwilightShader(oreMat, { rimStrength: 0.55, shadowStrength: 0.3 });
       const v1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 1), oreMat);
       v1.position.set(0.26, 0.86, 0.24);
@@ -3588,14 +4207,16 @@ export class SceneShell {
       rockGroup.add(baseRock, v1, v2, v3);
       rockGroup.scale.setScalar(1.06);
       this.scene.add(rockGroup);
-      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', nodeId);
-      this.registerInteractive(rockGroup, { type: 'gathering', id: nodeId, name });
+      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', def.nodeId);
+      this.registerInteractive(rockGroup, { type: 'gathering', id: def.nodeId, name });
     };
     // Generously spaced starter Mining Outcrop along east side of Smithy Plaza (SE district)
-    makeOreRock(16.2, 4.4, '#f59e0b', 'copper_rock', 'Copper Vein');
-    makeOreRock(18.2, 6.8, '#e2e8f0', 'tin_rock', 'Tin Vein');
-    makeOreRock(16.2, 9.6, '#38bdf8', 'iron_rock', 'Iron Vein');
-    makeOreRock(18.2, 11.8, '#334155', 'coal_rock', 'Coal Seam');
+    makeOreRock(16.2, 4.4, 'copper', 'Copper Vein');
+    makeOreRock(18.2, 6.8, 'tin', 'Tin Vein');
+    // Oakhaven Keep is a starter area: no Iron or Coal veins here. The
+    // ecosystem populator places the starter Copper/Tin pair at the deeper
+    // alcove positions; all Iron/Coal lives in the Ironcrag Ridge rocky
+    // quarry strictly outside Dawnport.
 
     // 7. Blacksmith Forge Pavilion (`smelt_bronze_bar`) + Torin's Armory Rack (`torins_armory`)
     const smithX = 11.6;
@@ -3683,12 +4304,14 @@ export class SceneShell {
       crate.position.set(x, getTerrainHeight(x, z) + 0.31 * s, z);
       crate.rotation.y = rot;
       this.scene.add(crate);
+      this.addContactShadow(() => x, () => z, 0.4 * s);
       this.worldCollision.addCircle(x, z, 0.44 * s, 'crate');
     };
     const addBarrel = (x: number, z: number) => {
       const barrel = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.72, 8), woodMat));
       barrel.position.set(x, getTerrainHeight(x, z) + 0.34, z);
       this.scene.add(barrel);
+      this.addContactShadow(() => x, () => z, 0.32);
       this.worldCollision.addCircle(x, z, 0.32, 'barrel');
     };
     // Coal bins, crates & barrels around SE Smithy Plaza
@@ -3988,11 +4611,12 @@ export class SceneShell {
       }
       sg.add(counter, makeHitBox(2.6, 2.3, 1.6, 1.15));
       this.scene.add(sg);
+      this.addContactShadow(() => x, () => z, 1.1);
       this.worldCollision.addBox(x, z, 1.25, 0.65, 'market_stall', rotY, colId);
       return sg;
     };
 
-    const stallGroup = buildMarketStall(-11.4, -10.8, 0.0, clothRed, 'oakhaven_general');
+    const stallGroup = buildMarketStall(-12.0, -8.0, 0.0, clothRed, 'oakhaven_general');
     addCrate(-9.6, -10.9, 0.85, 0.35);
     addBarrel(-9.6, -10.1);
     this.registerInteractive(stallGroup, {
@@ -4001,8 +4625,8 @@ export class SceneShell {
       name: 'Oakhaven General Supply'
     });
     // Additional decorative market stalls framing NW square (Provisions & Rune/Potion)
-    buildMarketStall(-15.6, -4.4, Math.PI * 0.5, clothGreen, 'market_bakery');
-    buildMarketStall(-7.8, -11.4, -0.25, clothBlue, 'market_potions');
+    buildMarketStall(-16.0, -8.0, Math.PI * 0.5, clothGreen, 'market_bakery');
+    buildMarketStall(-8.0, -8.0, -0.25, clothBlue, 'market_potions');
 
     // 11. All 6 Articulated NPCs with Quest Markers (spaced cleanly in their home districts)
     const npcSpecs: Array<{
@@ -4026,6 +4650,7 @@ export class SceneShell {
       const rig = createArticulatedNpc(spec, this.textures);
       rig.root.position.set(spec.x, getTerrainHeight(spec.x, spec.z), spec.z);
       this.scene.add(rig.root);
+      this.addContactShadow(() => rig.root.position.x, () => rig.root.position.z, 0.5);
       this.npcRigs.push(rig);
       this.registerInteractive(rig.root, { type: 'npc', id: spec.id, name: spec.name });
 
@@ -4109,6 +4734,11 @@ export class SceneShell {
     this.playerGroup.position.set(px, getTerrainHeight(px, pz), pz);
     this.playerGroup.rotation.y = Math.PI;
     this.scene.add(this.playerGroup);
+    this.addContactShadow(
+      () => this.playerGroup.position.x,
+      () => this.playerGroup.position.z,
+      0.55
+    );
 
     // 14. Grand South Gatehouse & Enriched Saltmere Cove (South Zone, z ∈ [+16, +62])
     // South Curtain Walls connecting corner watchtowers to twin-turret South Gatehouse (|x| <= 3.2)
@@ -4622,20 +5252,18 @@ export class SceneShell {
       this.addGlowHalo(new THREE.Vector3(cx, cy + 1.4, cz), hex, 2.3, cx + cz);
     }
 
-    // 12+ Ironcrag Ridge mining rock outcrops (ALL with matching visual-radius colliders)
-    const makeNorthOreNode = (x: number, z: number, nodeId: string, name: string, veinHex: string) => {
+    // 12+ Ironcrag Ridge mining rock outcrops (Copper/Tin only). Iron/Coal are
+    // exclusively in the Ironcrag Ridge rocky quarry outside Dawnport.
+    const makeNorthOreNode = (x: number, z: number, type: OreVeinType, name: string) => {
+      const def = getOreVeinDef(type);
       const node = new THREE.Group();
       node.position.set(x, getTerrainHeight(x, z), z);
       this.boulderAnchorPositions.push([x, z, 1.18]);
       const body = castShadowMesh(new THREE.Mesh(this.createSculptedRockGeo(0.95, 2, x * 1.3 + z), darkStoneMat));
       body.scale.set(1.2, 0.85, 1.05);
       body.position.y = 0.48;
-      const veinMat = new THREE.MeshStandardMaterial({
-        color: veinHex,
-        roughness: 0.32,
-        metalness: 0.65
-      });
-      applyTwilightShader(veinMat, { rimStrength: 0.52, shadowStrength: 0.32 });
+      const veinMat = createOreVeinMaterial(type);
+      applyTwilightShader(veinMat, { rimStrength: 0.55, shadowStrength: 0.3 });
       for (const [vx, vy, vz] of [
         [-0.35, 0.68, 0.42],
         [0.42, 0.56, 0.25],
@@ -4647,21 +5275,21 @@ export class SceneShell {
       }
       node.add(body, makeHitBox(2.2, 1.6, 2.2, 0.75));
       this.scene.add(node);
-      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', nodeId);
-      this.registerInteractive(node, { type: 'gathering', id: nodeId, name });
+      this.worldCollision.addCircle(x, z, 1.18, 'ore_rock', def.nodeId);
+      this.registerInteractive(node, { type: 'gathering', id: def.nodeId, name });
     };
-    makeNorthOreNode(14.5, -36.0, 'iron_rock', 'Ironcrag Iron Vein', '#a8a29e');
-    makeNorthOreNode(18.0, -43.5, 'coal_rock', 'Ironcrag Coal Seam', '#27272a');
-    makeNorthOreNode(-15.5, -49.0, 'mithril_rock', 'Mithril Outcrop', '#3b82f6');
-    makeNorthOreNode(15.5, -53.0, 'adamantite_rock', 'Adamantite Ridge', '#22c55e');
-    makeNorthOreNode(-10.8, -50.2, 'coal_rock', 'Deep Coal Seam', '#27272a');
-    makeNorthOreNode(-18.2, -41.0, 'iron_rock', 'Whisperwood Iron Vein', '#a8a29e');
-    makeNorthOreNode(12.2, -56.2, 'mithril_rock', 'High Ridge Mithril', '#3b82f6');
-    makeNorthOreNode(-8.2, -56.8, 'gold_rock', 'Gilded Vein', '#f59e0b');
-    makeNorthOreNode(10.8, -33.2, 'silver_rock', 'Silver Outcrop', '#e2e8f0');
-    makeNorthOreNode(-17.8, -32.2, 'silver_rock', 'Twilight Silver Vein', '#e2e8f0');
-    makeNorthOreNode(18.6, -49.8, 'gold_rock', 'Crag Gold Vein', '#f59e0b');
-    makeNorthOreNode(-12.4, -56.0, 'adamantite_rock', 'North Adamantite Vein', '#22c55e');
+    makeNorthOreNode(14.5, -36.0, 'copper', 'Copper Vein');
+    makeNorthOreNode(18.0, -43.5, 'tin', 'Tin Vein');
+    makeNorthOreNode(-15.5, -49.0, 'copper', 'Copper Vein');
+    makeNorthOreNode(15.5, -53.0, 'tin', 'Tin Vein');
+    makeNorthOreNode(-10.8, -50.2, 'copper', 'Copper Vein');
+    makeNorthOreNode(-18.2, -41.0, 'tin', 'Tin Vein');
+    makeNorthOreNode(12.2, -56.2, 'tin', 'Tin Vein');
+    makeNorthOreNode(-8.2, -56.8, 'copper', 'Copper Vein');
+    makeNorthOreNode(10.8, -33.2, 'tin', 'Tin Vein');
+    makeNorthOreNode(-17.8, -32.2, 'copper', 'Copper Vein');
+    makeNorthOreNode(18.6, -49.8, 'tin', 'Tin Vein');
+    makeNorthOreNode(-12.4, -56.0, 'copper', 'Copper Vein');
 
     // Ambient rugged crag boulders flanking Ironcrag Ridge (with colliders)
     for (const [bx, bz, bs] of [
@@ -4677,6 +5305,17 @@ export class SceneShell {
 
     // 15b. Distant Second Town (Dawnport Harbor) & Scenic Silverbrook Valley Wilderness
     this.buildEastWildernessAndDawnport(stoneMat, darkStoneMat, woodMat, plasterMat, roofSlateMat);
+
+    // Soften every Keep/wilderness overlay edge (roads, pads, dirt path, boardwalks)
+    // and all Dawnport patches registered by buildDawnportExpansion. One merged
+    // transparent feather mesh; grass scatter is handled separately with filtering.
+    this.registerKeepTerrainPatches(cobbleMat, roadMat, woodMat, dirtMat);
+    this.terrainEdges.finalize(this.scene, {
+      geometry: this.groundMesh.geometry,
+      sampleColor: (x, z, out) => this.sampleGroundColor(x, z, out),
+    getHeight: getTerrainHeight
+    });
+    this.buildGrassKeepouts();
 
     // 16. Persistent Direct-World Roaming Monsters
     this.buildRoamingMonsters();
@@ -4878,8 +5517,10 @@ export class SceneShell {
     addEastTree(39.5, -15.5, 'magic_tree', 'Magic Tree', 'magic');
     addEastTree(72.0, -2.5, 'magic_tree', 'Magic Tree', 'magic');
 
-    // 5. Silverbrook Valley Mining Outcrops (Iron, Silver, Coal, Gold, Mithril)
-    const addEastRock = (x: number, z: number, nodeId: string, label: string, veinColor: string) => {
+    // 5. Silverbrook Valley Mining Outcrops (Copper/Tin only). Iron/Coal are
+    // exclusively in the Ironcrag Ridge rocky quarry outside Dawnport.
+    const addEastRock = (x: number, z: number, type: OreVeinType, label: string) => {
+      const def = getOreVeinDef(type);
       const y = getTerrainHeight(x, z);
       const grp = new THREE.Group();
       grp.position.set(x, y, z);
@@ -4887,21 +5528,21 @@ export class SceneShell {
       const boulder = castShadowMesh(new THREE.Mesh(new THREE.DodecahedronGeometry(0.88, 1), darkStoneMat));
       boulder.scale.set(1.15, 0.78, 1.0);
       boulder.position.y = 0.52;
-      const veinMat = new THREE.MeshStandardMaterial({ color: veinColor, roughness: 0.35, metalness: 0.55 });
-      applyTwilightShader(veinMat, { rimStrength: 0.52, shadowStrength: 0.34 });
+      const veinMat = createOreVeinMaterial(type);
+      applyTwilightShader(veinMat, { rimStrength: 0.55, shadowStrength: 0.3 });
       const vein = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), veinMat);
       vein.position.set(0.32, 0.68, 0.45);
       grp.add(boulder, vein);
       this.scene.add(grp);
-      this.worldCollision.addCircle(x, z, 0.92, 'ore', nodeId);
-      this.registerInteractive(grp, { type: 'gathering', id: nodeId, name: label });
+      this.worldCollision.addCircle(x, z, 0.92, 'ore', def.nodeId);
+      this.registerInteractive(grp, { type: 'gathering', id: def.nodeId, name: label });
     };
 
-    addEastRock(35.0, -9.2, 'iron_rock', 'Valley Iron Vein', '#9ca3af');
-    addEastRock(41.8, 13.5, 'silver_rock', 'Silverbrook Silver Vein', '#e2e8f0');
-    addEastRock(62.8, 11.2, 'coal_rock', 'Eastbank Coal Seam', '#1f2937');
-    addEastRock(75.5, 11.0, 'gold_rock', 'Dawnport Gold Vein', '#f59e0b');
-    addEastRock(68.2, -16.8, 'mithril_rock', 'Silverbrook Mithril Vein', '#3b82f6');
+    addEastRock(35.0, -9.2, 'copper', 'Copper Vein');
+    addEastRock(41.8, 13.5, 'tin', 'Tin Vein');
+    addEastRock(62.8, 11.2, 'tin', 'Tin Vein');
+    addEastRock(75.5, 11.0, 'copper', 'Copper Vein');
+    addEastRock(68.2, -16.8, 'copper', 'Copper Vein');
 
     // Mossy Wayfarer Ruins in Silverbrook Valley
     for (const [rx, rz] of [
@@ -4918,7 +5559,27 @@ export class SceneShell {
       this.worldCollision.addCircle(rx, rz, 0.8, 'prop', `wayfarer_ruin_${rx}`);
     }
 
-    // 6. Dawnport Harbor Town (center = (102, 6), spanning x in [82, 136], z in [-18, +32])
+    // Sealed Reliquary — hidden ward chest along the Silverbrook Trade Road between towns
+    const reliquaryY = getTerrainHeight(66.0, -2.0);
+    const reliquaryChest = new THREE.Group();
+    reliquaryChest.position.set(66.0, reliquaryY, -2.0);
+    const relicBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 1.0), darkStoneMat));
+    relicBase.position.y = 0.45;
+    const relicLid = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 1.1), darkMetalMat));
+    relicLid.position.y = 0.95;
+    const relicTrim = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.08, 1.15), stoneMat));
+    relicTrim.position.y = 1.08;
+    const relicSeal = castShadowMesh(
+      new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 16), new THREE.MeshStandardMaterial({ color: '#7c2d12', metalness: 0.8, roughness: 0.2 }))
+    );
+    relicSeal.position.set(0, 1.18, 0);
+    reliquaryChest.add(relicBase, relicLid, relicTrim, relicSeal);
+    this.scene.add(reliquaryChest);
+    this.worldCollision.addBox(66.0, -2.0, 0.9, 0.9, 'station', 0, 'sealed_reliquary');
+    this.registerInteractive(reliquaryChest, { type: 'inspect', id: 'sealed_reliquary', name: 'Sealed Reliquary' });
+
+    // 6. Dawnport Harbor Town (center = (102, 6); core town x in [82, 136], z in [-18, +32],
+    //    with the 2x expansion builder extending the footprint to x [44, 160], z [-64, 76])
     const townY = getTerrainHeight(DAWNPORT_CENTER_X, DAWNPORT_CENTER_Z);
 
     // West Stone & Timber Town Archway at x = 82, z = 6
@@ -5120,6 +5781,7 @@ export class SceneShell {
       canopy.position.y = 2.6;
       grp.add(counter, canopy);
       this.scene.add(grp);
+      this.addContactShadow(() => x, () => z, 1.1);
       this.worldCollision.addBox(x, z, 1.5, 0.85, 'prop', 0, shopId);
       this.registerInteractive(grp, { type: 'shop', id: shopId, name });
     };
@@ -5127,10 +5789,48 @@ export class SceneShell {
     addMarketStall(108.5, 15.8, 'dawnport_chandlery', 'Dawnport Harbor Chandlery', '#235a70');
     addMarketStall(114.2, 15.8, 'dawnport_armory', 'Dawnport Black-Iron Armory', '#353844');
 
-    // 7. Eastern Harbor Sea & Wooden Harbor Docks (x in [119, 135])
+    // Dawnport Bank Chest (town center, beside the fountain & market stalls)
+    const bankChest = new THREE.Group();
+    bankChest.position.set(102.0, townY, 12.0);
+    const chestBase = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 1.0), darkStoneMat));
+    chestBase.position.y = 0.45;
+    const chestLid = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 1.1), darkMetalMat));
+    chestLid.position.y = 0.95;
+    const chestTrim = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.08, 1.15), stoneMat));
+    chestTrim.position.y = 1.08;
+    // Gold chest emblem on top of the bank chest (world-space bank signage)
+    const bankGoldMat = new THREE.MeshStandardMaterial({ color: '#e5b84c', metalness: 0.74, roughness: 0.32 });
+    const chestEmblem = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.05, 16), bankGoldMat));
+    chestEmblem.position.set(0, 1.18, 0);
+    bankChest.add(chestBase, chestLid, chestTrim, chestEmblem);
+    this.scene.add(bankChest);
+    this.addContactShadow(() => 102.0, () => 12.0, 0.6);
+    this.worldCollision.addBox(102.0, 12.0, 0.9, 0.9, 'station', 0, 'dawnport_bank');
+    this.registerInteractive(bankChest, { type: 'bank', id: 'dawnport_bank', name: 'Bank Chest' });
+
+    // Warm lantern light above the Dawnport bank chest (diegetic signage, not a shader change)
+    const chestLight = new THREE.PointLight('#fde047', 3.2, 12);
+    chestLight.position.set(102.0, townY + 2.55, 12.0);
+    this.scene.add(chestLight);
+    this.addGlowHalo(new THREE.Vector3(102.0, townY + 2.55, 12.0), '#fde047', 1.6, 5.0);
+
+    // Dusty ledger — Sealed Reliquary clue (Dawnport Harbor, beside the fountain)
+    const ledgerGroup = new THREE.Group();
+    ledgerGroup.position.set(105.0, townY, 9.0);
+    const ledgerStand = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.5, 0.1), railWoodMat));
+    ledgerStand.position.y = 0.35;
+    const ledgerBook = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.5), darkStoneMat));
+    ledgerBook.position.set(0.12, 0.7, 0);
+    ledgerGroup.add(ledgerStand, ledgerBook);
+    this.scene.add(ledgerGroup);
+    this.worldCollision.addBox(105.0, 9.0, 0.7, 0.5, 'prop', 0, 'dawnport_ledger');
+    this.registerInteractive(ledgerGroup, { type: 'inspect', id: 'dawnport_ledger', name: 'Dusty Ledger' });
+
+    // 7. Eastern Harbor Sea & Wooden Harbor Docks (2x waterfront: water starts at x = 160.5;
+    //    the pier deck x in [150, 169], z in [0, 12] is registered by the expansion builder).
     this.eastHarborWaterMesh = createWaterMesh({
       width: 96,
-      depth: 74,
+      depth: 160,
       segments: 36,
       deepColor: '#0e2842',
       shallowColor: '#1f536e',
@@ -5143,93 +5843,9 @@ export class SceneShell {
       normalMap: this.textures.getWaterNormal(1, 1),
       isOcean: true
     });
-    this.eastHarborWaterMesh.position.set(167.0, OCEAN_WATER_Y, 6.0);
+    // Start the water plane at the new shoreline (x = 160.5); width 96 centers it at 208.5.
+    this.eastHarborWaterMesh.position.set(208.5, OCEAN_WATER_Y, 6.0);
     this.scene.add(this.eastHarborWaterMesh);
-
-    const makeHarborDock = (
-      id: string,
-      minX: number,
-      maxX: number,
-      minZ: number,
-      maxZ: number,
-      withTipRail: boolean
-    ) => {
-      const cx = (minX + maxX) * 0.5;
-      const cz = (minZ + maxZ) * 0.5;
-      const w = maxX - minX;
-      const d = maxZ - minZ;
-      const deckY = 0.24;
-
-      const planks = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.22, d), deckWoodMat));
-      planks.position.set(cx, deckY - 0.11, cz);
-      this.scene.add(planks);
-
-      // Underwater support pilings
-      for (let px = minX + 1.0; px <= maxX - 0.5; px += 3.5) {
-        for (const pz of [minZ + 0.35, maxZ - 0.35]) {
-          const piling = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 1.8, 7), railWoodMat));
-          piling.position.set(px, deckY - 0.9, pz);
-          this.scene.add(piling);
-        }
-      }
-
-      // North & South railings with vertical posts connecting cleanly down to the deck
-      for (const side of [-1, 1]) {
-        const rz = side < 0 ? minZ + 0.12 : maxZ - 0.12;
-        const rail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, 0.15), railWoodMat));
-        rail.position.set(cx, deckY + 0.82, rz);
-        const midRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.12), railWoodMat));
-        midRail.position.set(cx, deckY + 0.44, rz);
-        this.scene.add(rail, midRail);
-
-        for (let px = minX + 0.25; px <= maxX - 0.15; px += 2.2) {
-          const post = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.94, 0.15), railWoodMat));
-          post.position.set(px, deckY + 0.42, rz);
-          this.scene.add(post);
-        }
-
-        this.worldCollision.addBox(cx, rz, w * 0.5, 0.18, 'dock_rail', 0, `${id}_rail_${side < 0 ? 'n' : 's'}`);
-      }
-      if (withTipRail) {
-        const tx = maxX - 0.12;
-        const tipRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, d), railWoodMat));
-        tipRail.position.set(tx, deckY + 0.82, cz);
-        const tipMidRail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, d), railWoodMat));
-        tipMidRail.position.set(tx, deckY + 0.44, cz);
-        this.scene.add(tipRail, tipMidRail);
-
-        for (let pz = minZ + 0.2; pz <= maxZ - 0.15; pz += 1.9) {
-          const tPost = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.94, 0.15), railWoodMat));
-          tPost.position.set(tx, deckY + 0.42, pz);
-          this.scene.add(tPost);
-        }
-
-        this.worldCollision.addBox(tx, cz, 0.18, d * 0.5, 'dock_rail', 0, `${id}_tip_rail`);
-      }
-
-      this.worldCollision.addWalkableDeck({
-        id,
-        minX,
-        maxX,
-        minZ,
-        maxZ,
-        deckY,
-        entryZones: [{ minX: minX - 1.2, maxX: minX + 1.0, minZ: minZ + 0.3, maxZ: maxZ - 0.3 }]
-      });
-    };
-
-    makeHarborDock('dawnport_main_dock', 119.0, 135.0, 2.6, 9.4, true);
-    makeHarborDock('dawnport_north_dock', 121.0, 133.0, -5.8, -1.8, true);
-    makeHarborDock('dawnport_south_dock', 121.0, 133.0, 13.8, 17.8, true);
-
-    // Moored Merchant Ship hull off main harbor pier
-    const hull = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 12.2), railWoodMat));
-    hull.position.set(139.2, 0.65, 6.0);
-    const mast = castShadowMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 11.5, 8), timberMat));
-    mast.position.set(139.2, 6.4, 6.0);
-    const sail = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(0.18, 5.8, 6.2), plasterMat));
-    sail.position.set(139.0, 7.2, 6.0);
-    this.scene.add(hull, mast, sail);
 
     // Harbor Fishing Spots
     const addFishingMarker = (x: number, z: number, nodeId: string, name: string) => {
@@ -5242,10 +5858,10 @@ export class SceneShell {
       this.scene.add(marker);
       this.registerInteractive(marker, { type: 'gathering', id: nodeId, name });
     };
-    addFishingMarker(126.5, 1.4, 'shrimp_spot', 'Harbor Shrimp Shallows');
-    addFishingMarker(129.0, 10.6, 'trout_spot', 'Harbor Trout Run');
-    addFishingMarker(134.5, -3.8, 'salmon_spot', 'Dawnport Salmon Shoal');
-    addFishingMarker(134.5, 15.8, 'lobster_spot', 'Dawnport Lobster Pots');
+    addFishingMarker(165.0, -30.0, 'shrimp_spot', 'Harbor Shrimp Shallows');
+    addFishingMarker(165.0, 30.0, 'trout_spot', 'Harbor Trout Run');
+    addFishingMarker(165.0, -50.0, 'salmon_spot', 'Dawnport Salmon Shoal');
+    addFishingMarker(165.0, 50.0, 'lobster_spot', 'Dawnport Lobster Pots');
 
     // 8. 3 New Dawnport NPCs (Harbormaster Selene, Innkeeper Bram, Master Artisan Corin)
     const dawnportNpcSpecs: Array<{
@@ -5265,6 +5881,7 @@ export class SceneShell {
       const rig = createArticulatedNpc(spec, this.textures);
       rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
       this.scene.add(rig.root);
+      this.addContactShadow(() => rig.root.position.x, () => rig.root.position.z, 0.5);
       this.npcRigs.push(rig);
       this.registerInteractive(rig.root, { type: 'npc', id: spec.id, name: spec.name });
 
@@ -5282,6 +5899,94 @@ export class SceneShell {
         this.questMarkers.push({ questId: spec.questId, marker, mat: markerMat, baseY: 2.28 });
       }
     }
+
+    // 9. Dawnport Expansion — multi-district harbor city (src/world/dawnportExpansion.ts).
+    // SceneShell stays lean: all district geometry, streets, walls, docks and collision
+    // registration live in the dedicated module.
+    const contactShadows = (x: number, z: number, scale: number): THREE.Mesh | null =>
+      this.addContactShadow(() => x, () => z, scale);
+    buildDawnportExpansion({
+      scene: this.scene,
+      worldCollision: this.worldCollision,
+      textures: this.textures,
+      castShadowMesh,
+      registerInteractive: (object: THREE.Object3D, interaction: SceneInteraction) =>
+        this.registerInteractive(object, interaction),
+      addGlowHalo: (pos: THREE.Vector3, colorHex: string, baseScale?: number, phase?: number) =>
+        this.addGlowHalo(pos, colorHex, baseScale, phase),
+      addContactShadow: contactShadows,
+      getTerrainHeight,
+      terrainEdges: this.terrainEdges,
+      registerGrassKeepout: (keepout) => {
+        this.grassKeepouts.push(keepout);
+      },
+      materials: {
+        stone: stoneMat,
+        darkStone: darkStoneMat,
+        timber: timberMat,
+        plaster: plasterMat,
+        roof: roofMat,
+        deckWood: deckWoodMat,
+        railWood: railWoodMat,
+        darkMetal: darkMetalMat,
+        lanternGlow: lanternGlowMat
+      },
+      townY,
+      spawnAmbientNpc: (spec) => {
+        const rig = createArticulatedNpc(spec, this.textures);
+        rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
+        this.scene.add(rig.root);
+        this.npcRigs.push(rig);
+        this.ambientNpcs.push({
+          id: spec.id,
+          rig,
+          homeX: spec.x,
+          homeZ: spec.z,
+          curX: spec.x,
+          curZ: spec.z,
+          speed: spec.speed,
+          radius: spec.radius,
+          phase: spec.phase,
+          navPath: null,
+          navPathIdx: 0
+        });
+      }
+    });
+
+    // Unified NavGrid: instantiate before the Phase 2 ecosystem clusters so
+    // the single final bake includes every ore/tree/boulder collider they add.
+    this.navGrid = new NavGrid({
+      minX: WORLD_MIN_X,
+      maxX: WORLD_MAX_X,
+      minZ: WORLD_MIN_Z,
+      maxZ: WORLD_MAX_Z,
+      cellSize: 0.5,
+      colliderClearance: 0.65,
+      worldCollision: this.worldCollision
+    });
+
+    // Phase 2 — grouped skilling groves & mining quarries. The starter zone
+    // keeps Oakhaven Keep to Copper/Tin only; the Dawnport crag is Copper/Tin
+    // only, and the Iron/Coal rocky quarry sits in Ironcrag Ridge strictly
+    // outside Dawnport. All veins use AABB colliders, distinct ore materials,
+    // gathering interactions and contact shadows.
+    buildEcosystemClusters({
+      scene: this.scene,
+      worldCollision: this.worldCollision,
+      textures: this.textures,
+      castShadowMesh,
+      registerInteractive: (object: THREE.Object3D, interaction: SceneInteraction) =>
+        this.registerInteractive(object, interaction),
+      addContactShadow: (x: number, z: number, scale: number) =>
+        this.addContactShadow(() => x, () => z, scale),
+      getTerrainHeight,
+      windTimeUniform: this.windTimeUniform
+    });
+
+    // Explicitly rebake the unified NavGrid after cluster registration so the
+    // A*/wander navigation data covers the new groves and quarry (bake is
+    // idempotent and safe to call after the full world collision is known).
+    rebakeNavigationGrid(this.navGrid);
   }
 
   private buildRoamingMonsters(): void {
@@ -5292,6 +5997,20 @@ export class SceneShell {
       const y = getTerrainHeight(spawn.x, spawn.z);
       rig.root.position.set(spawn.x, y, spawn.z);
       this.scene.add(rig.root);
+      const enemyScale =
+        spawn.enemyId === 'adamant_golem'
+          ? 0.75
+          : spawn.enemyId === 'meadow_cow'
+            ? 0.55
+            : spawn.enemyId === 'chicken' || spawn.enemyId === 'field_rat' || spawn.enemyId === 'coastal_crab'
+              ? 0.35
+              : 0.5;
+      this.addContactShadow(
+        () => rig.root.position.x,
+        () => rig.root.position.z,
+        enemyScale,
+        () => rig.root.visible
+      );
 
       const inst: WorldMonsterInstance = {
         spawnId: spawn.spawnId,
@@ -5302,7 +6021,7 @@ export class SceneShell {
         homeX: spawn.x,
         homeZ: spawn.z,
         radius: spawn.radius,
-        speed: spawn.speed,
+        speed: monsterSpeedFor(spawn.enemyId, spawn.speed),
         phase: spawn.phase,
         movePhase: 0,
         attackPulse: 0,
@@ -5310,7 +6029,17 @@ export class SceneShell {
         curX: spawn.x,
         curZ: spawn.z,
         aiState: 'idle',
-        leashRadius: 10.0
+        leashRadius: 10.0,
+        navPath: null,
+        navPathIdx: 0,
+        navRepath: 0,
+        idleSettleTimer: 0,
+        respawnTimer: -1,
+        lastX: spawn.x,
+        lastZ: spawn.z,
+        // First life: instance id is the stable spawn id, generation 0.
+        spawnGeneration: 0,
+        instanceId: spawn.spawnId
       };
       this.monsters.push(inst);
       this.monsterMap.set(spawn.spawnId, inst);
@@ -5321,120 +6050,6 @@ export class SceneShell {
         name: `${def.name} (Lv-${def.combatLevel})`
       });
     }
-  }
-
-  private buildParticles(): void {
-    const pyreflyCount = 64;
-    const pPositions = new Float32Array(pyreflyCount * 3);
-    const pColors = new Float32Array(pyreflyCount * 3);
-    this.pyreflyBasePos = new Float32Array(pyreflyCount * 3);
-    this.pyreflyPhases = new Float32Array(pyreflyCount);
-    const palette = [
-      new THREE.Color('#fde047'),
-      new THREE.Color('#67e8f9'),
-      new THREE.Color('#86efac'),
-      new THREE.Color('#c4b5fd')
-    ];
-
-    for (let i = 0; i < pyreflyCount; i++) {
-      let bx = 0;
-      let bz = 0;
-      if (i < 18) {
-        const a = Math.random() * Math.PI * 2;
-        const r = 0.8 + Math.random() * 2.5;
-        bx = Math.cos(a) * r;
-        bz = 6.4 + Math.sin(a) * r;
-      } else if (i < 38) {
-        bx = POND_CENTER_X + (Math.random() - 0.5) * 7.2;
-        bz = POND_CENTER_Z + (Math.random() - 0.5) * 5.0;
-      } else {
-        bx = -6.2 + (Math.random() - 0.5) * 5.8;
-        bz = -2.2 + (Math.random() - 0.5) * 4.8;
-      }
-      const by = getTerrainHeight(bx, bz) + 0.45 + Math.random() * 2.6;
-      pPositions[i * 3] = bx;
-      pPositions[i * 3 + 1] = by;
-      pPositions[i * 3 + 2] = bz;
-      this.pyreflyBasePos[i * 3] = bx;
-      this.pyreflyBasePos[i * 3 + 1] = by;
-      this.pyreflyBasePos[i * 3 + 2] = bz;
-      this.pyreflyPhases[i] = Math.random() * Math.PI * 2;
-      const c = palette[i % palette.length];
-      pColors[i * 3] = c.r;
-      pColors[i * 3 + 1] = c.g;
-      pColors[i * 3 + 2] = c.b;
-    }
-
-    const pGeo = new THREE.BufferGeometry();
-    pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
-    pGeo.setAttribute('color', new THREE.BufferAttribute(pColors, 3));
-    const pMat = new THREE.PointsMaterial({
-      size: 0.32,
-      ...(this.particleTexture ? { map: this.particleTexture } : {}),
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.94,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    this.pyrefliesPoints = new THREE.Points(pGeo, pMat);
-    this.scene.add(this.pyrefliesPoints);
-
-    const emberCount = 110;
-    const ePositions = new Float32Array(emberCount * 3);
-    const eColors = new Float32Array(emberCount * 3);
-    this.emberOrigins = new Float32Array(emberCount * 3);
-    this.emberAges = new Float32Array(emberCount);
-    const emberPalette = [
-      new THREE.Color('#ffbf5e'),
-      new THREE.Color('#fde047'),
-      new THREE.Color('#fb923c')
-    ];
-    for (let i = 0; i < emberCount; i++) {
-      let ox = 0;
-      let oy = 0;
-      let oz = 0;
-      if (i < 24) {
-        ox = (Math.random() - 0.5) * 0.55;
-        oy = getTerrainHeight(0, 0) + 0.85;
-        oz = (Math.random() - 0.5) * 0.55;
-      } else if (i < 42) {
-        ox = 5.2 + (Math.random() - 0.5) * 0.55;
-        oy = getTerrainHeight(5.8, 1.45) + 0.9;
-        oz = 1.45 + (Math.random() - 0.5) * 0.55;
-      } else {
-        // Golden twilight drifting air motes across the courtyard
-        ox = (Math.random() - 0.5) * 20;
-        oz = (Math.random() - 0.5) * 16;
-        oy = getTerrainHeight(ox, oz) + 0.6 + Math.random() * 2.8;
-      }
-      this.emberOrigins[i * 3] = ox;
-      this.emberOrigins[i * 3 + 1] = oy;
-      this.emberOrigins[i * 3 + 2] = oz;
-      const age = Math.random();
-      this.emberAges[i] = age;
-      ePositions[i * 3] = ox;
-      ePositions[i * 3 + 1] = oy + age * 2.6;
-      ePositions[i * 3 + 2] = oz;
-      const c = emberPalette[i % emberPalette.length];
-      eColors[i * 3] = c.r;
-      eColors[i * 3 + 1] = c.g;
-      eColors[i * 3 + 2] = c.b;
-    }
-    const eGeo = new THREE.BufferGeometry();
-    eGeo.setAttribute('position', new THREE.BufferAttribute(ePositions, 3));
-    eGeo.setAttribute('color', new THREE.BufferAttribute(eColors, 3));
-    const eMat = new THREE.PointsMaterial({
-      size: 0.17,
-      vertexColors: true,
-      ...(this.particleTexture ? { map: this.particleTexture } : {}),
-      transparent: true,
-      opacity: 0.88,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    this.emberPoints = new THREE.Points(eGeo, eMat);
-    this.scene.add(this.emberPoints);
   }
 
   private registerInteractive(object: THREE.Object3D, interaction: SceneInteraction): void {
@@ -5596,22 +6211,25 @@ export class SceneShell {
       }
     }
 
-    // Spawn new loot drops
+    // Spawn new loot drops. Enemy loot spawns where the enemy died
+    // (deathX/deathZ captured at death, before the monster respawns at home),
+    // never at a home/respawn location or another instance's position.
     let spawnIdx = 0;
     for (const item of groundLoot) {
       if (this.lootVisuals.has(item.id)) continue;
       let bx = this.playerGroup.position.x;
       let bz = this.playerGroup.position.z;
       if (item.enemyId) {
-        if (this.lastDeadMonsterPos) {
+        if (item.x !== undefined && item.z !== undefined) {
+          bx = item.x;
+          bz = item.z;
+        } else if (this.lastDeadMonsterPos) {
           bx = this.lastDeadMonsterPos.x;
           bz = this.lastDeadMonsterPos.z;
-        } else {
-          const fallbackSpawn = this.monsters.find((m) => m.enemyId === item.enemyId);
-          if (fallbackSpawn) {
-            bx = fallbackSpawn.curX;
-            bz = fallbackSpawn.curZ;
-          }
+          // Record the death coordinates on the loot record so they persist
+          // instead of relying on a fragile global that can be overwritten.
+          item.x = bx;
+          item.z = bz;
         }
       }
       const angle = (item.id * 1.7 + spawnIdx * 1.25) % (Math.PI * 2);
@@ -5818,6 +6436,24 @@ export class SceneShell {
           action: () => this.triggerInteraction(interaction, point)
         };
       }
+      case 'bank': {
+        return {
+          label: `Use Bank`,
+          priority: 3,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
+      case 'inspect': {
+        return {
+          label: `Inspect ${interaction.name ?? 'Object'}`,
+          priority: 3,
+          interaction,
+          point,
+          action: () => this.triggerInteraction(interaction, point)
+        };
+      }
       case 'npc': {
         const name = interaction.name ?? 'NPC';
         return {
@@ -5964,7 +6600,23 @@ export class SceneShell {
 
     const header = document.createElement('div');
     header.className = 'context-menu-header';
-    header.textContent = 'Choose Option';
+
+    // When an item (loot) is long-pressed, show its full untruncated name plus
+    // a compact stat/examine subtitle instead of the generic "Choose Option".
+    let title = 'Choose Option';
+    let subtitle: string | null = null;
+    const lootAction = actions.find((act) => act.interaction?.type === 'loot');
+    if (lootAction?.interaction?.id) {
+      const def = getItemDef(lootAction.interaction.id);
+      if (def) {
+        title = def.name;
+        subtitle = getItemExamineLine(def);
+      }
+    }
+
+    header.innerHTML =
+      `<span class="context-menu-title">${escapeHtml(title)}</span>` +
+      (subtitle ? `<span class="context-menu-subtitle">${escapeHtml(subtitle)}</span>` : '');
     this.contextMenuEl.appendChild(header);
 
     for (const act of actions) {
@@ -6318,177 +6970,120 @@ export class SceneShell {
     return isOnCoastalDock(x, z) ? Math.max(0.24, getTerrainHeight(x, z)) : getTerrainHeight(x, z);
   }
 
-  private buildRouteWaypoints(destX: number, destZ: number): THREE.Vector3[] {
-    let clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
-    let clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
-
-    // Gently keep player out of deep pond, ocean, or river (except railed decks!)
-    const destOnDock =
-      isOnCoastalDock(clampedX, clampedZ) ||
-      isOnRiverBridge(clampedX, clampedZ) ||
-      isOnDawnportDock(clampedX, clampedZ);
-    if (!destOnDock && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
-      if (clampedX > 119.5 && clampedZ >= -26 && clampedZ <= 38) {
-        clampedX = 118.8;
-      } else if (clampedZ > 24 && Math.abs(clampedX) <= 68) {
-        if (Math.abs(clampedX) <= 3.0) {
-          clampedZ = Math.min(clampedZ, 51.8);
-        } else {
-          while (clampedZ > 24 && this.worldCollision.isWaterBlocked(clampedX, clampedZ, ACTOR_RADIUS)) {
-            clampedZ -= 0.4;
-          }
-        }
-      } else if (clampedX > 46 && clampedX < 63) {
-        const riverX = getSilverbrookRiverCenterX(clampedZ);
-        clampedX = clampedX < riverX ? riverX - 4.6 : riverX + 4.6;
-      } else {
-        const dx = clampedX - POND_CENTER_X;
-        const dz = clampedZ - POND_CENTER_Z;
-        const len = Math.hypot(dx, dz) || 1;
-        clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, POND_CENTER_X + (dx / len) * 4.5));
-        clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, POND_CENTER_Z + (dz / len) * 3.35));
-      }
-    }
-
-    const waypoints: THREE.Vector3[] = [];
-    let curX = this.playerGroup.position.x;
-    let curZ = this.playerGroup.position.z;
-
-    const pushWp = (wx: number, wz: number) => {
-      const wy = this.getSurfaceY(wx, wz);
-      waypoints.push(new THREE.Vector3(wx, wy, wz));
-      curX = wx;
-      curZ = wz;
-    };
-
-    const startOnWestWing = curX < -2.0 && curZ >= 41.2 && curZ <= 46.1;
-    const startOnEastWing = curX > 2.0 && curZ >= 43.2 && curZ <= 48.1;
-    const startOnMainPier = Math.abs(curX) <= 2.35 && curZ >= 31.0 && curZ <= 52.5;
-    const startOnAnyDock = startOnWestWing || startOnEastWing || startOnMainPier;
-
-    const destOnWestWing = clampedX < -2.0 && clampedZ >= 41.2 && clampedZ <= 46.1;
-    const destOnEastWing = clampedX > 2.0 && clampedZ >= 43.2 && clampedZ <= 48.1;
-    const destOnMainPier = Math.abs(clampedX) <= 2.35 && clampedZ >= 31.0 && clampedZ <= 52.5;
-    const destOnAnyDock = destOnWestWing || destOnEastWing || destOnMainPier;
-
-    if (startOnAnyDock && !destOnAnyDock) {
-      if (startOnWestWing) pushWp(0, 43.65);
-      if (startOnEastWing) pushWp(0, 45.65);
-      pushWp(0, 30.2);
-    } else if (!startOnAnyDock && destOnAnyDock) {
-      pushWp(0, 30.2);
-      if (destOnWestWing) pushWp(0, 43.65);
-      if (destOnEastWing) pushWp(0, 45.65);
-    } else if (startOnAnyDock && destOnAnyDock) {
-      if (startOnWestWing && !destOnWestWing) pushWp(0, 43.65);
-      if (startOnEastWing && !destOnEastWing) pushWp(0, 45.65);
-      if (!startOnWestWing && destOnWestWing) pushWp(0, 43.65);
-      if (!startOnEastWing && destOnEastWing) pushWp(0, 45.65);
-    }
-
-    // Route through East Gatehouse arch (KEEP_HALF_X, 0) if crossing east keep wall outside arch gap
-    const crossesEastWall =
-      (curX < KEEP_HALF_X - 0.6 && clampedX > KEEP_HALF_X + 0.6) ||
-      (curX > KEEP_HALF_X + 0.6 && clampedX < KEEP_HALF_X - 0.6);
-    if (crossesEastWall) {
-      const t = (KEEP_HALF_X - curX) / (clampedX - curX);
-      const crossZ = curZ + (clampedZ - curZ) * t;
-      if (crossZ > NORTH_WALL_Z - 1.5 && crossZ < SOUTH_WALL_Z + 1.5 && Math.abs(crossZ) > EAST_ARCH_HALF_W - 0.3) {
-        const approachX = curX < KEEP_HALF_X ? KEEP_HALF_X - 2.0 : KEEP_HALF_X + 2.0;
-        const exitX = curX < KEEP_HALF_X ? KEEP_HALF_X + 2.0 : KEEP_HALF_X - 2.0;
-        pushWp(approachX, 0);
-        pushWp(exitX, 0);
-      }
-    }
-
-    // Route across Silverbrook River via nearest railed bridge (Main Trade z=-4.0 or South Footbridge z=15.8)
-    const crossesRiver =
-      (curX < SILVERBROOK_RIVER_X - 3.0 && clampedX > SILVERBROOK_RIVER_X + 3.0) ||
-      (curX > SILVERBROOK_RIVER_X + 3.0 && clampedX < SILVERBROOK_RIVER_X - 3.0);
-    if (crossesRiver && clampedZ > -70 && clampedZ < 55) {
-      const bridgeZ = Math.abs(clampedZ - 15.8) < Math.abs(clampedZ + 4.0) ? 15.8 : -4.0;
-      const westX = bridgeZ === -4.0 ? 48.2 : 49.2;
-      const eastX = bridgeZ === -4.0 ? 59.8 : 60.8;
-      if (curX < SILVERBROOK_RIVER_X) {
-        pushWp(westX, bridgeZ);
-        pushWp(eastX, bridgeZ);
-      } else {
-        pushWp(eastX, bridgeZ);
-        pushWp(westX, bridgeZ);
-      }
-    }
-
-    // Route through North Gatehouse arch (0, NORTH_WALL_Z) if crossing north keep wall outside arch gap
-    const crossesNorthWall =
-      (curZ > NORTH_WALL_Z + 0.6 && clampedZ < NORTH_WALL_Z - 0.6) ||
-      (curZ < NORTH_WALL_Z - 0.6 && clampedZ > NORTH_WALL_Z + 0.6);
-    if (crossesNorthWall) {
-      const t = (NORTH_WALL_Z - curZ) / (clampedZ - curZ);
-      const crossX = curX + (clampedX - curX) * t;
-      if (Math.abs(crossX) > GATE_ARCH_HALF_W - 0.3 && Math.abs(crossX) < KEEP_HALF_X + 2.0) {
-        const approachZ = curZ > NORTH_WALL_Z ? NORTH_WALL_Z + 1.9 : NORTH_WALL_Z - 1.9;
-        const exitZ = curZ > NORTH_WALL_Z ? NORTH_WALL_Z - 1.9 : NORTH_WALL_Z + 1.9;
-        pushWp(0, approachZ);
-        pushWp(0, exitZ);
-      }
-    }
-
-    // Route through South Gatehouse arch (0, SOUTH_WALL_Z) if crossing south wall outside arch gap
-    const crossesSouthWall =
-      (curZ < SOUTH_WALL_Z - 0.6 && clampedZ > SOUTH_WALL_Z + 0.6) ||
-      (curZ > SOUTH_WALL_Z + 0.6 && clampedZ < SOUTH_WALL_Z - 0.6);
-    if (crossesSouthWall) {
-      const t = (SOUTH_WALL_Z - curZ) / (clampedZ - curZ);
-      const crossX = curX + (clampedX - curX) * t;
-      if (Math.abs(crossX) > SOUTH_ARCH_HALF_W - 0.3 && Math.abs(crossX) < KEEP_HALF_X + 2.0) {
-        const approachZ = curZ < SOUTH_WALL_Z ? SOUTH_WALL_Z - 1.9 : SOUTH_WALL_Z + 1.9;
-        const exitZ = curZ < SOUTH_WALL_Z ? SOUTH_WALL_Z + 1.9 : SOUTH_WALL_Z - 1.9;
-        pushWp(0, approachZ);
-        pushWp(0, exitZ);
-      }
-    }
-
-    // Route smoothly around Central Fountain / Lodestone (0, 0, r=2.22) if path cuts through it
-    const crossesPlazaZ = (curZ > 2.2 && clampedZ < -2.2) || (curZ < -2.2 && clampedZ > 2.2);
-    if (crossesPlazaZ) {
-      const t = (0 - curZ) / (clampedZ - curZ);
-      const crossX = curX + (clampedX - curX) * t;
-      if (Math.abs(crossX) < 2.65) {
-        const side = crossX >= 0 ? 3.15 : -3.15;
-        const appZ = curZ > 0 ? 2.85 : -2.85;
-        const exZ = curZ > 0 ? -2.85 : 2.85;
-        pushWp(side, appZ);
-        pushWp(side, exZ);
-      }
-    }
-
-    pushWp(clampedX, clampedZ);
-    return waypoints;
+  /**
+   * Attaches a shared contact-shadow disc just above ground level (y + 0.02)
+   * beneath an entity or static prop. The shadow is synced to the owner's
+   * X/Z and ground height every frame via ContactShadowManager.
+   */
+  private addContactShadow(
+    getX: () => number,
+    getZ: () => number,
+    scale: number,
+    getVisible?: () => boolean
+  ): THREE.Mesh | null {
+    const mesh = this.contactShadows.add(
+      { getX, getZ, getGroundY: (x: number, z: number) => this.getSurfaceY(x, z), getVisible },
+      scale
+    );
+    if (mesh) this.scene.add(mesh);
+    return mesh;
   }
 
-  public moveToPosition(x: number, z: number): void {
-    const waypoints = this.buildRouteWaypoints(x, z);
-    const finalDest = waypoints[waypoints.length - 1];
+  /**
+   * Build NavGrid A* tile waypoints from the player to a world destination.
+   * The grid already encodes every building, wall, fence, tree, rock, prop and
+   * water body, so A* routes around them naturally — no special-case via-points
+   * are needed for docks, bridges, gatehouse arches or the fountain.
+   *
+   * If the destination falls inside a blocked object it is snapped to the
+   * nearest walkable perimeter tile (OSRS behaviour).
+   */
+  private buildRouteWaypoints(destX: number, destZ: number): {
+    waypoints: THREE.Vector3[];
+    finalDest: { x: number; z: number };
+  } {
+    const clampedX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, destX));
+    const clampedZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, destZ));
+
+    const dest = this.navGrid
+      ? this.navGrid.snapToWalkable(clampedX, clampedZ) ?? { x: clampedX, z: clampedZ }
+      : { x: clampedX, z: clampedZ };
+
+    const startX = this.playerGroup.position.x;
+    const startZ = this.playerGroup.position.z;
+    const path = this.navGrid ? this.navGrid.findPath(startX, startZ, dest.x, dest.z) : null;
+
+    const waypoints: THREE.Vector3[] = [];
+    if (path) {
+      // Corner-cutting smoothing: drop intermediate waypoints whenever the
+      // straight segment stays fully walkable, so the player cuts corners
+      // instead of marching cell to cell (and avoids wasting a frame per
+      // waypoint at each cell centre).
+      const smoothed: NavWaypoint[] = [path[0]];
+      let i = 0;
+      while (i < path.length - 1) {
+        let last = i + 1;
+        for (let j = i + 2; j < path.length; j++) {
+          if (
+            this.worldCollision.isSegmentWalkable(
+              path[i].x,
+              path[i].z,
+              path[j].x,
+              path[j].z,
+              ACTOR_RADIUS
+            )
+          ) {
+            last = j;
+          } else {
+            break;
+          }
+        }
+        smoothed.push(path[last]);
+        i = last;
+      }
+      for (const wp of smoothed) {
+        waypoints.push(new THREE.Vector3(wp.x, this.getSurfaceY(wp.x, wp.z), wp.z));
+      }
+    } else {
+      waypoints.push(new THREE.Vector3(dest.x, this.getSurfaceY(dest.x, dest.z), dest.z));
+    }
+    return { waypoints, finalDest: dest };
+  }
+
+  /**
+   * Begin following a NavGrid waypoint route. `finalDest` is the (possibly
+   * snapped) destination shown by the destination ring.
+   */
+  private startMovement(
+    waypoints: THREE.Vector3[],
+    finalDest: { x: number; z: number },
+    interaction: SceneInteraction | null
+  ): void {
     this.moveWaypoints = waypoints.slice(1);
-    this.playerTargetPos.copy(waypoints[0]);
+    this.playerTargetPos.copy(waypoints[0] ?? new THREE.Vector3(finalDest.x, 0, finalDest.z));
     this.isPlayerWalking = true;
-    this.pendingInteraction = null;
+    this.pendingInteraction = interaction;
     this.pendingTargetSpawnId = null;
     this.targetedSpawnId = null;
     this.targetRing.visible = false;
 
-    this.destRing.position.set(finalDest.x, finalDest.y + 0.05, finalDest.z);
+    const destY = this.getSurfaceY(finalDest.x, finalDest.z);
+    this.destRing.position.set(finalDest.x, destY + 0.05, finalDest.z);
     this.destRing.scale.set(0.18, 0.18, 0.18);
     this.destRing.visible = true;
     this.destRingTimer = 0;
+  }
 
+  public moveToPosition(x: number, z: number): void {
+    const { waypoints, finalDest } = this.buildRouteWaypoints(x, z);
+    this.startMovement(waypoints, finalDest, null);
     this.onInteract?.({
       type: 'move',
-      targetPos: finalDest.clone()
+      targetPos: new THREE.Vector3(finalDest.x, 0, finalDest.z)
     });
   }
 
-  public setPlayerPosition(x: number, z: number): void {
+  public setPlayerPosition(x: number, z: number, rotY?: number): void {
     const cx = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, x));
     const cz = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, z));
     const y = this.getSurfaceY(cx, cz);
@@ -6497,7 +7092,72 @@ export class SceneShell {
     this.pendingInteraction = null;
     this.pendingTargetSpawnId = null;
     this.playerGroup.position.set(cx, y, cz);
+    if (typeof rotY === 'number' && Number.isFinite(rotY)) {
+      this.playerGroup.rotation.y = rotY;
+    }
     this.snapCameraImmediate();
+  }
+
+  /** Current visual player pose: world position (x, y, z) and facing rotation around Y. */
+  public getPlayerPose(): { x: number; y: number; z: number; rotY: number } {
+    return {
+      x: this.playerGroup.position.x,
+      y: this.playerGroup.position.y,
+      z: this.playerGroup.position.z,
+      rotY: this.playerGroup.rotation.y
+    };
+  }
+
+  /**
+   * Teleport the player back to the original default spawn coordinates (the same
+   * origin used by resolvePlayerSpawn in persistence.ts) and snap the camera
+   * immediately. Clears active movement/pathing and the player's combat target.
+   * Does not touch stats, gold, inventory, bank, or quests. Returns the new pose
+   * so the caller can persist it to the save slot.
+   */
+  public respawnToDefaultSpawn(): { x: number; y: number; z: number; rotY: number } {
+    this.setPlayerPosition(DEFAULT_PLAYER_X, DEFAULT_PLAYER_Z, DEFAULT_PLAYER_ROT_Y);
+    this.targetedSpawnId = null;
+    return this.getPlayerPose();
+  }
+
+  /**
+   * Resurrect a defeated monster at its original home spawn coordinates and
+   * wipe all aggro/combat state so it never respawns targeting or aggroed.
+   * Only naturally aggressive enemies can re-aggro, and only when the player
+   * enters their tile aggro radius (handled in the idle patrol branch).
+   */
+  private resurrectMonster(m: WorldMonsterInstance): void {
+    m.isDead = false;
+    m.respawnTimer = -1;
+    // New life: fresh instance identity so stale references from the previous
+    // life (combat target, pending target, aggro, retaliation timers) can
+    // never match this respawned instance.
+    m.spawnGeneration += 1;
+    m.instanceId = `${m.spawnId}:gen${m.spawnGeneration}`;
+    m.curX = m.homeX;
+    m.curZ = m.homeZ;
+    m.aiState = 'idle';
+    m.movePhase = 0;
+    m.attackPulse = 0;
+    m.rig.root.position.set(m.homeX, this.getSurfaceY(m.homeX, m.homeZ), m.homeZ);
+    m.rig.root.visible = true;
+    // Wipe the combat target if it points at this spawn.
+    if (this.targetedSpawnId === m.spawnId) {
+      this.targetedSpawnId = null;
+      this.pendingTargetSpawnId = null;
+      this.targetRing.visible = false;
+    }
+    // Wipe aggro/combat state on the persistent world enemy so the monster
+    // respawns fully passive; only natural proximity re-aggro can trigger it.
+    const we = this.gameState?.worldEnemies?.[m.spawnId];
+    if (we) {
+      we.currentHp = we.maxHp;
+      we.inCombat = false;
+      we.aggroed = false;
+      we.inAttackRange = false;
+      we.attackCooldownTicks = undefined;
+    }
   }
 
   private triggerInteraction(interaction: SceneInteraction, hitPoint: THREE.Vector3): void {
@@ -6506,7 +7166,9 @@ export class SceneShell {
       if (!inst || inst.isDead) return;
       this.targetedSpawnId = inst.spawnId;
       this.pendingTargetSpawnId = inst.spawnId;
-      inst.aiState = 'chasing';
+      // Selecting a target only sets the pending attack target and target
+      // ring. Aggression (chase + retaliation) is triggered by the engine on
+      // the player's first attack roll, not on tap/selection.
       this.targetRing.position.set(inst.curX, getTerrainHeight(inst.curX, inst.curZ) + 0.05, inst.curZ);
       this.targetRing.visible = true;
 
@@ -6522,11 +7184,13 @@ export class SceneShell {
         this.pendingInteraction = null;
         this.executeInteraction(interaction);
       } else {
-        const waypoints = this.buildRouteWaypoints(inst.curX, inst.curZ);
+        const { waypoints, finalDest } = this.buildRouteWaypoints(inst.curX, inst.curZ);
         this.moveWaypoints = waypoints.slice(1);
-        this.playerTargetPos.copy(waypoints[0]);
+        this.playerTargetPos.copy(waypoints[0] ?? new THREE.Vector3(finalDest.x, 0, finalDest.z));
         this.isPlayerWalking = true;
         this.pendingInteraction = interaction;
+        // Keep the combat target ring on the monster; targetedSpawnId stays set
+        // so the update loop fires the attack once the player reaches weapon range.
       }
       return;
     }
@@ -6567,11 +7231,8 @@ export class SceneShell {
         targetX = stand.x;
         targetZ = stand.z;
       }
-      const waypoints = this.buildRouteWaypoints(targetX, targetZ);
-      this.moveWaypoints = waypoints.slice(1);
-      this.playerTargetPos.copy(waypoints[0]);
-      this.isPlayerWalking = true;
-      this.pendingInteraction = interaction;
+      const { waypoints, finalDest } = this.buildRouteWaypoints(targetX, targetZ);
+      this.startMovement(waypoints, finalDest, interaction);
     } else {
       this.executeInteraction(interaction);
     }
@@ -6598,6 +7259,8 @@ export class SceneShell {
   public getMonsterInstance(spawnId: string): WorldMonsterInstance | undefined {
     return this.monsterMap.get(spawnId);
   }
+
+
 
   public getMonsters(): readonly WorldMonsterInstance[] {
     return this.monsters;
@@ -6665,9 +7328,21 @@ export class SceneShell {
     return this.monsterMap.get(this.targetedSpawnId) ?? null;
   }
 
+  /** Live player rig accessor (character-creation preview, tests, debug). */
+  public getPlayerRig(): ArticulatedPlayerRig {
+    return this.playerRig;
+  }
+
   public syncState(state: GameState): void {
     this.currentCombatStyle = state.combatStyle;
     this.playerCombatLevel = calculateCombatLevel(state.skills);
+    // Always record the latest state: resurrectMonster uses it to wipe
+    // world-enemy aggro/combat state even when syncState arrives with no
+    // active combat task (immediately after an enemy death).
+    this.gameState = state;
+    // Re-apply the full appearance on every sync so gender proportions
+    // (shoulders/waist, jawline, eyelashes, fitted tunic) update live both in
+    // Character Creation and in-game.
     if (state.appearance) {
       applyPlayerAppearance(this.playerRig, state.appearance);
     }
@@ -6686,22 +7361,58 @@ export class SceneShell {
       const enemy = getEnemyDef(task.enemyId);
       label = enemy ? `Combat: ${enemy.name}` : 'Combat';
 
-      // Bind to matching monster spawn if not already targeted
+      // Bind to matching monster spawn if not already targeted. Never bind to
+      // a dead or respawning monster, so targetedSpawnId never points at a
+      // slain enemy.
       let target = this.getTargetedMonster();
-      if (!target || target.enemyId !== task.enemyId) {
-        target = this.monsters.find((m) => m.enemyId === task.enemyId) ?? null;
+      if (!target || target.enemyId !== task.enemyId || target.isDead) {
+        target = this.monsters.find((m) => m.enemyId === task.enemyId && !m.isDead) ?? null;
         this.targetedSpawnId = target?.spawnId ?? null;
       }
 
       const enemyHp = state.combat?.enemyHp ?? 0;
       const isDeadNow = enemyHp <= 0;
       if (target) {
-        target.aiState = 'chasing';
-        if (isDeadNow && this.lastWasCombatEnemyHp > 0) {
+        // A passive enemy tapped (or walked into weapon range) must stay idle
+        // until performPlayerAttack executes the player's first attack roll
+        // (hit or miss) and sets aggroed. Only then does the monster chase
+        // and retaliate. Selecting the target or walking into range must not
+        // provoke a passive enemy.
+        const combatKey = state.combat?.spawnId ?? state.combat?.enemyId;
+        const isAggroed =
+          combatKey != null && state.worldEnemies?.[combatKey]?.aggroed === true;
+
+        // Transition into death: start the level-scaled respawn timer, hide the
+        // rig, and wipe the combat target so a slain enemy never respawns
+        // targeted or aggroed. Respawn happens later, at the monster's home.
+        if (isDeadNow && !target.isDead) {
+          target.isDead = true;
+          target.respawnTimer = respawnSecondsForLevel(target.combatLevel);
+          target.aiState = 'idle';
+          target.rig.root.visible = false;
+          target.attackPulse = 0;
+          target.movePhase = 0;
           this.lastDeadMonsterPos = { x: target.curX, z: target.curZ };
+          if (this.targetedSpawnId === target.spawnId) {
+            this.targetedSpawnId = null;
+            this.pendingTargetSpawnId = null;
+            this.targetRing.visible = false;
+          }
         }
-        target.isDead = isDeadNow;
-        if (!isDeadNow) {
+
+        if (target.isDead) {
+          // Stay visually dead (rig hidden, idle) until the respawn timer
+          // expires, regardless of the engine's combat-task revive bookkeeping.
+          target.aiState = 'idle';
+          if (target.rig.root.visible) target.rig.root.visible = false;
+          this.targetRing.visible = false;
+          // Never leave a slain enemy as the active combat target.
+          if (this.targetedSpawnId === target.spawnId) {
+            this.targetedSpawnId = null;
+            this.pendingTargetSpawnId = null;
+          }
+        } else {
+          target.aiState = isAggroed ? 'chasing' : 'idle';
           target.rig.root.visible = true;
           this.targetRing.visible = true;
           this.targetRing.position.set(
@@ -6709,35 +7420,51 @@ export class SceneShell {
             getTerrainHeight(target.curX, target.curZ) + 0.05,
             target.curZ
           );
-          // Face each other during combat
+          // The monster turns to face the player smoothly in the render loop
+          // (idle wander faces the selected target; chase faces movement/player).
+          // The player keeps its previous facing behavior.
           if (!this.isPlayerWalking) {
             this.playerGroup.rotation.y = Math.atan2(
               target.curX - this.playerGroup.position.x,
               target.curZ - this.playerGroup.position.z
             );
           }
-          target.rig.root.rotation.y = Math.atan2(
-            this.playerGroup.position.x - target.curX,
-            this.playerGroup.position.z - target.curZ
-          );
-        } else {
-          this.targetRing.visible = false;
-          target.aiState = 'idle';
         }
       }
-      this.lastWasCombatEnemyHp = enemyHp;
     } else {
-      this.lastWasCombatEnemyHp = 0;
-      for (const m of this.monsters) {
-        if (m.isDead) {
-          m.isDead = false;
-          m.rig.root.visible = true;
-          m.aiState = 'idle';
-        }
-      }
+      // Dead monsters are NOT resurrected here: they remain dead until their
+      // level-scaled respawn timer expires, then respawn at their home coords.
       if (!this.pendingTargetSpawnId) {
         this.targetedSpawnId = null;
         this.targetRing.visible = false;
+      }
+
+      // The engine clears the active combat task the instant an enemy dies, so
+      // a slain monster can reach this branch with no active combat task. Make
+      // sure every dead monster is marked dead in the scene: hide its 3D mesh
+      // group (which also hides its contact shadow, keyed to rig.root.visible),
+      // stop all movement/follow updates, and start the respawn timer so it
+      // revives at its home coordinates. The overhead HP bar is hidden because
+      // showEnemyHp is false once state.combat is cleared and world HP is 0.
+      for (const m of this.monsters) {
+        const we = state.worldEnemies ? state.worldEnemies[m.spawnId] : null;
+        const isDeadNow = m.isDead || !!(we && we.currentHp <= 0);
+        if (isDeadNow && !m.isDead) {
+          m.isDead = true;
+          m.respawnTimer = respawnSecondsForLevel(m.combatLevel);
+          m.aiState = 'idle';
+          m.attackPulse = 0;
+          m.movePhase = 0;
+          this.lastDeadMonsterPos = { x: m.curX, z: m.curZ };
+        }
+        if (m.isDead) {
+          if (m.rig.root.visible) m.rig.root.visible = false;
+          if (this.targetedSpawnId === m.spawnId) {
+            this.targetedSpawnId = null;
+            this.pendingTargetSpawnId = null;
+            this.targetRing.visible = false;
+          }
+        }
       }
 
       if (task.kind === 'gathering') {
@@ -6830,11 +7557,11 @@ export class SceneShell {
     } else {
       // Out of combat: check if targeted or candidate monster has damaged persistent HP
       const candidate = target ?? this.monsters.find((m) => {
-        const we = state.worldEnemies ? (state.worldEnemies[m.spawnId] ?? state.worldEnemies[m.enemyId]) : null;
+        const we = state.worldEnemies ? state.worldEnemies[m.spawnId] : null;
         return we && we.currentHp > 0 && we.currentHp < we.maxHp;
       });
       if (candidate) {
-        const we = state.worldEnemies ? (state.worldEnemies[candidate.spawnId] ?? state.worldEnemies[candidate.enemyId]) : null;
+        const we = state.worldEnemies ? state.worldEnemies[candidate.spawnId] : null;
         if (we && we.currentHp > 0 && we.currentHp < we.maxHp) {
           showEnemyHp = true;
           enemyName = candidate.name;
@@ -6863,6 +7590,14 @@ export class SceneShell {
     }
   }
 
+  /** True when the target is within actual 3D melee range of the player. */
+  private targetWithinMeleeRange(target: WorldMonsterInstance): boolean {
+    const p = this.playerGroup.position;
+    const t = target.rig.root.position;
+    const dist = Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z);
+    return dist <= getWeaponRangeForStyle(this.currentCombatStyle);
+  }
+
   private handleGameEvent(evt: GameEvent, state: GameState): void {
     const weaponKind = getWeaponAnimKind(state.equipment);
     const isRanged =
@@ -6879,6 +7614,12 @@ export class SceneShell {
       const hitMatch = evt.message.match(/You hit (.+?) for (\d+)/);
       if (hitMatch) {
         const dmg = Number(hitMatch[2]);
+        // Never present a melee hit against a target outside actual melee
+        // range (e.g. a fresh chicken 15 tiles away). Ranged/magic projectiles
+        // use their own longer ranges and are not gated here.
+        if (!isRanged && !isMagic && (!target || !this.targetWithinMeleeRange(target))) {
+          return;
+        }
         this.playerAttackPulse = 1.0;
         this.hitsplatMgr.spawnHitsplat(targetPos, dmg, true);
         if (isRanged) {
@@ -6919,8 +7660,14 @@ export class SceneShell {
           this.monsters.find((m) => m.aiState === 'chasing' && m.name === attackerName) ??
           null;
         if (attacker) {
-          attacker.attackPulse = 1.0;
           const def = getEnemyDef(attacker.enemyId);
+          const isEnemyMelee =
+            def?.attackCategory !== 'ranged' && def?.attackCategory !== 'magic';
+          // Never present an enemy melee hit from outside actual melee range.
+          if (isEnemyMelee && !this.targetWithinMeleeRange(attacker)) {
+            return;
+          }
+          attacker.attackPulse = 1.0;
           if (def?.attackCategory === 'ranged') {
             this.spawnProjectile('arrow', attacker.rig.root.position, this.playerGroup.position);
           } else if (def?.attackCategory === 'magic') {
@@ -6957,8 +7704,9 @@ export class SceneShell {
     }
 
     if (evt.kind === 'skill') {
-      if (evt.message.includes('leveled up to')) {
-        soundEffects.playLevelUpFanfare();
+      const levelMatch = evt.message.match(/leveled up to (\d+)/);
+      if (levelMatch) {
+        soundEffects.playLevelUpFanfare(Number(levelMatch[1]));
         this.hitsplatMgr.spawnStatusSplat(this.playerGroup.position, 'LEVEL UP!', 'level');
         return;
       }
@@ -7167,7 +7915,7 @@ export class SceneShell {
   }
 
   public render(deltaMs: number): void {
-    if (this.contextLost) return;
+    if (this.contextLost || this.webglContextLost) return;
     const dt = Math.min(0.1, Math.max(0.001, deltaMs / 1000));
     this.animTime += dt;
     this.windTimeUniform.value = this.animTime;
@@ -7285,6 +8033,19 @@ export class SceneShell {
       this.playerGroup.position.y = this.getSurfaceY(px, pz);
     }
 
+    // Keep the engine's authoritative player position in sync with the live
+    // NavGrid movement loop so the per-tick run-energy drain (stepped in
+    // GameEngine.tick) reflects actual locomotion: running drains Run Energy
+    // even at 0 kg, walking or standing regenerates it, and Run auto-disables
+    // at 0% via the HUD. Written without emitting so position-only updates
+    // don't trigger a full HUD re-render; run-energy changes emit on the
+    // engine tick and update the RN orb live.
+    if (this.gameState) {
+      this.gameState.playerX = this.playerGroup.position.x;
+      this.gameState.playerY = this.playerGroup.position.y;
+      this.gameState.playerZ = this.playerGroup.position.z;
+    }
+
     const gatherPulse =
       !this.isPlayerWalking &&
       this.currentStationKey !== 'idle' &&
@@ -7304,6 +8065,69 @@ export class SceneShell {
     });
 
     // NPC breathing animations
+    // Ambient NPC patrol wander via NavGrid waypoints (constrained by water,
+    // rails, boulders, and walls — the grid already marks those blocked).
+    for (const npc of this.ambientNpcs) {
+      // Pick a new biased walkable wander tile when the current route is done.
+      // The bias avoids direct 180° reversals and prefers open ground.
+      if (!npc.navPath || npc.navPathIdx >= npc.navPath.length) {
+        const target = pickWanderTarget(
+          this.navGrid!,
+          npc.homeX,
+          npc.homeZ,
+          npc.radius,
+          npc.rig.root.rotation.y
+        );
+        npc.navPath = target
+          ? this.navGrid!.findPath(npc.curX, npc.curZ, target.x, target.z) ?? null
+          : null;
+        npc.navPathIdx = 0;
+      }
+      let res = { x: npc.curX, z: npc.curZ, idx: npc.navPathIdx };
+      if (npc.navPath && npc.navPathIdx < npc.navPath.length) {
+        res = this.advanceAlongPath(
+          npc.curX, npc.curZ, npc.navPath, npc.navPathIdx, npc.speed, dt
+        );
+        npc.navPathIdx = res.idx;
+      }
+      npc.curX = res.x;
+      npc.curZ = res.z;
+      npc.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
+      const dest =
+        npc.navPath && npc.navPathIdx < npc.navPath.length
+          ? npc.navPath[npc.navPathIdx]
+          : Math.hypot(npc.curX - npc.homeX, npc.curZ - npc.homeZ) > 0.01
+            ? { x: npc.homeX, z: npc.homeZ }
+            : null;
+      const desiredYaw = dest
+        ? Math.atan2(dest.x - npc.curX, dest.z - npc.curZ)
+        : npc.rig.root.rotation.y;
+      npc.rig.root.rotation.y = rotateYawToward(
+        npc.rig.root.rotation.y,
+        desiredYaw,
+        NPC_YAW_TURN_SPEED * dt
+      );
+    }
+    // Smoothly turn an NPC to face the player during dialogue (no 180° snap).
+    if (this.dialogueNpcTurn) {
+      const dialogueNpc = this.npcRigs.find((r) => r.id === this.dialogueNpcTurn!.id);
+      if (dialogueNpc) {
+        dialogueNpc.root.rotation.y = rotateYawToward(
+          dialogueNpc.root.rotation.y,
+          this.dialogueNpcTurn.targetYaw,
+          NPC_YAW_TURN_SPEED * dt
+        );
+        if (
+          Math.abs(
+            normalizeYawAngle(this.dialogueNpcTurn.targetYaw - dialogueNpc.root.rotation.y)
+          ) < 0.01
+        ) {
+          this.dialogueNpcTurn = null;
+        }
+      } else {
+        this.dialogueNpcTurn = null;
+      }
+    }
     for (const npc of this.npcRigs) {
       animateNpc(npc, this.animTime);
     }
@@ -7313,9 +8137,32 @@ export class SceneShell {
       m.attackPulse = Math.max(0, m.attackPulse - dt * 2.8);
       const isMyTarget = this.targetedSpawnId === m.spawnId;
 
+      // Teleports/respawns (or a script moving an actor) invalidate the A*
+      // route; repath immediately instead of walking toward a stale waypoint.
+      if (Math.hypot(m.curX - m.lastX, m.curZ - m.lastZ) > 1.5) {
+        m.navPath = null;
+        m.navPathIdx = 0;
+        m.navRepath = 0;
+        if (m.aiState === 'idle') m.idleSettleTimer = 0;
+      }
+
       if (m.isDead) {
         m.aiState = 'idle';
         if (m.rig.root.visible) m.rig.root.visible = false;
+        // Never leave a dead/respawning monster as the active combat target.
+        if (this.targetedSpawnId === m.spawnId) {
+          this.targetedSpawnId = null;
+          this.pendingTargetSpawnId = null;
+          this.targetRing.visible = false;
+        }
+        // Count down the level-scaled respawn timer, then resurrect at the
+        // monster's original home coordinates (never where it died).
+        if (m.respawnTimer > 0) {
+          m.respawnTimer -= dt;
+          if (m.respawnTimer <= 0) {
+            this.resurrectMonster(m);
+          }
+        }
         animateMonster(m.rig, {
           time: this.animTime,
           isMoving: false,
@@ -7323,6 +8170,8 @@ export class SceneShell {
           attackPulse: m.attackPulse,
           isDead: true
         });
+        m.lastX = m.curX;
+        m.lastZ = m.curZ;
         continue;
       }
 
@@ -7343,15 +8192,18 @@ export class SceneShell {
             this.onInteract({ type: 'move' });
           }
         } else {
-          // Actively chase player across navigable terrain
+          // Actively chase player across navigable terrain. Enemies close to
+          // weapon range before attacking and never strike from out of range;
+          // beyond leash they drop aggro. Distance is strict 3D tile distance.
           const playerPos = this.playerGroup.position;
+          const enemyPos = m.rig.root.position;
           const dx = playerPos.x - m.curX;
           const dz = playerPos.z - m.curZ;
-          const distToPlayer = Math.hypot(dx, dz);
+          const distToPlayer = Math.hypot(dx, playerPos.y - enemyPos.y, dz);
           const enemyDef = getEnemyDef(m.enemyId);
           const isRangedOrMagic =
             enemyDef?.attackCategory === 'ranged' || enemyDef?.attackCategory === 'magic';
-          const attackRange = isRangedOrMagic ? 6.5 : 1.9;
+          const attackRange = isRangedOrMagic ? ENEMY_RANGED_RANGE_TILES : ENEMY_MELEE_RANGE_TILES;
           const inAttackRange = distToPlayer <= attackRange;
 
           const pursuitKey = `true:${inAttackRange}`;
@@ -7360,21 +8212,57 @@ export class SceneShell {
             this.onEnemyPursuitChange?.(m.spawnId, m.enemyId, true, inAttackRange);
           }
 
-          if (distToPlayer > 1.45) {
-            const chaseSpeed = Math.max(3.4, Math.min(3.9, 3.4 + m.speed * 0.45));
-            const step = Math.min(distToPlayer - 1.4, chaseSpeed * dt);
-            const wantX = m.curX + (dx / distToPlayer) * step;
-            const wantZ = m.curZ + (dz / distToPlayer) * step;
-            const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
-
-            m.curX = res.x;
-            m.curZ = res.z;
-            m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-            m.rig.root.rotation.y = Math.atan2(dx, dz);
-            m.movePhase += dt * (chaseSpeed * 2.8);
+          if (distToPlayer > attackRange) {
+            // Close the distance to weapon range before attacking, following
+            // NavGrid A* waypoints. Repatch toward the player every ~0.5s so the
+            // chase tracks a moving target around the world instead of spinning.
+            const chaseSpeed = chaseSpeedFor(m.speed);
+            m.navRepath -= dt;
+            if (
+              m.navRepath <= 0 ||
+              !m.navPath ||
+              m.navPathIdx >= (m.navPath?.length ?? 0)
+            ) {
+              m.navRepath = 0.5;
+              const target = this.navGrid!.snapToWalkable(playerPos.x, playerPos.z);
+              if (target) {
+                m.navPath = this.navGrid!.findPath(m.curX, m.curZ, target.x, target.z) ?? null;
+                m.navPathIdx = 0;
+              } else {
+                m.navPath = null;
+                m.navPathIdx = 0;
+              }
+            }
+            const prevX = m.curX;
+            const prevZ = m.curZ;
+            if (m.navPath && m.navPathIdx < m.navPath.length) {
+              const res = this.advanceAlongPath(
+                m.curX, m.curZ, m.navPath, m.navPathIdx, chaseSpeed, dt
+              );
+              m.curX = res.x;
+              m.curZ = res.z;
+              m.navPathIdx = res.idx;
+            }
+            m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
+            // Face the actual movement direction when advancing, otherwise keep facing the player.
+            const moveDx = m.curX - prevX;
+            const moveDz = m.curZ - prevZ;
+            const moving = Math.hypot(moveDx, moveDz) > 1e-4;
+            m.rig.root.rotation.y = rotateYawToward(
+              m.rig.root.rotation.y,
+              moving ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz),
+              MONSTER_YAW_TURN_SPEED * dt
+            );
+            if (moving) {
+              m.movePhase += dt * (chaseSpeed * 2.8);
+            }
           } else {
-            // Reached attack range: face player, stationary attack stance
-            m.rig.root.rotation.y = Math.atan2(dx, dz);
+            // Reached attack range: face player, stationary attack stance.
+            m.rig.root.rotation.y = rotateYawToward(
+              m.rig.root.rotation.y,
+              Math.atan2(dx, dz),
+              MONSTER_YAW_TURN_SPEED * dt
+            );
           }
         }
       } else if (m.aiState === 'returning') {
@@ -7390,16 +8278,54 @@ export class SceneShell {
           m.aiState = 'idle';
         } else {
           const returnSpeed = 2.0;
-          const step = Math.min(distToHome, returnSpeed * dt);
-          const wantX = m.curX + (dx / distToHome) * step;
-          const wantZ = m.curZ + (dz / distToHome) * step;
-          const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
+          // Final approach: when close to home, step directly toward it so the
+          // monster reaches the spawn point even if its cell is not grid-walkable.
+          if (distToHome <= 1.5) {
 
-          m.curX = res.x;
-          m.curZ = res.z;
-          m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-          m.rig.root.rotation.y = Math.atan2(dx, dz);
-          m.movePhase += dt * (returnSpeed * 2.5);
+            // Use a small radius for the final approach so the monster can settle
+            // onto its spawn point even when the grid clearance is tight.
+            // Snap onto home when close enough.
+            m.curX = m.homeX;
+            m.curZ = m.homeZ;
+            m.rig.root.position.set(m.homeX, this.getSurfaceY(m.homeX, m.homeZ), m.homeZ);
+            m.aiState = 'idle';
+            m.idleSettleTimer = 2.0;
+          } else {
+            // Walk home via NavGrid waypoints; repath occasionally in case the
+            // route is temporarily blocked.
+            m.navRepath -= dt;
+            if (
+              !m.navPath ||
+              m.navRepath <= 0 ||
+              m.navPathIdx >= (m.navPath?.length ?? 0)
+            ) {
+              m.navRepath = 1.0;
+              m.navPath = this.findReturnPath(m.curX, m.curZ, m.homeX, m.homeZ);
+              m.navPathIdx = 0;
+            }
+            const prevX = m.curX;
+            const prevZ = m.curZ;
+            if (m.navPath && m.navPathIdx < m.navPath.length) {
+              const res = this.advanceAlongPath(
+                m.curX, m.curZ, m.navPath, m.navPathIdx, returnSpeed, dt
+              );
+              m.curX = res.x;
+              m.curZ = res.z;
+              m.navPathIdx = res.idx;
+            }
+            m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
+            const moveDx = m.curX - prevX;
+            const moveDz = m.curZ - prevZ;
+            const moving = Math.hypot(moveDx, moveDz) > 1e-4;
+            m.rig.root.rotation.y = rotateYawToward(
+              m.rig.root.rotation.y,
+              moving ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz),
+              MONSTER_YAW_TURN_SPEED * dt
+            );
+            if (moving) {
+              m.movePhase += dt * (returnSpeed * 2.5);
+            }
+          }
         }
       } else {
         // Proximity aggro ONLY for explicitly aggressive enemies during active gameplay
@@ -7419,24 +8345,72 @@ export class SceneShell {
             this.onEnemyPursuitChange?.(m.spawnId, m.enemyId, true, distToPlayer <= 1.9);
           }
         }
-        // Ambient idle patrol wander (constrained by water, rails, boulders, and walls)
-        const ang = this.animTime * m.speed + m.phase;
-        const wantX = m.homeX + Math.cos(ang) * m.radius;
-        const wantZ = m.homeZ + Math.sin(ang * 0.9) * (m.radius * 0.72);
-        const lookX = m.homeX + Math.cos(ang + 0.08) * m.radius;
-        const lookZ = m.homeZ + Math.sin((ang + 0.08) * 0.9) * (m.radius * 0.72);
-        const res = this.worldCollision.resolveMovement(m.curX, m.curZ, wantX, wantZ, ACTOR_RADIUS);
-        m.curX = res.x;
-        m.curZ = res.z;
-        m.rig.root.position.set(res.x, this.getSurfaceY(res.x, res.z), res.z);
-        m.rig.root.rotation.y = Math.atan2(lookX - res.x, lookZ - res.z);
-        m.movePhase += dt * (m.speed * 7.5);
+        // Ambient idle wander via NavGrid waypoints: pick a random walkable
+        // tile near home and follow the route; pick a new tile when done.
+        m.idleSettleTimer = Math.max(0, m.idleSettleTimer - dt);
+        if (m.idleSettleTimer > 0) {
+          // Stay settled at home briefly after returning; don't wander yet.
+          m.navPath = null;
+          m.navPathIdx = 0;
+          m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
+        } else if (!m.navPath || m.navPathIdx >= (m.navPath?.length ?? 0)) {
+          const target = pickWanderTarget(
+            this.navGrid!,
+            m.homeX,
+            m.homeZ,
+            m.radius,
+            m.rig.root.rotation.y
+          );
+          m.navPath = target
+            ? this.navGrid!.findPath(m.curX, m.curZ, target.x, target.z) ?? null
+            : null;
+          m.navPathIdx = 0;
+        }
+        const prevX = m.curX;
+        const prevZ = m.curZ;
+        if (m.navPath && m.navPathIdx < m.navPath.length) {
+          const res = this.advanceAlongPath(
+            m.curX, m.curZ, m.navPath, m.navPathIdx, m.speed, dt
+          );
+          m.curX = res.x;
+          m.curZ = res.z;
+          m.navPathIdx = res.idx;
+        }
+        m.rig.root.position.set(m.curX, this.getSurfaceY(m.curX, m.curZ), m.curZ);
+        const dest =
+          m.navPath && m.navPathIdx < m.navPath.length
+            ? m.navPath[m.navPathIdx]
+            : Math.hypot(m.curX - m.homeX, m.curZ - m.homeZ) > 0.01
+              ? { x: m.homeX, z: m.homeZ }
+              : this.targetedSpawnId === m.spawnId
+                ? { x: this.playerGroup.position.x, z: this.playerGroup.position.z }
+                : null;
+        const desiredYaw = dest
+          ? Math.atan2(dest.x - m.curX, dest.z - m.curZ)
+          : m.rig.root.rotation.y;
+        m.rig.root.rotation.y = rotateYawToward(
+          m.rig.root.rotation.y,
+          desiredYaw,
+          MONSTER_YAW_TURN_SPEED * dt
+        );
+        if (Math.hypot(m.curX - prevX, m.curZ - prevZ) > 1e-4) {
+          m.movePhase += dt * (m.speed * 7.5);
+        }
       }
+
+      const chaseDist = Math.hypot(
+        this.playerGroup.position.x - m.curX,
+        this.playerGroup.position.y - m.rig.root.position.y,
+        this.playerGroup.position.z - m.curZ
+      );
+      const chaseDef = getEnemyDef(m.enemyId);
+      const chaseRanged =
+        chaseDef?.attackCategory === 'ranged' || chaseDef?.attackCategory === 'magic';
+      const chaseRange = chaseRanged ? ENEMY_RANGED_RANGE_TILES : ENEMY_MELEE_RANGE_TILES;
 
       const isMoving =
         m.aiState === 'returning' ||
-        (m.aiState === 'chasing' &&
-          Math.hypot(this.playerGroup.position.x - m.curX, this.playerGroup.position.z - m.curZ) > 1.45) ||
+        (m.aiState === 'chasing' && chaseDist > chaseRange) ||
         m.aiState === 'idle';
 
       animateMonster(m.rig, {
@@ -7451,7 +8425,13 @@ export class SceneShell {
         this.targetRing.position.set(m.curX, getTerrainHeight(m.curX, m.curZ) + 0.05, m.curZ);
         this.targetRing.rotation.y += dt * 1.1;
       }
+
+      m.lastX = m.curX;
+      m.lastZ = m.curZ;
     }
+
+    // Keep every contact shadow synced to its owner's X/Z and ground height.
+    this.contactShadows.update();
 
     // Update Overhead Hover/Target Monster Tag Sprite
     this.updateOverheadMonsterTag();
@@ -7585,40 +8565,6 @@ export class SceneShell {
       qm.marker.position.y = qm.baseY + Math.sin(this.animTime * 3.4 + i) * 0.11;
     }
 
-    if (this.pyrefliesPoints && this.pyreflyBasePos && this.pyreflyPhases) {
-      const attr = this.pyrefliesPoints.geometry.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < attr.count; i++) {
-        const ph = this.pyreflyPhases[i];
-        const bx = this.pyreflyBasePos[i * 3];
-        const by = this.pyreflyBasePos[i * 3 + 1];
-        const bz = this.pyreflyBasePos[i * 3 + 2];
-        attr.setXYZ(
-          i,
-          bx + Math.sin(this.animTime * 0.7 + ph) * 0.34,
-          by + Math.sin(this.animTime * 0.95 + ph * 1.4) * 0.28,
-          bz + Math.cos(this.animTime * 0.65 + ph) * 0.34
-        );
-      }
-      attr.needsUpdate = true;
-    }
-
-    if (this.emberPoints && this.emberOrigins && this.emberAges) {
-      const attr = this.emberPoints.geometry.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < attr.count; i++) {
-        this.emberAges[i] = (this.emberAges[i] + dt * (0.45 + (i % 5) * 0.08)) % 1.0;
-        const a = this.emberAges[i];
-        const ox = this.emberOrigins[i * 3];
-        const oy = this.emberOrigins[i * 3 + 1];
-        const oz = this.emberOrigins[i * 3 + 2];
-        attr.setXYZ(
-          i,
-          ox + Math.sin(this.animTime * 4.0 + i) * (0.12 + a * 0.22),
-          oy + a * 3.2,
-          oz + Math.cos(this.animTime * 3.5 + i) * (0.12 + a * 0.18)
-        );
-      }
-      attr.needsUpdate = true;
-    }
 
     const activeProj: ProjectileAnim[] = [];
     for (const proj of this.projectiles) {
@@ -7641,17 +8587,97 @@ export class SceneShell {
     }
     this.projectiles = activeProj;
 
-    if (this.composer) {
+    // Guard against NaN/Infinity camera state (e.g. from a bad restored save
+    // or terrain query) which would otherwise produce blank frames.
+    if (!this.isCameraFinite()) {
+      console.warn('[SceneShell] Non-finite camera state detected; snapping camera to safe position.');
+      this.snapCameraImmediate();
+    }
+
+    // Render directly by default (bypasses the composer), or through the
+    // composer when the debug toggle re-enables post-processing.
+    if (this.forceDirectRenderer || !this.composer) {
+      if (this.renderer) {
+        try {
+          this.renderer.render(this.scene, this.camera);
+        } catch (err) {
+          console.error('[SceneShell] renderer.render failed:', err);
+        }
+      }
+    } else if (this.composer) {
       try {
         this.composer.render();
-        return;
-      } catch {
+      } catch (err) {
+        console.error('[SceneShell] composer.render failed, falling back to renderer:', err);
         this.composer = null;
+        if (this.renderer) {
+          try {
+            this.renderer.render(this.scene, this.camera);
+          } catch (err2) {
+            console.error('[SceneShell] renderer.render failed:', err2);
+          }
+        }
       }
     }
-    if (this.renderer) {
-      this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Route home for a monster that is returning after losing aggro.
+   *
+   * A* paths begin at the centre of the creature's current NavGrid cell. When
+   * the creature sits off-centre (e.g. placed by a test or a collision response)
+   * that first node can be a fraction of a tile *away* from home, which makes the
+   * first step of a return look like it is heading the wrong way. In that case
+   * start the route at the creature's actual position and skip the cell centre.
+   */
+  private findReturnPath(
+    curX: number,
+    curZ: number,
+    homeX: number,
+    homeZ: number
+  ): NavWaypoint[] | null {
+    const path = this.navGrid?.findPath(curX, curZ, homeX, homeZ);
+    if (!path || path.length === 0) return null;
+    if (path.length === 1) return path;
+    const currentDist = Math.hypot(curX - homeX, curZ - homeZ);
+    const firstDist = Math.hypot(path[0].x - homeX, path[0].z - homeZ);
+    if (firstDist <= currentDist + 1e-6) return path;
+    // The first node is the off-centre cell snap; start straight at the next
+    // waypoint (adjacent to the current cell, so the segment stays on ground).
+    return path.slice(1);
+  }
+
+  /**
+   * Advance one frame along a NavGrid waypoint path, sliding the actor along
+   * the current segment via WorldCollision so it never tunnels through a
+   * collider. Returns the new position plus the next waypoint index; when the
+   * actor reaches the current waypoint it snaps onto it and advances.
+   */
+  private advanceAlongPath(
+    curX: number,
+    curZ: number,
+    path: NavWaypoint[],
+    idx: number,
+    speed: number,
+    dt: number
+  ): { x: number; z: number; idx: number } {
+    if (idx >= path.length) return { x: curX, z: curZ, idx };
+    const wp = path[idx];
+    const dx = wp.x - curX;
+    const dz = wp.z - curZ;
+    const dist = Math.hypot(dx, dz);
+    // Close enough to the waypoint: snap onto it and advance to the next.
+    if (dist <= 0.15) {
+      const next = idx + 1;
+      return next >= path.length
+        ? { x: wp.x, z: wp.z, idx: next }
+        : { x: wp.x, z: wp.z, idx: next };
     }
+    const step = Math.min(dist, speed * dt);
+    const res = this.worldCollision.resolveMovement(
+      curX, curZ, curX + (dx / dist) * step, curZ + (dz / dist) * step, ACTOR_RADIUS
+    );
+    return { x: res.x, z: res.z, idx };
   }
 
   public resize(): void {
@@ -7662,8 +8688,13 @@ export class SceneShell {
     this.camera.updateProjectionMatrix();
     const pr = getRecommendedPixelRatio();
     if (this.renderer) {
-      this.renderer.setPixelRatio(pr);
-      this.renderer.setSize(width, height, false);
+      try {
+        // Cap DPR at 1.5 on touch/mobile devices and 2 on desktop for smooth 60 FPS.
+        this.renderer.setPixelRatio(pr);
+        this.renderer.setSize(width, height, false);
+      } catch {
+        // Ignore renderer resize errors in mock/context-lost environments
+      }
     }
     if (this.composer) {
       try {
@@ -7681,7 +8712,76 @@ export class SceneShell {
     }
   }
 
+  private recreateRenderer(): void {
+    if (!this.hasWebGL) return;
+    const container = this.container;
+    const old = this.renderer;
+    const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
+    const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
+    try {
+      old?.domElement?.remove();
+      old?.dispose?.();
+    } catch {
+      /* noop */
+    }
+    this.renderer = null;
+    this.composer = null;
+    this.bloomPass = null;
+    try {
+      const r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
+      r.setPixelRatio(getRecommendedPixelRatio());
+      r.setSize(width, height, false);
+      try {
+        r.toneMapping = THREE.ACESFilmicToneMapping;
+        r.toneMappingExposure = 1.18;
+        r.shadowMap.enabled = true;
+        const rev = Number.parseInt(THREE.REVISION, 10) || 174;
+        r.shadowMap.type = rev >= 182 ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      } catch {
+        /* noop */
+      }
+      this.renderer = r;
+      this.initPostProcessing(width, height);
+      r.domElement.className = 'scene-canvas';
+      r.domElement.style.cursor = 'grab';
+      r.domElement.style.position = 'absolute';
+      r.domElement.style.inset = '0';
+      r.domElement.style.zIndex = '0';
+      container.appendChild(r.domElement);
+      this.bindPointerEvents(r.domElement);
+      this.contextLost = false;
+      this.webglContextLost = false;
+      // rebind tracked context listeners so dispose() removes them cleanly
+      if (this.onContextLost) {
+        r.domElement.addEventListener('webglcontextlost', this.onContextLost, false);
+      }
+      if (this.onContextRestored) {
+        r.domElement.addEventListener('webglcontextrestored', this.onContextRestored, false);
+      }
+    } catch (err) {
+      console.error('[SceneShell] recreateRenderer failed:', err);
+      this.renderer = null;
+    }
+  }
+
   public dispose(): void {
+    if (this.windowResizeHandler && typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.windowResizeHandler);
+      window.removeEventListener('orientationchange', this.windowResizeHandler);
+      this.windowResizeHandler = null;
+    }
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
+    if (this.pageshowHandler && typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', this.pageshowHandler);
+      this.pageshowHandler = null;
+    }
+    if (this.focusHandler && typeof window !== 'undefined') {
+      window.removeEventListener('focus', this.focusHandler);
+      this.focusHandler = null;
+    }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.hitsplatMgr.dispose();
@@ -7692,6 +8792,7 @@ export class SceneShell {
     this.fountainWaterMesh?.disposeWater();
     this.dawnportFountainWaterMesh?.disposeWater();
     this.textures.dispose();
+    this.contactShadows.dispose();
     this.particleTexture?.dispose();
     this.particleTexture = null;
     if (this.tagSprite) {

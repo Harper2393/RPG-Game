@@ -124,14 +124,14 @@ def run_verification():
                         hairColor: '#6b4423',
                         tunicColor: '#2d5a36',
                         capeColor: '#7c1d26',
-                        skinColor: '#e2c2a3'
+                        skinColor: '#e2c2a3',
+                        gender: 'female'
                     };
                     const payload = {
                         version: 1,
                         savedAt: Date.now(),
                         playerName: live.playerName,
                         appearance: live.appearance,
-                        starterClass: live.starterClass,
                         characterCreated: true,
                         location: live.location,
                         tickCount: live.tickCount,

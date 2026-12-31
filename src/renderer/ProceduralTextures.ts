@@ -12,11 +12,13 @@ export type ProceduralTextureName =
   | 'masonry'
   | 'timber'
   | 'grass'
+  | 'dirt'
   | 'bark'
+  | 'cow'
+  | 'cowAccent'
   | 'slate'
   | 'runes'
   | 'fabric'
-  | 'dirt'
   | 'mossy_stone';
 
 export type FoliageTextureKind =
@@ -720,6 +722,148 @@ function buildBarkSet(): TextureSet {
   }
 
   return finalizeSet(cMap, cBump, cRough, 5.2);
+}
+
+function buildCowSet(): TextureSet {
+  const cMap = makeCanvas();
+  const cBump = makeCanvas();
+  const cRough = makeCanvas();
+  if (!cMap || !cBump || !cRough) return emptySet();
+
+  const s = TEX_SIZE;
+  const k = s / 512;
+  const rng = mulberry32(6311);
+
+  // Bright white dairy coat base with soft broad tonal variation.
+  cMap.ctx.fillStyle = '#ffffff';
+  cMap.ctx.fillRect(0, 0, s, s);
+  cBump.ctx.fillStyle = '#808080';
+  cBump.ctx.fillRect(0, 0, s, s);
+  cRough.ctx.fillStyle = '#d8d8d8';
+  cRough.ctx.fillRect(0, 0, s, s);
+
+  for (let i = 0; i < 22; i++) {
+    const x = rng() * s;
+    const y = rng() * s;
+    const r = (140 + rng() * 240) * k;
+    const wash = cMap.ctx.createRadialGradient(x, y, 0, x, y, r);
+    wash.addColorStop(0, 'rgba(255,255,250,0.18)');
+    wash.addColorStop(1, 'rgba(0,0,0,0)');
+    cMap.ctx.fillStyle = wash;
+    cMap.ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    cBump.ctx.fillStyle = rng() > 0.5 ? 'rgba(214,214,214,0.10)' : 'rgba(86,86,86,0.10)';
+    cBump.ctx.beginPath();
+    cBump.ctx.arc(x, y, r, 0, Math.PI * 2);
+    cBump.ctx.fill();
+  }
+
+  // Fine fur speckle (white/gray only, no brown).
+  for (let i = 0; i < 1200; i++) {
+    const x = rng() * s;
+    const y = rng() * s;
+    const light = rng() > 0.42;
+    cMap.ctx.fillStyle = light ? 'rgba(255,255,250,0.16)' : 'rgba(200,200,196,0.10)';
+    cMap.ctx.fillRect(x, y, 2 * k, 2 * k);
+    cRough.ctx.fillStyle = light ? 'rgba(242,242,242,0.20)' : 'rgba(188,188,188,0.18)';
+    cRough.ctx.fillRect(x, y, 3 * k, 3 * k);
+  }
+
+  // Black dairy spots: overlapping organic blobs with a soft shadow edge.
+  const spotCount = 22;
+  for (let i = 0; i < spotCount; i++) {
+    const cx = rng() * s;
+    const cy = rng() * s;
+    const radius = (30 + rng() * 115) * k;
+    const blobs = 3 + Math.floor(rng() * 5);
+    const spots: Array<[number, number, number]> = [];
+    for (let b = 0; b < blobs; b++) {
+      const a = rng() * Math.PI * 2;
+      const d = rng() * radius * 0.55;
+      spots.push([cx + Math.cos(a) * d, cy + Math.sin(a) * d, radius * (0.45 + rng() * 0.65)]);
+    }
+
+    cMap.ctx.fillStyle = 'rgba(44, 37, 30, 0.22)';
+    for (const [px, py, pr] of spots) {
+      cMap.ctx.beginPath();
+      cMap.ctx.ellipse(px + 5 * k, py + 7 * k, pr, pr * 0.82, rng() * Math.PI, 0, Math.PI * 2);
+      cMap.ctx.fill();
+    }
+
+    cMap.ctx.fillStyle = '#1d1b18';
+    for (const [px, py, pr] of spots) {
+      cMap.ctx.beginPath();
+      cMap.ctx.ellipse(px, py, pr, pr * (0.62 + rng() * 0.35), rng() * Math.PI, 0, Math.PI * 2);
+      cMap.ctx.fill();
+    }
+
+    // Subtle mottling inside the black patch.
+    for (let b = 0; b < 22; b++) {
+      const px = cx + (rng() - 0.5) * radius * 1.7;
+      const py = cy + (rng() - 0.5) * radius * 1.7;
+      cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(66, 59, 50, 0.26)' : 'rgba(18, 16, 14, 0.32)';
+      cMap.ctx.fillRect(px, py, (2 + rng() * 5) * k, (2 + rng() * 5) * k);
+    }
+
+    cBump.ctx.fillStyle = '#2a2a2a';
+    for (const [px, py, pr] of spots) {
+      cBump.ctx.beginPath();
+      cBump.ctx.ellipse(px, py, pr, pr * 0.8, rng() * Math.PI, 0, Math.PI * 2);
+      cBump.ctx.fill();
+    }
+    cRough.ctx.fillStyle = '#b8b8b8';
+    for (const [px, py, pr] of spots) {
+      cRough.ctx.beginPath();
+      cRough.ctx.ellipse(px, py, pr, pr * 0.8, rng() * Math.PI, 0, Math.PI * 2);
+      cRough.ctx.fill();
+    }
+  }
+
+  return finalizeSet(cMap, cBump, cRough, 2.2);
+}
+
+function buildCowAccentSet(): TextureSet {
+  const cMap = makeCanvas();
+  const cBump = makeCanvas();
+  const cRough = makeCanvas();
+  if (!cMap || !cBump || !cRough) return emptySet();
+
+  const s = TEX_SIZE;
+  const k = s / 512;
+  const rng = mulberry32(7419);
+
+  // Pink muzzle/udder base with soft mottling.
+  cMap.ctx.fillStyle = '#e8b4ab';
+  cMap.ctx.fillRect(0, 0, s, s);
+  cBump.ctx.fillStyle = '#808080';
+  cBump.ctx.fillRect(0, 0, s, s);
+  cRough.ctx.fillStyle = '#d8d8d8';
+  cRough.ctx.fillRect(0, 0, s, s);
+
+  for (let i = 0; i < 120; i++) {
+    const x = rng() * s;
+    const y = rng() * s;
+    const r = (18 + rng() * 90) * k;
+    const wash = cMap.ctx.createRadialGradient(x, y, 0, x, y, r);
+    wash.addColorStop(0, rng() > 0.5 ? 'rgba(226,160,150,0.30)' : 'rgba(246,201,190,0.26)');
+    wash.addColorStop(1, 'rgba(0,0,0,0)');
+    cMap.ctx.fillStyle = wash;
+    cMap.ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    cBump.ctx.fillStyle = rng() > 0.5 ? 'rgba(206,206,206,0.14)' : 'rgba(92,92,92,0.14)';
+    cBump.ctx.beginPath();
+    cBump.ctx.arc(x, y, r, 0, Math.PI * 2);
+    cBump.ctx.fill();
+  }
+
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * s;
+    const y = rng() * s;
+    cMap.ctx.fillStyle = rng() > 0.5 ? 'rgba(196,122,114,0.16)' : 'rgba(248,211,200,0.18)';
+    cMap.ctx.fillRect(x, y, (2 + rng() * 5) * k, (2 + rng() * 5) * k);
+    cRough.ctx.fillStyle = rng() > 0.5 ? 'rgba(214,214,214,0.16)' : 'rgba(188,188,188,0.16)';
+    cRough.ctx.fillRect(x, y, (2 + rng() * 5) * k, (2 + rng() * 5) * k);
+  }
+
+  return finalizeSet(cMap, cBump, cRough, 1.6);
 }
 
 function buildSlateSet(): TextureSet {
@@ -1673,11 +1817,13 @@ export function createProceduralTextures(): ProceduralTextureLibrary {
     masonry: buildMasonrySet,
     timber: buildTimberSet,
     grass: buildGrassSet,
+    dirt: buildDirtSet,
     bark: buildBarkSet,
+    cow: buildCowSet,
+    cowAccent: buildCowAccentSet,
     slate: buildSlateSet,
     runes: buildRunesSet,
     fabric: buildFabricSet,
-    dirt: buildDirtSet,
     mossy_stone: buildMossyStoneSet
   };
 

@@ -270,19 +270,24 @@ export function disengagePlayerCombat(state: GameState, options: DisengageOption
       we.currentHp = enemyHp;
     }
 
-    if (spawnId && enemyHp > 0 && state.worldEnemies[enemyId]) {
-      state.worldEnemies[enemyId].currentHp = enemyHp;
+    if (spawnId && enemyHp > 0 && state.worldEnemies[key]) {
+      state.worldEnemies[key].currentHp = enemyHp;
     }
 
     if (options.keepAggro && we.currentHp > 0) {
-      we.aggroed = true;
-      we.inCombat = true;
-      we.inAttackRange = we.inAttackRange ?? true;
-      const existingCd = state.combat.enemyCooldownTicks;
-      we.attackCooldownTicks = Math.max(
-        1,
-        Math.min(maxSpeed, Number.isFinite(existingCd) && existingCd > 0 ? existingCd : 1)
-      );
+      // Preserve existing aggro only. A cancel before the first attack roll
+      // must leave a passive enemy completely unaggroed, so never (re-)provoke
+      // an enemy that has not yet been struck.
+      if (we.aggroed) {
+        we.aggroed = true;
+        we.inCombat = true;
+        we.inAttackRange = we.inAttackRange ?? true;
+        const existingCd = state.combat.enemyCooldownTicks;
+        we.attackCooldownTicks = Math.max(
+          1,
+          Math.min(maxSpeed, Number.isFinite(existingCd) && existingCd > 0 ? existingCd : 1)
+        );
+      }
     } else if (options.dropAllAggro) {
       we.aggroed = false;
       we.inCombat = false;
@@ -317,7 +322,7 @@ export function setEnemyPursuitState(
   }
   let we = state.worldEnemies[key];
   if (!we) {
-    const baseHp = state.worldEnemies[enemyId]?.currentHp;
+    const baseHp = state.worldEnemies[key]?.currentHp;
     const maxHp = enemy?.maxHp ?? 10;
     const initialHp =
       baseHp !== undefined && baseHp > 0 && baseHp < maxHp ? baseHp : maxHp;
@@ -383,8 +388,12 @@ export function startCombat(
       enemyId: enemy.id,
       currentHp: startHp,
       maxHp: enemy.maxHp,
-      inCombat: true,
-      aggroed: true,
+      // A selected target is not yet aggroed. Aggression (chase + retaliation)
+      // is triggered only on the player's first attack roll, see
+      // performPlayerAttack. Tapping to attack or walking into range must not
+      // provoke a passive enemy.
+      inCombat: false,
+      aggroed: false,
       inAttackRange: true,
       attackCooldownTicks: Math.min(2, Math.max(1, enemy.attackSpeedTicks))
     };
@@ -393,9 +402,14 @@ export function startCombat(
     if (worldEnemy.currentHp <= 0) {
       worldEnemy.currentHp = enemy.maxHp;
     }
-    worldEnemy.inCombat = true;
-    worldEnemy.aggroed = true;
     worldEnemy.inAttackRange = true;
+    // Re-entering combat must not (re-)provoke a passive enemy. Preserve
+    // existing aggro only when the enemy was already provoked; otherwise make
+    // the unaggroed state explicit.
+    if (worldEnemy.aggroed !== true) {
+      worldEnemy.aggroed = false;
+      worldEnemy.inCombat = false;
+    }
     worldEnemy.attackCooldownTicks = Math.max(
       1,
       Math.min(enemy.attackSpeedTicks, worldEnemy.attackCooldownTicks ?? 2)
@@ -687,7 +701,11 @@ function handleEnemyDeath(state: GameState, enemy: EnemyDef, rng: RngFn): void {
 
   if (state.combat) {
     state.combat.enemyHp = 0;
-    state.combat.respawnDelayTicks = ENEMY_RESPAWN_TICKS;
+    // Clear the player's active combat target and pending attack task. A slain
+    // enemy must not remain the player's combat target: when it respawns the
+    // player must manually re-target it instead of resuming auto-attacks on it.
+    disengagePlayerCombat(state);
+    state.activeTask = { kind: 'idle' };
   }
 }
 
@@ -818,6 +836,14 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
     );
   }
 
+  // Provocation: the enemy becomes aggroed (and will retaliate) only on the
+  // player's first actual attack roll, whether it hits or misses. Selecting
+  // the target or walking into range does not by itself aggro a passive enemy.
+  const combatKey = state.combat!.spawnId ?? state.combat!.enemyId;
+  if (state.worldEnemies?.[combatKey]?.aggroed !== true) {
+    setEnemyPursuitState(state, combatKey, enemy.id, true, true);
+  }
+
   const hitChance = calculateHitChance(attackRoll, enemyDefRoll);
   const hit = rng() < hitChance;
   const damage = hit
@@ -830,9 +856,6 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
       const key = state.combat!.spawnId ?? state.combat!.enemyId;
       if (state.worldEnemies[key]) {
         state.worldEnemies[key].currentHp = state.combat!.enemyHp;
-      }
-      if (state.worldEnemies[state.combat!.enemyId]) {
-        state.worldEnemies[state.combat!.enemyId].currentHp = state.combat!.enemyHp;
       }
     }
     state.stats.totalDamageDealt += damage;
@@ -969,10 +992,6 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
           state.worldEnemies[key].currentHp = enemy.maxHp;
           state.worldEnemies[key].inCombat = true;
         }
-        if (state.worldEnemies[enemy.id]) {
-          state.worldEnemies[enemy.id].currentHp = enemy.maxHp;
-          state.worldEnemies[enemy.id].inCombat = true;
-        }
       }
       state.combat.playerCooldownTicks = 1;
       state.combat.enemyCooldownTicks = 2;
@@ -987,13 +1006,24 @@ export function stepCombatTick(state: GameState, rng: RngFn = Math.random): void
   state.activeTask.ticksRequired = playerSpeed;
   state.activeTask.ticksElapsed = Math.max(0, playerSpeed - state.combat.playerCooldownTicks);
 
+  // The enemy only retaliates once it has been provoked by the player's first
+  // attack roll. Before that, its cooldown ticks down but it does not strike.
+  const combatKey = state.combat.spawnId ?? state.combat.enemyId;
+  const worldEnemy = state.worldEnemies?.[combatKey];
+  const enemyAggroed = worldEnemy?.aggroed === true;
+
   if (state.combat.playerCooldownTicks <= 0) {
     state.combat.playerCooldownTicks = playerSpeed;
     const killed = performPlayerAttack(state, enemy, rng);
     if (killed || !state.combat) return;
   }
 
-  if (state.combat && state.combat.enemyCooldownTicks <= 0 && state.combat.enemyHp > 0) {
+  if (
+    state.combat &&
+    state.combat.enemyCooldownTicks <= 0 &&
+    state.combat.enemyHp > 0 &&
+    enemyAggroed
+  ) {
     state.combat.enemyCooldownTicks = enemy.attackSpeedTicks;
     if (state.worldEnemies) {
       const key = state.combat.spawnId ?? state.combat.enemyId;
@@ -1039,6 +1069,12 @@ export function stepChasingEnemiesTick(state: GameState, rng: RngFn = Math.rando
 
     if (we.inAttackRange !== false && nextCd <= 0) {
       we.attackCooldownTicks = Math.max(1, enemy.attackSpeedTicks);
+      // Auto-retaliate: an enemy that strikes an idle player with Auto-Retaliate
+      // enabled is immediately engaged in return — the player targets and
+      // attacks back instead of only taking the hit.
+      if (state.autoRetaliate && state.activeTask.kind === 'idle' && state.currentHp > 0) {
+        triggerEnemyAggro(state, we.enemyId, rng);
+      }
       performEnemyAttack(state, enemy, rng);
       if (state.currentHp <= 0 || !we.aggroed) {
         return;
