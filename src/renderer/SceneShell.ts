@@ -5300,17 +5300,17 @@ export class SceneShell {
       depth: 185,
       segments: 40,
       deepColor: '#0e2842',
-      shallowColor: '#1e506b',
+      shallowColor: '#1f536e',
       foamColor: '#98b4c4',
       sunColor: '#ffbe6b',
       twilightColor: '#2d2552',
       fogColor: FOG_COLOR_HEX,
       fogDensity: FOG_DENSITY,
       sunDirection: SUN_DIR,
-      normalMap: this.textures.getWaterNormal(1, 2),
-      isOcean: false
+      normalMap: this.textures.getWaterNormal(1, 1),
+      isOcean: true
     });
-    this.riverWaterMesh.position.set(SILVERBROOK_RIVER_X, -0.22, -20);
+    this.riverWaterMesh.position.set(SILVERBROOK_RIVER_X, OCEAN_WATER_Y, -20);
     this.scene.add(this.riverWaterMesh);
 
     // 2. Two Wooden River Bridges with solid 3D side railings & WalkableDeck registration
@@ -5429,7 +5429,7 @@ export class SceneShell {
 
     addEastTree(32.5, -11.5, 'oak_tree', 'Silverbrook Oak', 'oak');
     addEastTree(36.0, 9.5, 'oak_tree', 'Valley Oak', 'oak');
-    addEastTree(46.2, 6.2, 'willow_tree', 'Riverbank Willow', 'willow');
+    addEastTree(40.0, 4.0, 'willow_tree', 'Riverbank Willow', 'willow');
     addEastTree(47.0, -14.8, 'willow_tree', 'Silverbrook Willow', 'willow');
     addEastTree(63.2, -10.5, 'maple_tree', 'Crimson Maple', 'maple');
     addEastTree(66.5, 19.5, 'maple_tree', 'Valley Maple', 'maple');
