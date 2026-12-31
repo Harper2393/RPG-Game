@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+// post-processing disabled
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { soundEffects } from '../audio/SoundEffects';
 import { getEnemyDef } from '../data/enemiesData';
@@ -541,55 +539,6 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
-const TWILIGHT_GRADE_SHADER = {
-  uniforms: {
-    tDiffuse: { value: null },
-    uOffset: { value: 0.78 },
-    uDarkness: { value: 0.38 },
-    uSaturation: { value: 0.94 },
-    uContrast: { value: 1.045 },
-    uShadowTint: { value: new THREE.Color('#2a2045') },
-    uHighlightTint: { value: new THREE.Color('#ffbe6b') }
-  },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform float uOffset;
-    uniform float uDarkness;
-    uniform float uSaturation;
-    uniform float uContrast;
-    uniform vec3 uShadowTint;
-    uniform vec3 uHighlightTint;
-    varying vec2 vUv;
-
-    void main() {
-      vec4 texel = texture2D(tDiffuse, vUv);
-      vec3 col = texel.rgb;
-      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      // Subtle painterly desaturation matching Twilight Princess palette
-      col = mix(vec3(luma), col, uSaturation);
-      // Gentle S-curve contrast lift
-      col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
-      // Cool indigo-violet shadow / warm golden-amber highlight split-tone
-      float shadowW = smoothstep(0.55, 0.05, luma);
-      float highW = smoothstep(0.45, 0.95, luma);
-      col = mix(col, col * mix(vec3(1.0), uShadowTint * 2.25, 0.16), shadowW);
-      col += uHighlightTint * highW * 0.035;
-      // Soft radial vignette
-      vec2 uv = (vUv - vec2(0.5)) * vec2(uOffset * 2.0);
-      float vig = clamp(1.0 - dot(uv, uv) * uDarkness * 0.42, 0.35, 1.0);
-      col *= vig;
-      // Clamp so no NaN/Inf reaches the bloom/tone-mapping passes.
-      gl_FragColor = vec4(clamp(col, 0.0, 4.0), texel.a);
-    }
-  `
-};
 
 function createSplatFallbackTexture(hex: string): THREE.DataTexture {
   const c = new THREE.Color(hex);
@@ -1368,41 +1317,14 @@ export class SceneShell {
     this.bloomPass = null;
   }
 
-  private initPostProcessing(width: number, height: number): void {
+  private initPostProcessing(_width: number, _height: number): void {
     if (!this.renderer) return;
     this.disposeComposer();
-    let composer: EffectComposer | null = null;
-    try {
-      composer = new EffectComposer(this.renderer);
-      const pr = getRecommendedPixelRatio();
-      if (typeof composer.setPixelRatio === 'function') {
-        composer.setPixelRatio(pr);
-      }
-      composer.setSize(width, height);
-      composer.addPass(new RenderPass(this.scene, this.camera));
-      const bloomRes = this.getBloomResolution(width, height);
-      const bloom = new UnrealBloomPass(bloomRes, 0.28, 0.48, 0.88);
-      composer.addPass(bloom);
-      // Re-apply half-res after addPass since EffectComposer.addPass calls pass.setSize at full res
-      bloom.setSize(bloomRes.x, bloomRes.y);
-      composer.addPass(new OutputPass());
-      const gradePass = new ShaderPass(TWILIGHT_GRADE_SHADER);
-      if (gradePass.uniforms?.uOffset) gradePass.uniforms.uOffset.value = 0.78;
-      if (gradePass.uniforms?.uDarkness) gradePass.uniforms.uDarkness.value = 0.38;
-      composer.addPass(gradePass);
-      this.composer = composer;
-      this.bloomPass = bloom;
-    } catch {
-      try {
-        composer?.dispose();
-      } catch {
-        // Ignore cleanup failure on partial composer initialization
-      }
-      this.composer = null;
-      this.bloomPass = null;
-    }
+    // Disabled: post-processing/bloom removed to avoid NaN blackout.
+    this.composer = null;
+    this.bloomPass = null;
+    return;
   }
-
   private initOverheadTagSprite(): void {
     if (!canUse2DCanvas()) return;
     const canvas = document.createElement('canvas');
@@ -1858,37 +1780,9 @@ export class SceneShell {
    * parent scene/world group and never turn off the renderer/composer.
    */
   private updateCameraOcclusion(): void {
-    // Restore every occludable sub-mesh each frame so nothing stays hidden.
+    // Disabled: camera occlusion must never hide meshes/parent groups.
     for (const mesh of this.occludableMeshes) {
       mesh.visible = true;
-    }
-    if (!this.playerGroup || !this.camera) return;
-
-    const camPos = this.camera.position;
-    const target = this.playerGroup.position.clone();
-    target.y += 1.4; // aim at the player's upper body so overhead canopies can fade
-    const dist = camPos.distanceTo(target);
-    if (!Number.isFinite(dist) || dist <= 0.0) return;
-
-    const dir = new THREE.Vector3().subVectors(target, camPos).normalize();
-    this.raycaster.set(camPos, dir);
-    this.raycaster.near = 0.05;
-    this.raycaster.far = dist;
-
-    // Cheap pre-filter: only raycast occludables that can possibly lie on the
-    // camera->player sight line.
-    const candidates = this.occludableMeshes.filter(
-      (m) => m.parent !== null && camPos.distanceTo(m.position) <= dist + 2.0
-    );
-    const hits = this.raycaster.intersectObjects(candidates, false);
-    if (hits.length > 0) {
-      const hit = hits[0];
-      const mesh = hit.object as THREE.Mesh;
-      // Only the individual tagged occludable sub-mesh is affected; never a
-      // parent group, never the scene/world rendering.
-      if (mesh.userData.occludable === true && hit.distance < dist) {
-        mesh.visible = false;
-      }
     }
   }
 
