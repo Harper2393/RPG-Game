@@ -516,7 +516,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
     const m = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, d), dawnStreet));
     m.position.set(x, townY - 0.025 + yOff, z);
     m.receiveShadow = true;
-    scene.add(m);
+    // Rendered seamlessly by the multi-texture terrain splat shader in SceneShell
+    // without hard rectangular slab overlays; keep patch registration for vertex colors & grass keepouts.
     terrainEdges.addPatch({
       id: `dawnport_avenue_${avenueIndex++}`,
       minX: x - w * 0.5,
@@ -985,7 +986,7 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   const residentialRoad = castShadowMesh(new THREE.Mesh(new THREE.BoxGeometry(72.0, 0.05, 9.0), dawnStreet));
   residentialRoad.position.set(102.0, townY - 0.02, -12.0);
   residentialRoad.receiveShadow = true;
-  scene.add(residentialRoad);
+  // Rendered seamlessly by the terrain splat shader; keep patch & keepout registration.
   terrainEdges.addPatch({
     id: 'dawnport_residential_road',
     minX: 66,
