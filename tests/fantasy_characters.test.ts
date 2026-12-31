@@ -3,7 +3,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { getEnemyDef } from '../src/data/enemiesData';
 import { createEmptyEquipment } from '../src/engine/equipment';
+import { GameEngine } from '../src/engine/game';
+import { createMemoryStorage } from '../src/engine/persistence';
 import { createInitialGameState } from '../src/engine/state';
+import { HairStyle } from '../src/engine/types';
 import {
   applyPlayerAppearance,
   syncPlayerEquipmentMeshes
@@ -13,6 +16,7 @@ import {
   createProceduralTextures
 } from '../src/renderer/ProceduralTextures';
 import { SceneShell } from '../src/renderer/SceneShell';
+import { HudController } from '../src/ui/HudController';
 import {
   animateSculptedMonster,
   animateSculptedNpc,
@@ -396,6 +400,149 @@ describe('Phase 3: Stylized Fantasy Characters, NPCs & Creatures', () => {
 
       // Verify SceneShell render loop ticks all sculpted animations cleanly
       expect(() => shell.render(16.6)).not.toThrow();
+    } finally {
+      shell.dispose();
+      container.remove();
+    }
+  });
+
+  it('builds all 9 sculpted multi-strand hairstyles with zero NaN vertices, exclusive toggles, and matte painterly roughness', () => {
+    const allStyles: HairStyle[] = [
+      'swept',
+      'shaggy',
+      'side_part',
+      'short',
+      'long',
+      'ponytail',
+      'twin_braids',
+      'top_knot',
+      'wavy_curls'
+    ];
+    const rig = createSculptedPlayer(textures);
+
+    // Matte painterly roughness on skin, hair, tunic, cape, and armor trim
+    expect(rig.skinMat.roughness).toBeGreaterThanOrEqual(0.78);
+    expect(rig.hairMat.roughness).toBeGreaterThanOrEqual(0.78);
+    expect(rig.tunicMat.roughness).toBeGreaterThanOrEqual(0.78);
+    expect(rig.capeMat.roughness).toBeGreaterThanOrEqual(0.78);
+
+    // Check every mesh in every hairstyle has >= 10 meshes, 0 NaN vertices, and exclusive toggle
+    expect(Object.keys(rig.hairStyles).sort()).toEqual([...allStyles].sort());
+    for (const style of allStyles) {
+      const group = rig.hairStyles[style];
+      expect(group).toBeInstanceOf(THREE.Group);
+      let meshCount = 0;
+      group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          meshCount++;
+          const pos = obj.geometry.attributes.position as THREE.BufferAttribute;
+          expect(pos.count).toBeGreaterThan(0);
+          for (let i = 0; i < pos.count; i++) {
+            expect(Number.isFinite(pos.getX(i))).toBe(true);
+            expect(Number.isFinite(pos.getY(i))).toBe(true);
+            expect(Number.isFinite(pos.getZ(i))).toBe(true);
+          }
+          if (obj.material instanceof THREE.MeshStandardMaterial && obj.material.emissiveIntensity === 0) {
+            expect(obj.material.roughness).toBeGreaterThanOrEqual(0.78);
+          }
+        }
+      });
+      expect(meshCount, `Style ${style} should have >= 10 sculpted meshes`).toBeGreaterThanOrEqual(10);
+
+      applyPlayerAppearance(rig, {
+        headgear: 'hair',
+        hairStyle: style,
+        hairColor: '#6b4423',
+        tunicColor: '#2d5a36',
+        capeColor: '#7c1d26',
+        skinColor: '#e2c2a3',
+        gender: 'male'
+      });
+      expect(rig.hairGroup.visible).toBe(true);
+      expect(rig.hairStyles[style].visible).toBe(true);
+      expect(rig.templeLocksGroup.visible).toBe(false);
+      for (const other of allStyles) {
+        if (other !== style) expect(rig.hairStyles[other].visible).toBe(false);
+      }
+    }
+
+    // Cosmetic Knight Helm sibling shows for headgear='helm' while keeping headSocket empty
+    const cosmeticHelm = rig.helmGroup.getObjectByName('knightHelmCosmetic');
+    expect(cosmeticHelm).toBeInstanceOf(THREE.Group);
+    applyPlayerAppearance(rig, {
+      headgear: 'helm',
+      hairStyle: 'swept',
+      hairColor: '#6b4423',
+      tunicColor: '#2d5a36',
+      capeColor: '#7c1d26',
+      skinColor: '#e2c2a3',
+      gender: 'male'
+    });
+    expect(rig.helmGroup.visible).toBe(true);
+    expect(rig.headSocket.children.length).toBe(0);
+    expect(cosmeticHelm!.visible).toBe(true);
+    expect(rig.templeLocksGroup.visible).toBe(false);
+
+    // Ranger Hood shows templeLocksGroup and hides cosmetic helm
+    applyPlayerAppearance(rig, {
+      headgear: 'hood',
+      hairStyle: 'swept',
+      hairColor: '#6b4423',
+      tunicColor: '#2d5a36',
+      capeColor: '#7c1d26',
+      skinColor: '#e2c2a3',
+      gender: 'male'
+    });
+    expect(rig.hoodGroup.visible).toBe(true);
+    expect(rig.templeLocksGroup.visible).toBe(true);
+    expect(cosmeticHelm!.visible).toBe(false);
+  });
+
+  it('renders all 10 Character Creation hair and headgear options in HudController and softens SceneShell lighting', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const engine = new GameEngine();
+    const storage = createMemoryStorage();
+    const hud = new HudController({ root, engine, storage });
+
+    const expectedLabels = [
+      'Swept Hero',
+      'Shaggy Wolf',
+      'Side Part',
+      'Long Flowing',
+      'High Ponytail',
+      'Twin Braids',
+      'Top Knot',
+      'Wavy Curls',
+      'Ranger Hood',
+      'Knight Helm'
+    ];
+    const buttons = Array.from(
+      root.querySelectorAll('button[data-action="set-hair-style"], button[data-action="set-headgear"]')
+    );
+    expect(buttons.length).toBe(10);
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(expectedLabels);
+    hud.dispose();
+    root.remove();
+
+    const container = document.createElement('div');
+    Object.defineProperty(container, 'clientWidth', { value: 844, configurable: true });
+    Object.defineProperty(container, 'clientHeight', { value: 390, configurable: true });
+    document.body.appendChild(container);
+    const shell = new SceneShell(container);
+    try {
+      let sun: THREE.DirectionalLight | null = null;
+      let hemi: THREE.HemisphereLight | null = null;
+      shell.scene.traverse((obj) => {
+        if (obj instanceof THREE.DirectionalLight && obj.castShadow) sun = obj;
+        if (obj instanceof THREE.HemisphereLight) hemi = obj;
+      });
+      expect(sun).not.toBeNull();
+      expect(hemi).not.toBeNull();
+      expect(sun!.intensity).toBeLessThanOrEqual(1.6);
+      expect(hemi!.intensity).toBeGreaterThanOrEqual(2.2);
+      expect(hemi!.groundColor.getHexString()).toBe('2a2045');
+      expect(sun!.color.getHexString()).toBe('ffbe6b');
     } finally {
       shell.dispose();
       container.remove();

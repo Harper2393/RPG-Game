@@ -413,7 +413,16 @@ export interface GameStats {
 }
 
 export type HeadgearStyle = 'hood' | 'helm' | 'hair';
-export type HairStyle = 'swept' | 'short' | 'long' | 'ponytail';
+export type HairStyle =
+  | 'swept'
+  | 'shaggy'
+  | 'side_part'
+  | 'short'
+  | 'long'
+  | 'ponytail'
+  | 'twin_braids'
+  | 'top_knot'
+  | 'wavy_curls';
 export type Gender = 'male' | 'female';
 
 export interface CharacterAppearance {
