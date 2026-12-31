@@ -1876,7 +1876,7 @@ export class SceneShell {
     this.sunLight = new THREE.DirectionalLight('#ffbe6b', 0.95);
     this.sunLight.position.copy(SUN_DIR).multiplyScalar(32);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.radius = 2.6;
     this.sunLight.shadow.camera.left = -26;
     this.sunLight.shadow.camera.right = 26;
