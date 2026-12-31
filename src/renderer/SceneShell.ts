@@ -310,6 +310,7 @@ export interface SceneInteraction {
     | 'move';
   id?: string;
   name?: string;
+  examine?: string;
   spawnId?: string;
   lootId?: number;
   targetPos?: THREE.Vector3;
@@ -952,6 +953,8 @@ interface AmbientNpcInstance {
   speed: number;
   radius: number;
   phase: number;
+  /** Whether this NPC is currently in conversation (pauses wandering). */
+  talking: boolean;
   /** Current NavGrid A* waypoint route (cell centres), or null. */
   navPath: NavWaypoint[] | null;
   /** Index into navPath of the next waypoint to reach. */
@@ -2470,6 +2473,15 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
   public setCameraFocusMode(mode: CameraFocusMode, npcId?: string, immediate = false): void {
     if (mode !== 'npc_dialogue') this.dialogueNpcTurn = null;
+    // Track pause-while-talking state on ambient NPCs so the wander loop skips
+    // them while a conversation is open and resumes when it closes.
+    const wasDialogue = this.focusMode === 'npc_dialogue';
+    if (mode === 'npc_dialogue' && npcId) {
+      const inst = this.ambientNpcs.find((n) => n.id === npcId);
+      if (inst) inst.talking = true;
+    } else if (wasDialogue) {
+      for (const n of this.ambientNpcs) n.talking = false;
+    }
     if (mode === 'character_creation') {
       if (this.focusMode === 'gameplay') {
         this.savedGameplayCamera = {
@@ -6630,9 +6642,11 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           speed: spec.speed,
           radius: spec.radius,
           phase: spec.phase,
+          talking: false,
           navPath: null,
           navPathIdx: 0
         });
+        return rig;
       }
     });
 
@@ -6681,15 +6695,45 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           speed: spec.speed,
           radius: spec.radius,
           phase: spec.phase,
+          talking: false,
           navPath: null,
           navPathIdx: 0
         });
+        return rig;
       }
     });
 
     // Phase 4 — Ambient Non-Combat Town & Road Life.
-    buildAmbientTownLife();
-
+    buildAmbientTownLife({
+      scene: this.scene,
+      textures: this.textures,
+      getSurfaceY: (x: number, z: number) => this.getSurfaceY(x, z),
+      addContactShadow: (getX: () => number, getZ: () => number, scale: number) =>
+        this.addContactShadow(getX, getZ, scale),
+      registerInteractive: (object: THREE.Object3D, interaction: SceneInteraction) =>
+        this.registerInteractive(object, interaction),
+      spawnAmbientNpc: (spec) => {
+        const rig = createSculptedNpc(spec, this.textures);
+        rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
+        this.scene.add(rig.root);
+        this.npcRigs.push(rig);
+        this.ambientNpcs.push({
+          id: spec.id,
+          rig,
+          homeX: spec.x,
+          homeZ: spec.z,
+          curX: spec.x,
+          curZ: spec.z,
+          speed: spec.speed,
+          radius: spec.radius,
+          phase: spec.phase,
+          talking: false,
+          navPath: null,
+          navPathIdx: 0
+        });
+        return rig;
+      }
+    });
     // Explicitly rebake the unified NavGrid after cluster registration so the
     // A*/wander navigation data covers the new groves and quarry (bake is
     // idempotent and safe to call after the full world collision is known).
@@ -7068,20 +7112,22 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   private buildActionForInteraction(
     interaction: SceneInteraction,
     point: THREE.Vector3
-  ): ContextMenuAction | null {
+  ): ContextMenuAction[] | null {
     switch (interaction.type) {
       case 'combat': {
         const inst = interaction.spawnId ? this.monsterMap.get(interaction.spawnId) : undefined;
         const def = interaction.id ? getEnemyDef(interaction.id) : undefined;
         const enemyName = inst?.name ?? def?.name ?? interaction.name ?? 'Enemy';
         const enemyLvl = inst?.combatLevel ?? def?.combatLevel ?? 1;
-        return {
-          label: `Attack ${enemyName} (level-${enemyLvl})`,
-          priority: 1,
-          interaction,
-          point,
-          action: () => this.triggerInteraction(interaction, point)
-        };
+        return [
+          {
+            label: `Attack ${enemyName} (level-${enemyLvl})`,
+            priority: 1,
+            interaction,
+            point,
+            action: () => this.triggerInteraction(interaction, point)
+          }
+        ];
       }
       case 'loot': {
         const vis =
@@ -7093,13 +7139,15 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           interaction.name && interaction.name.startsWith('Take ')
             ? interaction.name
             : `Take ${itemName}${qty > 1 ? ` (${qty})` : ''}`;
-        return {
-          label,
-          priority: 2,
-          interaction,
-          point,
-          action: () => this.triggerInteraction(interaction, point)
-        };
+        return [
+          {
+            label,
+            priority: 2,
+            interaction,
+            point,
+            action: () => this.triggerInteraction(interaction, point)
+          }
+        ];
       }
       case 'gathering': {
         const node = interaction.id ? getGatheringNodeDef(interaction.id) : undefined;
@@ -7113,63 +7161,87 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
               ? 'Net'
               : 'Fish';
         }
-        return {
-          label: `${verb} ${name}`,
-          priority: 3,
-          interaction,
-          point,
-          action: () => this.triggerInteraction(interaction, point)
-        };
+        return [
+          {
+            label: `${verb} ${name}`,
+            priority: 3,
+            interaction,
+            point,
+            action: () => this.triggerInteraction(interaction, point)
+          }
+        ];
       }
       case 'cooking':
       case 'smithing':
       case 'crafting': {
         const name = interaction.name ?? 'Station';
-        return {
-          label: `Use ${name}`,
-          priority: 3,
-          interaction,
-          point,
-          action: () => this.triggerInteraction(interaction, point)
-        };
+        return [
+          {
+            label: `Use ${name}`,
+            priority: 3,
+            interaction,
+            point,
+            action: () => this.triggerInteraction(interaction, point)
+          }
+        ];
       }
       case 'shop': {
         const name = interaction.name ?? 'Shop';
-        return {
-          label: `Trade ${name}`,
-          priority: 3,
-          interaction,
-          point,
-          action: () => this.triggerInteraction(interaction, point)
-        };
+        return [
+          {
+            label: `Trade ${name}`,
+            priority: 3,
+            interaction,
+            point,
+            action: () => this.triggerInteraction(interaction, point)
+          }
+        ];
       }
       case 'bank': {
-        return {
-          label: `Use Bank`,
-          priority: 3,
-          interaction,
-          point,
-          action: () => this.triggerInteraction(interaction, point)
-        };
+        return [
+          {
+            label: `Use Bank`,
+            priority: 3,
+            interaction,
+            point,
+            action: () => this.triggerInteraction(interaction, point)
+          }
+        ];
       }
       case 'inspect': {
-        return {
-          label: `Inspect ${interaction.name ?? 'Object'}`,
-          priority: 3,
-          interaction,
-          point,
-          action: () => this.triggerInteraction(interaction, point)
-        };
+        return [
+          {
+            label: `Examine ${interaction.name ?? 'Object'}`,
+            priority: 3,
+            interaction,
+            point,
+            action: () => this.triggerInteraction(interaction, point)
+          }
+        ];
       }
       case 'npc': {
         const name = interaction.name ?? 'NPC';
-        return {
+        const talkAction: ContextMenuAction = {
           label: `Talk-to ${name}`,
           priority: 4,
           interaction,
           point,
           action: () => this.triggerInteraction(interaction, point)
         };
+        const examineInteraction: SceneInteraction = {
+          type: 'inspect',
+          id: `${interaction.id}_examine`,
+          name,
+          examine: interaction.examine
+        };
+        const examineAction: ContextMenuAction = {
+          label: `Examine ${name}`,
+          priority: 4,
+          interaction: examineInteraction,
+          point,
+          action: () => this.triggerInteraction(examineInteraction, point)
+        };
+        return [talkAction, examineAction];
       }
       default:
         return null;
@@ -7231,9 +7303,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       seenKeys.add(key);
 
       const point = hit.point.clone();
-      const actionEntry = this.buildActionForInteraction(interaction, point);
-      if (actionEntry) {
-        actions.push(actionEntry);
+      const actionEntries = this.buildActionForInteraction(interaction, point);
+      if (actionEntries) {
+        for (const ae of actionEntries) actions.push(ae);
       }
     }
 
@@ -7260,11 +7332,13 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           if (matchingInteractive) {
             const center = new THREE.Vector3();
             matchingInteractive.object.getWorldPosition(center);
-            const actionEntry = this.buildActionForInteraction(
+            const actionEntries = this.buildActionForInteraction(
               matchingInteractive.interaction,
               center
             );
-            if (actionEntry) actions.push(actionEntry);
+            if (actionEntries) {
+              for (const ae of actionEntries) actions.push(ae);
+            }
           }
         }
       }
@@ -8807,6 +8881,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     // Ambient NPC patrol wander via NavGrid waypoints (constrained by water,
     // rails, boulders, and walls — the grid already marks those blocked).
     for (const npc of this.ambientNpcs) {
+      // Pause wandering while the NPC is in conversation so it never walks
+      // away mid-dialogue or spins while the player talks to it.
+      if (npc.talking) continue;
       // Pick a new biased walkable wander tile when the current route is done.
       // The bias avoids direct 180° reversals and prefers open ground.
       if (!npc.navPath || npc.navPathIdx >= npc.navPath.length) {

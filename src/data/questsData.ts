@@ -1511,6 +1511,152 @@ export const NPCS_DATA: readonly NpcDef[] = [
       }
     }
   }
+  ,
+  {
+    id: 'guard_caelum',
+    name: 'Sergeant Caelum',
+    title: 'Keep Gate Guard',
+    location: 'Oakhaven Keep Gatehouse',
+    description: 'A stern gate guard, sworn to the watch on King\'s Road.',
+    initialNodeId: 'guard_caelum_root',
+    nodes: {
+      guard_caelum_root: {
+        id: 'guard_caelum_root',
+        speaker: 'Sergeant Caelum',
+        text: 'Hold the gate, citizen. The King\'s Road runs south from here to Dawnport, and the watch keeps it clear of trouble.',
+        choices: [
+          { id: 'close_caelum', label: 'Safe watch, Sergeant.', close: true }
+        ]
+      }
+    }
+  },
+  {
+    id: 'guard_brenna',
+    name: 'Guard Brenna',
+    title: 'Keep Gate Guard',
+    location: 'Oakhaven Keep Gatehouse',
+    description: 'A vigilant keeper of the gatehouse.',
+    initialNodeId: 'guard_brenna_root',
+    nodes: {
+      guard_brenna_root: {
+        id: 'guard_brenna_root',
+        speaker: 'Guard Brenna',
+        text: 'Travellers from Dawnport are welcome at Oakhaven Keep. Keep your blade sheathed and your manners civil.',
+        choices: [
+          { id: 'close_brenna', label: 'Understood.', close: true }
+        ]
+      }
+    }
+  },
+  {
+    id: 'villager_martha',
+    name: 'Martha',
+    title: 'Townsfolk',
+    location: 'Oakhaven Keep Market',
+    description: 'A keep townsfolk, on her way between the Bank corner and the market stalls.',
+    initialNodeId: 'villager_martha_root',
+    nodes: {
+      villager_martha_root: {
+        id: 'villager_martha_root',
+        speaker: 'Martha',
+        text: 'The Bank corner moved to the guildhall square, and the market stalls are buzzing. Dawnport traders bring fine cloth up King\'s Road.',
+        choices: [
+          { id: 'close_martha', label: 'Thanks, Martha.', close: true }
+        ]
+      }
+    }
+  },
+  {
+    id: 'villager_hob',
+    name: 'Hob',
+    title: 'Townsfolk',
+    location: 'Oakhaven Keep Market',
+    description: 'A local, humming a tune heard along King\'s Road.',
+    initialNodeId: 'villager_hob_root',
+    nodes: {
+      villager_hob_root: {
+        id: 'villager_hob_root',
+        speaker: 'Hob',
+        text: 'I hear the Dawnport harbor smells of salt and fresh bread. One day I\'ll walk the whole King\'s Road and see it myself.',
+        choices: [
+          { id: 'close_hob', label: 'Safe travels.', close: true }
+        ]
+      }
+    }
+  },
+  {
+    id: 'noble_isolde',
+    name: 'Lady Isolde',
+    title: 'Noblewoman',
+    location: 'Oakhaven Keep Fountain Plaza',
+    description: 'A noblewoman of Oakhaven Keep.',
+    initialNodeId: 'noble_isolde_root',
+    nodes: {
+      noble_isolde_root: {
+        id: 'noble_isolde_root',
+        speaker: 'Lady Isolde',
+        text: 'The fountain plaza is the heart of the keep. From here, King\'s Road runs north to the wilds and south to Dawnport\'s harbor.',
+        choices: [
+          { id: 'close_isolde', label: 'A lovely place.', close: true }
+        ]
+      }
+    }
+  },
+  {
+    id: 'apprentice_toby',
+    name: 'Toby',
+    title: "Blacksmith's Apprentice",
+    location: 'Oakhaven Keep Smithy',
+    description: 'Torin\'s apprentice, ferrying iron between the anvil and the furnace.',
+    initialNodeId: 'apprentice_toby_root',
+    nodes: {
+      apprentice_toby_root: {
+        id: 'apprentice_toby_root',
+        speaker: 'Toby',
+        text: 'Master Torin says the best steel is forged with patience. I carry ore from the furnace to the anvil all day long.',
+        choices: [
+          { id: 'close_toby', label: 'Keep at it.', close: true }
+        ]
+      }
+    }
+  },
+  {
+    id: 'squire_pip',
+    name: 'Pip',
+    title: 'Squire',
+    location: 'Oakhaven Keep Training Yard',
+    description: 'A young squire drilling by the training dummies.',
+    initialNodeId: 'squire_pip_root',
+    nodes: {
+      squire_pip_root: {
+        id: 'squire_pip_root',
+        speaker: 'Pip',
+        text: 'Captain Aldric drills us hard. One day I\'ll march the King\'s Road to Dawnport and prove my worth.',
+        choices: [
+          { id: 'close_pip', label: 'Train hard, Pip.', close: true }
+        ]
+      }
+    }
+  },
+  {
+    id: 'crier_doran',
+    name: 'Doran',
+    title: 'Town Crier',
+    location: 'Oakhaven Keep Square',
+    description: 'The keep\'s crier, calling news from Eldoria, King\'s Road and Dawnport.',
+    initialNodeId: 'crier_doran_root',
+    nodes: {
+      crier_doran_root: {
+        id: 'crier_doran_root',
+        speaker: 'Doran',
+        text: 'Hear ye! Eldoria\'s roads are busy, King\'s Road caravans roll south to Dawnport, and the keep stands strong!',
+        choices: [
+          { id: 'close_doran', label: 'Thanks, crier.', close: true }
+        ]
+      }
+    }
+  }
+
 ];
 
 export function getQuestDef(id: string): QuestDef | undefined {
