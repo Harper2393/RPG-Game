@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 // post-processing disabled
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { soundEffects } from '../audio/SoundEffects';
+import { sfxEngine } from '../audio/SfxEngine';
 import { getEnemyDef } from '../data/enemiesData';
 import { QUESTS_DATA } from '../data/questsData';
 import { getCraftingRecipeDef, getGatheringNodeDef } from '../data/skillsData';
@@ -7521,7 +7521,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       priority: 5,
       point: groundPoint,
       action: () => {
-        soundEffects.playUiClick();
+        sfxEngine.playUiClick();
         this.moveToPosition(groundPoint.x, groundPoint.z);
       }
     });
@@ -7897,7 +7897,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
     const hit = this.findInteractiveAtNdc(ndcX, ndcY);
     if (hit) {
-      soundEffects.playUiClick();
+      sfxEngine.playUiClick();
       this.triggerInteraction(hit.interaction, hit.point);
       return;
     }
@@ -7907,7 +7907,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     const groundHits = this.raycaster.intersectObject(this.groundMesh, false);
     if (groundHits.length > 0) {
       const pt = groundHits[0].point;
-      soundEffects.playUiClick();
+      sfxEngine.playUiClick();
       this.moveToPosition(pt.x, pt.z);
     }
   }
@@ -8626,7 +8626,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           delay: 0.44,
           elapsed: 0
         });
-        soundEffects.playSpellCast();
+        sfxEngine.playMagicCharge();
+        if (isHit) sfxEngine.playElementalBurst();
       } else if (isRanged) {
         this.playerAttackKind = 'bow';
         this.playerAttackDuration = 0.95;
@@ -8639,7 +8640,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           delay: 0.68,
           elapsed: 0
         });
-        soundEffects.playBowShoot();
+        sfxEngine.playBowRelease();
+        if (isHit) sfxEngine.playArrowThud();
       } else {
         this.playerAttackKind = 'melee';
         this.playerAttackDuration = 0.36;
@@ -8656,13 +8658,22 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         });
         this.scene.add(arc.mesh);
         this.slashArcs.push(arc);
-        soundEffects.playCombatSwing();
-        if (isHit) soundEffects.playCombatHit();
-        else soundEffects.playCombatMiss();
+        sfxEngine.playMeleeSlash();
+        if (isHit) sfxEngine.playMeleeHit();
       }
     };
 
     if (evt.kind === 'combat') {
+      if (evt.message.startsWith('Defeated ')) {
+        sfxEngine.playEnemyDefeat();
+        this.hitsplatMgr.spawnStatusSplat(
+          this.playerGroup.position,
+          'ENEMY DEFEATED',
+          'level'
+        );
+        return;
+      }
+
       const hitMatch = evt.message.match(/You hit (.+?) for (\d+)/);
       if (hitMatch) {
         const dmg = Number(hitMatch[2]);
@@ -8691,8 +8702,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           target ??
           this.monsters.find((m) => m.aiState === 'chasing' && m.name === attackerName) ??
           null;
+        const def = attacker ? getEnemyDef(attacker.enemyId) : undefined;
         if (attacker) {
-          const def = getEnemyDef(attacker.enemyId);
           const isEnemyMelee =
             def?.attackCategory !== 'ranged' && def?.attackCategory !== 'magic';
           // Never present an enemy melee hit from outside actual melee range.
@@ -8707,7 +8718,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           }
         }
         this.hitsplatMgr.spawnHitsplat(this.playerGroup.position, dmg, true);
-        soundEffects.playCombatHit();
+        if (def?.attackCategory === 'ranged') sfxEngine.playArrowThud();
+        else if (def?.attackCategory === 'magic') sfxEngine.playElementalBurst();
+        else sfxEngine.playMeleeHit();
         return;
       }
 
@@ -8722,7 +8735,6 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           null;
         if (attacker) attacker.attackPulse = 1.0;
         this.hitsplatMgr.spawnHitsplat(this.playerGroup.position, 'MISS', false);
-        soundEffects.playCombatMiss();
         return;
       }
     }
@@ -8738,7 +8750,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     if (evt.kind === 'skill') {
       const levelMatch = evt.message.match(/leveled up to (\d+)/);
       if (levelMatch) {
-        soundEffects.playLevelUpFanfare(Number(levelMatch[1]));
+        sfxEngine.playLevelUpJingle(Number(levelMatch[1]));
         this.hitsplatMgr.spawnStatusSplat(this.playerGroup.position, 'LEVEL UP!', 'level');
         return;
       }
@@ -8748,25 +8760,33 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       }
       if (state.activeTask.kind === 'gathering') {
         const node = getGatheringNodeDef(state.activeTask.nodeId);
-        if (node?.skill === 'woodcutting') soundEffects.playWoodcutChop();
-        else if (node?.skill === 'mining') soundEffects.playMinePickaxeClink();
-        else if (node?.skill === 'fishing') soundEffects.playFishSplash();
+        if (node?.skill === 'woodcutting') sfxEngine.playAxeChop();
+        else if (node?.skill === 'mining') sfxEngine.playPickaxeClink();
+        else if (node?.skill === 'fishing') sfxEngine.playFishingSplash();
       } else if (state.activeTask.kind === 'cooking' && evt.message.startsWith('Cooked')) {
-        soundEffects.playCookingSizzle();
+        sfxEngine.playCookingSizzle();
       } else if (
         state.activeTask.kind === 'smithing' &&
         (evt.message.startsWith('Smelted') || evt.message.startsWith('Forged'))
       ) {
-        soundEffects.playSmithAnvilClink();
+        sfxEngine.playAnvilClang();
       } else if (state.activeTask.kind === 'crafting' && evt.message.startsWith('Crafted')) {
-        soundEffects.playCraftTick();
+        sfxEngine.playEquipClink();
       }
       return;
     }
 
-    if (evt.kind === 'quest' && evt.message.includes('Completed quest:')) {
-      soundEffects.playQuestFanfare();
-      this.hitsplatMgr.spawnStatusSplat(this.playerGroup.position, 'QUEST DONE!', 'level');
+    if (evt.kind === 'quest') {
+      if (
+        evt.message.includes('Completed quest:') ||
+        evt.message.includes('Quest updated') ||
+        evt.message.includes('Started quest')
+      ) {
+        sfxEngine.playQuestProgressFanfare();
+        if (evt.message.includes('Completed quest:')) {
+          this.hitsplatMgr.spawnStatusSplat(this.playerGroup.position, 'QUEST DONE!', 'level');
+        }
+      }
       return;
     }
 
@@ -8780,7 +8800,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         );
       }
       if (/coins|gold/i.test(evt.message)) {
-        soundEffects.playCoinPickupChime();
+        sfxEngine.playCoinJingle();
       }
     }
   }

@@ -669,6 +669,33 @@ export class SfxEngine {
     }
   }
 
+  /** Subtle crisp tactile UI button click. */
+  public playUiClick(): void {
+    if (this.isMuted) return;
+    const ctx = this.getContext();
+    if (!ctx || !this.masterGain) return;
+
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(820, now);
+      osc.frequency.exponentialRampToValueAtTime(350, now + 0.025);
+
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.03);
+    } catch {
+      // Safe no-op
+    }
+  }
+
   /** Eat/drink gulp: a low, quickly falling tone. */
   public playEatGulp(): void {
     if (this.isMuted) return;

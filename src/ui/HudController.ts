@@ -1,3 +1,4 @@
+import { sfxEngine } from '../audio/SfxEngine';
 import { soundEffects } from '../audio/SoundEffects';
 import { MusicPlayer, detectMusicZone } from '../audio/MusicPlayer';import { getEnemyDef } from '../data/enemiesData';
 import { getShopDef } from '../data/shopsData';
@@ -433,7 +434,8 @@ export class HudController {
     });
 
     const audioSettings = this.loadAudioSettings();
-    soundEffects.setMuted(!audioSettings.sfxOn);
+    sfxEngine.setMuted(!audioSettings.sfxOn);
+    this.syncLegacySfxMute();
     this.musicPlayer.setEnabled(audioSettings.musicOn);
     this.musicPlayer.updateZone(this.engine.state);
 
@@ -557,6 +559,14 @@ export class HudController {
   }
 
   private bindEvents(): void {
+    // Unlock the shared audio graph on the first user tap (pointer/touch/pen).
+    // SfxEngine also attaches permanent gesture listeners, but this ensures the
+    // HUD unlocks as soon as it exists and retries after an OS audio interruption.
+    this.root.addEventListener('pointerdown', () => this.unlockAudio(), {
+      once: true,
+      passive: true
+    });
+
     const handleSliderInput = (event: Event) => {
       const target = event.target as HTMLInputElement | null;
       if (!target || target.getAttribute('data-role') !== 'zoom-slider') return;
@@ -617,7 +627,7 @@ export class HudController {
         if (now - pending.time >= this.POINTER_TAP_CLICK_WINDOW_MS) this.pointerTapSlot = null;
       }
 
-      soundEffects.playUiClick();
+      sfxEngine.playUiClick();
 
       const rightTab = target.getAttribute('data-tab') as RightPanelTab | null;
       if (rightTab) {
@@ -667,7 +677,7 @@ export class HudController {
         case 'toggle-prayer-id': {
           const prayerId = target.getAttribute('data-prayer') as PrayerId | null;
           if (prayerId) {
-            soundEffects.playUiClick();
+            sfxEngine.playUiClick();
             const on = this.engine.togglePrayer(prayerId);
             this.renderTopLeftOrbs();
             this.renderRightPanel();
@@ -699,7 +709,7 @@ export class HudController {
             if (!res.ok) {
               this.showToast(res.reason ?? 'Failed to accept contract.');
             } else {
-              soundEffects.playUiClick();
+              sfxEngine.playUiClick();
               this.showToast('Bounty contract accepted!');
               this.renderRightPanel();
             }
@@ -711,7 +721,7 @@ export class HudController {
           if (!res.ok) {
             this.showToast(res.reason ?? 'Failed to abandon contract.');
           } else {
-            soundEffects.playUiClick();
+            sfxEngine.playUiClick();
             this.showToast('Bounty contract abandoned.');
             this.renderRightPanel();
           }
@@ -719,7 +729,7 @@ export class HudController {
         }
         case 'reroll-bounties': {
           this.engine.rerollBounties();
-          soundEffects.playUiClick();
+          sfxEngine.playUiClick();
           this.showToast('Bounty board refreshed.');
           this.renderRightPanel();
           break;
@@ -729,7 +739,7 @@ export class HudController {
           if (!res.ok) {
             this.showToast(res.reason ?? 'Cannot claim reward.');
           } else {
-            soundEffects.playCoinPickupChime();
+            sfxEngine.playCoinJingle();
             this.showToast(`Claimed ${res.rewardCoins} Coins and bounty rewards!`);
             this.renderRightPanel();
             this.renderTopLeftOrbs();
@@ -745,7 +755,8 @@ export class HudController {
           this.engine.setAutoRetaliate(!this.engine.state.autoRetaliate);
           break;
         case 'toggle-audio':
-          soundEffects.toggleMute();
+          sfxEngine.toggleMute();
+          this.syncLegacySfxMute();
           this.syncAudioButton();
           this.saveAudioSettings();
           break;
@@ -1076,12 +1087,20 @@ export class HudController {
           break;
         }
         case 'eat-slot': {
-          if (this.selectedInventorySlot !== null) {
-            this.engine.eat(this.selectedInventorySlot);
-          }
+          const itemId =
+            this.selectedInventorySlot !== null
+              ? this.engine.state.inventory[this.selectedInventorySlot]?.itemId
+              : null;
+          if (itemId) this.playConsumeSound(itemId);
+          if (this.selectedInventorySlot !== null) this.engine.eat(this.selectedInventorySlot);
           break;
         }
         case 'drink-slot': {
+          const itemId =
+            this.selectedInventorySlot !== null
+              ? this.engine.state.inventory[this.selectedInventorySlot]?.itemId
+              : null;
+          if (itemId) this.playConsumeSound(itemId);
           if (this.selectedInventorySlot !== null) {
             this.engine.drink(this.selectedInventorySlot);
             if (!this.engine.state.inventory[this.selectedInventorySlot]) {
@@ -1549,7 +1568,7 @@ export class HudController {
     // Backpack side drawer; the backpack's equip / eat / drink / drop actions
     // are never available while the bank is open.
     if (this.isBankModalOpen) {
-      soundEffects.playUiClick();
+      sfxEngine.playUiClick();
       if (side === 'inventory') this.depositInventorySlot(index);
       else this.withdrawBankSlot(index);
       return;
@@ -1570,6 +1589,7 @@ export class HudController {
             : action === 'drink'
               ? this.engine.drink(index)
               : this.engine.equip(index);
+        if (action === 'eat' || action === 'drink') this.playConsumeSound(slot.itemId);
         if (res.ok) this.handleSave(true);
         // Keep the selection highlight only while the tapped item still
         // occupies the slot (a displaced/stacked replacement is a different
@@ -1749,8 +1769,17 @@ export class HudController {
   }
 
   public unlockAudio(): void {
-    soundEffects.unlock();
+    sfxEngine.unlock();
     this.musicPlayer.unlock();
+  }
+
+  /**
+   * Keep the legacy SoundEffects bus muted in lockstep with SfxEngine. Gameplay
+   * and the HUD now drive SfxEngine; this mirror keeps any residual legacy UI
+   * sounds honoring the same mute setting.
+   */
+  private syncLegacySfxMute(): void {
+    soundEffects.setMuted(sfxEngine.isMutedState());
   }
 
   /**
@@ -1900,7 +1929,7 @@ export class HudController {
   }
 
   private syncAudioButton(): void {
-    const muted = soundEffects.isMutedState();
+    const muted = sfxEngine.isMutedState();
     this.root.querySelectorAll('button[data-action="toggle-audio"]').forEach((btn) => {
       btn.textContent = muted ? 'Muted' : 'SFX On';
       btn.setAttribute('aria-pressed', String(muted));
@@ -2144,7 +2173,7 @@ export class HudController {
       return `${open}:quests:${qSig}:${bSig}:${Object.values(s.killCounts).join(',')}`;
     }
     if (this.activeRightTab === 'settings') {
-      return `${open}:settings:${soundEffects.isMutedState()}:${this.musicPlayer.isEnabled() ? 1 : 0}:${this.isRunEnabled}:${s.autoRetaliate}:${Math.round(this.currentZoomDistance * 10)}`;
+      return `${open}:settings:${sfxEngine.isMutedState()}:${this.musicPlayer.isEnabled() ? 1 : 0}:${this.isRunEnabled}:${s.autoRetaliate}:${Math.round(this.currentZoomDistance * 10)}`;
     }
     const eqSig = EQUIPMENT_SLOTS.map((sl) => {
       const e = s.equipment[sl];
@@ -2182,7 +2211,7 @@ export class HudController {
   }
 
   private renderSettingsTab(): void {
-    const muted = soundEffects.isMutedState();
+    const muted = sfxEngine.isMutedState();
     const musicOn = this.musicPlayer.isEnabled();
     const autoRet = this.engine.state.autoRetaliate;
     this.rightBodyEl.innerHTML = `
@@ -3501,11 +3530,18 @@ export class HudController {
 
   public prayAtAltar(): boolean {
     const res = this.engine.prayAtAltar();
-    soundEffects.playCoinPickupChime();
+    sfxEngine.playPrayerChime();
     this.renderTopLeftOrbs(true);
     this.renderRightPanel();
     this.showToast('Your Prayer points have been fully restored!');
     return res;
+  }
+
+  /** Play the eating/drinking gulp that matches the consumed item. */
+  private playConsumeSound(itemId: string): void {
+    const action = getPrimaryItemAction(itemId);
+    if (action === 'eat') sfxEngine.playEatGulp();
+    else if (action === 'drink') sfxEngine.playDrinkGulp();
   }
 
   public setStageHint(text: string | null): void {
@@ -3561,7 +3597,7 @@ export class HudController {
       this.storage.setItem(
         HudController.AUDIO_SETTINGS_KEY,
         JSON.stringify({
-          sfxOn: !soundEffects.isMutedState(),
+          sfxOn: !sfxEngine.isMutedState(),
           musicOn: this.musicPlayer.isEnabled()
         })
       );
