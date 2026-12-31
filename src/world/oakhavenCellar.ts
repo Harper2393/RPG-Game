@@ -1042,10 +1042,11 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
 
   cellarGroup.add(ladderGroup);
 
-  // Register Ladder collision from north wall (492.0) to base (493.56) so no pocket exists
-  // behind the ladder while keeping CELLAR_SPAWN_POS (500.0, 494.0) walkable in NavGrid
-  // (cell center 494.25 - 493.56 = 0.69 > default NavGrid clearance 0.65).
-  worldCollision.addBox(500.0, 492.78, 0.55, 0.78, 'prop', 0, 'cellar_ladder');
+  // Register Ladder collision from north wall (492.0) to the ladder base (493.2) so no
+  // pocket exists behind the ladder while keeping CELLAR_SPAWN_POS (500.0, 494.0) walkable.
+  // Box max Z (493.2) stays clear of the spawn cell (494.25 - 493.2 = 1.05 > 0.65 clearance,
+  // and 494 - 493.2 = 0.8 > actor radius 0.36) so tap-to-move never stalls against the ladder.
+  worldCollision.addBox(500.0, 492.6, 0.55, 0.6, 'prop', 0, 'cellar_ladder');
   registerInteractive(ladderGroup, {
     type: 'inspect',
     id: 'cellar_ladder',

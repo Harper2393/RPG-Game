@@ -9325,10 +9325,13 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         const wantZ = curZ + (dz / dist) * step;
         const res = this.worldCollision.resolveMovement(curX, curZ, wantX, wantZ, ACTOR_RADIUS);
         const moved = Math.hypot(res.x - curX, res.z - curZ);
-        this.playerGroup.position.x = res.x;
-        this.playerGroup.position.z = res.z;
+        // Outer playable world boundary clamp: never let the player walk past the
+        // authored world edge into empty tiling grass, even if a caller bypasses
+        // resolveMovement's own clamp.
+        this.playerGroup.position.x = THREE.MathUtils.clamp(res.x, WORLD_MIN_X, WORLD_MAX_X);
+        this.playerGroup.position.z = THREE.MathUtils.clamp(res.z, WORLD_MIN_Z, WORLD_MAX_Z);
         this.walkTime += dt * (this.runEnabled ? 11.5 : 7.0);
-        this.playerGroup.position.y = this.getSurfaceY(res.x, res.z);
+        this.playerGroup.position.y = this.getSurfaceY(this.playerGroup.position.x, this.playerGroup.position.z);
         if (res.blocked && moved < 0.005) {
           if (this.moveWaypoints.length > 0) {
             this.playerTargetPos.copy(this.moveWaypoints.shift()!);
