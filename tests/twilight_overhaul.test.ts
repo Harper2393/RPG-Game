@@ -273,8 +273,8 @@ describe('Twilight Overhaul: SceneShell Terrain Splat, Overlays Removed, AO Skir
       expect(hemi!.groundColor.getHexString()).toBe('2a2045');
       expect(dirSun).not.toBeNull();
       expect(dirSun!.color.getHexString()).toBe('ffbe6b');
-      expect(dirSun!.shadow.mapSize.x).toBe(2048);
-      expect(dirSun!.shadow.mapSize.y).toBe(2048);
+      expect(dirSun!.shadow.mapSize.x).toBe(1024);
+      expect(dirSun!.shadow.mapSize.y).toBe(1024);
 
       // Terrain splat shader contract
       const terrain = shell.scene.getObjectByName('terrain') as THREE.Mesh;
