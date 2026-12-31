@@ -542,31 +542,57 @@ describe('Twilight Overhaul: Mobile DPR, Half-Res Bloom & iOS WebGL Context Reco
 
     try {
       expect(shell.hasWebGL).toBe(true);
+      expect(composerInstances.length).toBe(1);
+      expect(bloomInstances.length).toBe(1);
+      expect(bloomInstances[0].initWidth).toBe(422);
+      expect(bloomInstances[0].initHeight).toBe(195);
+      // Half-res re-applied after EffectComposer.addPass overwrote it to 844x390
+      expect(bloomInstances[0].setSize).toHaveBeenLastCalledWith(422, 195);
 
-      expect(composerInstances.length).toBe(0);
-      expect(bloomInstances.length).toBe(0);
-
+      // Resize updates bloom to half of new dimensions
       cw = 1001;
       ch = 501;
       shell.resize();
+      expect(bloomInstances[0].setSize).toHaveBeenLastCalledWith(500, 250);
+      expect(composerInstances[0].setSize).toHaveBeenLastCalledWith(1001, 501);
 
+      // Normal frame renders via composer
       shell.render(16);
-      expect(rendererCalls.render).toBe(1);
+      expect(composerInstances[0].render).toHaveBeenCalledTimes(1);
 
+      // Simulate webglcontextlost
       const lostEvent = new Event('webglcontextlost', { cancelable: true });
       canvas.dispatchEvent(lostEvent);
       expect(lostEvent.defaultPrevented).toBe(true);
+      expect(composerInstances[0].dispose).toHaveBeenCalledTimes(1);
 
+      // render() while lost must be a safe no-op
       expect(() => shell.render(16)).not.toThrow();
-      expect(rendererCalls.render).toBe(1);
+      expect(composerInstances[0].render).toHaveBeenCalledTimes(1);
+      expect(rendererCalls.render).toBe(0);
 
+      // Simulate webglcontextrestored
       lastRendererInstance!.shadowMap.needsUpdate = false;
       expect(() => canvas.dispatchEvent(new Event('webglcontextrestored'))).not.toThrow();
       expect(lastRendererInstance!.shadowMap.needsUpdate).toBe(true);
+      expect(composerInstances.length).toBe(2);
+      expect(bloomInstances.length).toBe(2);
+      expect(bloomInstances[1].initWidth).toBe(500);
+      expect(bloomInstances[1].initHeight).toBe(250);
 
+      // render() resumes cleanly through restored composer
       shell.render(16);
-      expect(rendererCalls.render).toBe(2);
+      expect(composerInstances[1].render).toHaveBeenCalledTimes(1);
 
+      // Fallback to direct renderer.render when composer init fails on restore
+      shouldFailComposer = true;
+      canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      expect(() => canvas.dispatchEvent(new Event('webglcontextrestored'))).not.toThrow();
+      expect(composerInstances.length).toBe(2);
+      shell.render(16);
+      expect(rendererCalls.render).toBe(1);
+
+      // dispose() removes both WebGL context listeners cleanly
       shell.dispose();
       const removedEvents = removeListenerSpy.mock.calls.map((c) => c[0]);
       expect(removedEvents).toContain('webglcontextlost');
