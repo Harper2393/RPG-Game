@@ -679,8 +679,8 @@ describe('Tick-Based Combat', () => {
         expect(resurrected.spawnGeneration).toBe(1);
         expect(resurrected.instanceId).not.toBe('chicken_1');
         expect(resurrected.instanceId).toBe('chicken_1:gen1');
-        expect(resurrected.curX).toBeCloseTo(8.6);
-        expect(resurrected.curZ).toBeCloseTo(-3.6);
+        expect(resurrected.curX).toBeCloseTo(-46.2);
+        expect(resurrected.curZ).toBeCloseTo(5.5);
 
         // Zero combat / aggro on the new life: passive chicken never re-engages.
         const we = state.worldEnemies['chicken_1']!;

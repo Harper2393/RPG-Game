@@ -165,7 +165,12 @@ describe('Single Source of Truth Skill Sync, Starter Rebalance & Dawnport Harbor
 
     it('populates >= 75% of Keep/outskirts spawns with non-aggressive Lv 1-4 creatures', () => {
       const monsters = shell.getMonsters();
-      const starterZone = monsters.filter((m) => Math.hypot(m.homeX, m.homeZ) <= 36);
+      // Keep immediate outskirts (r <= 36) plus the Oakhaven Rural Farmstead pasture pens
+      const starterZone = monsters.filter(
+        (m) =>
+          Math.hypot(m.homeX, m.homeZ) <= 36 ||
+          (m.homeX >= -65 && m.homeX <= -32 && m.homeZ >= -15.5 && m.homeZ <= 18.5)
+      );
       expect(starterZone.length).toBeGreaterThanOrEqual(10);
       const gentle = starterZone.filter((m) => {
         const def = getEnemyDef(m.enemyId);

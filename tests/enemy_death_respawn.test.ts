@@ -65,10 +65,10 @@ describe('Enemy death / respawn fixes', () => {
 
       const targets = shell.getGroundLootTargets();
       expect(targets.length).toBeGreaterThan(0);
-      // Loot visuals must spawn at the death position (50, 50), not home (8.6, -3.6).
+      // Loot visuals must spawn at the death position (50, 50), not home (-46.2, 5.5).
       const atDeath = targets.some((t) => Math.abs(t.x - 50) < 1 && Math.abs(t.z - 50) < 1);
       expect(atDeath).toBe(true);
-      const atHome = targets.some((t) => Math.abs(t.x - 8.6) < 1 && Math.abs(t.z - (-3.6)) < 1);
+      const atHome = targets.some((t) => Math.abs(t.x - (-46.2)) < 1 && Math.abs(t.z - 5.5) < 1);
       expect(atHome).toBe(false);
 
       // The loot records themselves carry the death coordinates.

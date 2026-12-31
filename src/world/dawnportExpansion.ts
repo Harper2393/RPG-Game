@@ -15,7 +15,8 @@ import {
   createCastleTower,
   createCurtainWallSegment,
   createMarketStall,
-  createTimberFramedBuilding
+  createTimberFramedBuilding,
+  type MarketStallDisplayKind
 } from './fantasyArchitecture';
 import {
   DAWNPORT_REGION_MIN_X,
@@ -219,7 +220,8 @@ function marketStall(
   x: number,
   z: number,
   canopyColor: string,
-  id: string
+  id: string,
+  displayKind: MarketStallDisplayKind
 ): void {
   const { scene, worldCollision, townY, addContactShadow } = ctx;
   const { timber, railWood, darkMetal, lanternGlow } = ctx.materials;
@@ -235,7 +237,8 @@ function marketStall(
     glowMat: lanternGlow,
     hasDisplayCrates: true,
     hasSideDrape: true,
-    hasLanternHook: true
+    hasLanternHook: true,
+    displayKind
   });
   grp.position.set(x, townY, z);
   scene.add(grp);
@@ -554,9 +557,9 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   // ------------------------------------------------------------------
   // A. Harbor Market Square (south of the fountain plaza)
   // ------------------------------------------------------------------
-  marketStall(ctx, 89.0, 14.0, '#3a7ca5', 'dawnport_exp_stall_fishmonger'); // Fishmonger
-  marketStall(ctx, 102.0, -12.0, '#8f7a44', 'dawnport_exp_stall_general'); // General goods
-  marketStall(ctx, 112.0, -17.0, '#b58955', 'dawnport_exp_stall_produce'); // Produce
+  marketStall(ctx, 89.0, 11.2, '#3a7ca5', 'dawnport_exp_stall_fishmonger', 'fishmonger'); // Fishmonger (clear of pavilion awning)
+  marketStall(ctx, 102.0, -12.0, '#8f7a44', 'dawnport_exp_stall_general', 'general'); // General goods
+  marketStall(ctx, 112.0, -17.0, '#b58955', 'dawnport_exp_stall_produce', 'produce'); // Produce
 
   crateStack(ctx, 106.0, -14.5, 3, 'dawnport_exp_crates_market_a');
   crateStack(ctx, 98.0, -14.5, 2, 'dawnport_exp_crates_market_b');
@@ -619,8 +622,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   addBuildingCol(worldCollision, 94.0, 20.0, 6.0, 4.5, 'dawnport_exp_market_pavilion');
 
   // Two additional market stalls (west produce stall and an artisan stall by the smithing quarter)
-  marketStall(ctx, 80.0, 16.0, '#d97706', 'dawnport_exp_stall_market_west'); // West produce stall
-  marketStall(ctx, 122.0, -4.0, '#7f3d3d', 'dawnport_exp_stall_artisan'); // Artisan wares stall (clear of the workshop)
+  marketStall(ctx, 80.0, 16.0, '#d97706', 'dawnport_exp_stall_market_west', 'produce'); // West produce stall
+  marketStall(ctx, 122.0, -4.0, '#7f3d3d', 'dawnport_exp_stall_artisan', 'artisan'); // Artisan wares stall (clear of the workshop)
 
   // ------------------------------------------------------------------
   // B. Shipyard & Docks — East waterfront pier (2x extension over the harbor sea).
@@ -1070,28 +1073,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   addPillarCol(worldCollision, 160.0, -4.0, 'dawnport_exp_east_gate_pillar_n');
   addPillarCol(worldCollision, 160.0, 16.0, 'dawnport_exp_east_gate_pillar_s');
 
-  // West gateway archway at x = 44 (open to wilderness; sculpted entrance arch, passage 100% open)
-  const westGateway = createArchedGateway({
-    openingWidth: 10.2,
-    openingHeight: 5.8,
-    depth: 1.75,
-    stoneMat: stone,
-    darkStoneMat: darkStone,
-    woodMat: timber,
-    darkWoodMat: railWood,
-    ironMat: darkMetal,
-    archStyle: 'pointed',
-    hasSidePilasters: true,
-    hasParapetCrest: true,
-    hasOpenGateDoors: true,
-    bannerColor: '#2b6ca3'
-  });
-  westGateway.position.set(44.0, townY, 6.0);
-  westGateway.rotation.y = Math.PI * 0.5;
-  scene.add(westGateway);
-  for (const sz of [-1, 1]) {
-    addPillarCol(worldCollision, 44.0, 6.0 + sz * 6.0, `dawnport_exp_west_arch_${sz < 0 ? 'n' : 's'}`);
-  }
+  // West approach at x = 44 remains completely open to King's Road & Silverbrook wooden bridge
+  // (no standalone stone arch blocking the bridge approach).
 
   // Wall lanterns along the north & south ramparts
   for (const wx of [52, 66, 92, 118, 132, 146]) {

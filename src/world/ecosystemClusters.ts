@@ -236,20 +236,19 @@ export const ECOSYSTEM_ZONES: readonly EcosystemZoneSpec[] = [
       { type: 'tin', x: 18.2, z: 11.8, halfW: 1.05, halfD: 1.05, name: 'Tin Vein' }
     ],
     trees: [
-      // Regular mixed tree cluster (oak/willow/pine) plus a nearby Oak grove
-      // along the keep's north-west and east edges. Positions keep clear of
-      // the training-yard livestock and the north-gate approach.
-      { kind: 'oak', x: -9, z: -11, name: 'Starter Oak' },
-      { kind: 'willow', x: -6, z: -8, name: 'Starter Willow' },
-      { kind: 'pine', x: -14, z: -7, scale: 1.0, gathering: false, name: 'Starter Pine' },
-      { kind: 'oak', x: 9, z: -1, scale: 0.95, name: 'Starter Grove Oak' },
-      { kind: 'willow', x: 6, z: 7, name: 'Starter Riparian Willow' },
-      { kind: 'oak', x: 8, z: 11, name: 'Starter Canopy Oak' },
-      // Nearby Oak grove along the keep's north-west and east edges.
-      { kind: 'oak', x: 19, z: -9, scale: 1.05, name: 'Oak Grove Elder' },
-      { kind: 'oak', x: 19, z: -6, name: 'Oak Grove Canopy' },
-      { kind: 'oak', x: -12, z: -10, scale: 0.95, name: 'Oak Grove Branch' },
-      { kind: 'oak', x: -6, z: -12, scale: 0.95, name: 'Oak Grove Path' }
+      // Relocated strictly outside Oakhaven Keep walls (zero trees inside courtyard,
+      // training yard, or next to NW market stalls) while preserving all 10 starter
+      // woodcutting nodes (7 oak, 2 willow, 1 pine).
+      { kind: 'oak', x: -26.5, z: -18.5, name: 'Starter Oak' },
+      { kind: 'willow', x: 25.0, z: 16.5, name: 'Starter Willow' },
+      { kind: 'pine', x: -25.0, z: -25.5, scale: 1.0, gathering: false, name: 'Starter Pine' },
+      { kind: 'oak', x: 32.0, z: 19.5, scale: 0.95, name: 'Starter Grove Oak' },
+      { kind: 'willow', x: -25.0, z: 16.5, name: 'Starter Riparian Willow' },
+      { kind: 'oak', x: 28.5, z: -18.5, name: 'Starter Canopy Oak' },
+      { kind: 'oak', x: 31.5, z: -20.5, scale: 1.05, name: 'Oak Grove Elder' },
+      { kind: 'oak', x: 33.0, z: -16.5, name: 'Oak Grove Canopy' },
+      { kind: 'oak', x: -30.5, z: -20.5, scale: 0.95, name: 'Oak Grove Branch' },
+      { kind: 'oak', x: -28.0, z: -23.0, scale: 0.95, name: 'Oak Grove Path' }
     ],
     boulders: []
   },
@@ -331,10 +330,10 @@ export const ECOSYSTEM_ZONES: readonly EcosystemZoneSpec[] = [
       { kind: 'maple', x: 31, z: -14, name: 'Roadside Maple' },
       { kind: 'maple', x: 26, z: 8, name: 'Valley Approach Maple' },
       { kind: 'maple', x: 29, z: 13, name: "King's Road South Maple" },
-      { kind: 'maple', x: 32, z: 1, name: 'King\'s Road Crossing Maple' },
+      { kind: 'maple', x: 34.5, z: 6.2, name: 'King\'s Road Crossing Maple' },
       { kind: 'maple', x: 34, z: 14, name: 'Dawnport Approach Maple' },
       { kind: 'maple', x: 40, z: -20, scale: 1.05, name: 'North Road Maple' },
-      { kind: 'maple', x: 42, z: 18, name: 'Dawnport Gate Maple' },
+      { kind: 'maple', x: 42, z: 20.5, name: 'Dawnport Gate Maple' },
       { kind: 'maple', x: 46, z: 26, name: 'Harbor Approach Maple' }
     ],
     boulders: []
@@ -994,24 +993,79 @@ function safeKeepOreVeins(zone: EcosystemZoneSpec): readonly OreVeinPlacement[] 
   return zone.oreVeins.filter((vein) => vein.type === 'copper' || vein.type === 'tin');
 }
 
-/**
- * Known bridge / dock / path footprints (from SceneShell) with a 2.5-unit
- * keep-out buffer so no tree ever spawns on or beside a crossing, dock
- * entrance, or cobblestone/dirt path approach.
- */
-const BRIDGE_DOCK_PATH_KEEPOUTS: ReadonlyArray<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [
-  // Silverbrook main bridge x[48,60] z[-6.2,-1.8] + 2.5 buffer
-  { minX: 45.5, maxX: 62.5, minZ: -8.7, maxZ: 0.7 },
-  // Silverbrook south footbridge x[49,61] z[14,17.6] + 2.5 buffer
-  { minX: 46.5, maxX: 63.5, minZ: 11.5, maxZ: 20.1 },
-  // Dawnport east dock x[150,169] z[0,12] + 2.5 buffer
-  { minX: 147.5, maxX: 171.5, minZ: -2.5, maxZ: 14.5 }
-];
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 
-function isTooCloseToBridgeDockOrPath(x: number, z: number): boolean {
-  return BRIDGE_DOCK_PATH_KEEPOUTS.some(
-    (k) => x >= k.minX && x <= k.maxX && z >= k.minZ && z <= k.maxZ
-  );
+/**
+ * Center Z curve of King's Road / East Trade Road linking Oakhaven Keep's
+ * east gate (21.5, 0) through the Silverbrook main bridge (48..60, -4)
+ * into Dawnport's Grand E-W avenue (82, 6). Matches the terrain splat SDF.
+ */
+export function getTradeRoadZ(x: number): number {
+  return x < 50.0
+    ? -4.0 * smoothstep01(22.0, 46.0, x)
+    : -4.0 + 10.0 * smoothstep01(58.0, 82.0, x);
+}
+
+/**
+ * Returns true if (x, z) lies on any paved cobblestone plaza/avenue, dirt
+ * trade/coastal/whisperwood roadway, wooden bridge/ramp approach, or pier/dock,
+ * inflated by `margin` world units. Shared across SceneShell and ecosystemClusters
+ * so trees and ore veins never spawn on walkable paved surfaces or crossings.
+ */
+export function isOnPavedRoadOrBridge(x: number, z: number, margin = 0.8): boolean {
+  const m = Math.max(0, margin);
+  const inBox = (cx: number, cz: number, hw: number, hd: number) =>
+    Math.abs(x - cx) <= hw + m && Math.abs(z - cz) <= hd + m;
+  const inRect = (minX: number, maxX: number, minZ: number, maxZ: number) =>
+    x >= minX - m && x <= maxX + m && z >= minZ - m && z <= maxZ + m;
+  const inCircle = (cx: number, cz: number, r: number) =>
+    Math.hypot(x - cx, z - cz) <= r + m;
+
+  // 1. Oakhaven Keep central plaza, N-S / E-W avenues, NW Market / NE Training / SE Smithy paved courtyards
+  if (inCircle(0.0, 0.0, 4.85)) return true;
+  if (inBox(0.0, -0.5, 2.25, 16.5)) return true;
+  if (inBox(0.0, 0.0, 21.6, 2.25)) return true;
+  if (inBox(-13.5, -7.8, 6.45, 5.7)) return true; // NW Market Square
+  if (inBox(13.6, -7.8, 6.05, 5.7)) return true; // NE Training Yard
+  // SE Smithy forge/anvil plaza only (east rocky alcove x >= 15.5 stays unpaved for starter Copper/Tin veins)
+  if (inBox(11.2, 7.6, 3.65, 5.25)) return true;
+
+  // 2. King's Road / East Trade Road corridor (x in [20, 86], following tradeRoadZ)
+  if (x >= 20.0 - m && x <= 86.0 + m && Math.abs(z - getTradeRoadZ(x)) <= 2.35 + m) return true;
+
+  // 3. North Whisperwood winding flagstone road (z in [-60, -14])
+  if (z >= -60.5 - m && z <= -14.0 + m) {
+    const northX = Math.sin((z + 16.0) * 0.09) * 3.0;
+    if (Math.abs(x - northX) <= 1.95 + m) return true;
+  }
+
+  // 4. South coastal road (|x| < 3.0, z in [14, 34]) & Saltmere piers/docks
+  if (Math.abs(x) <= 2.25 + m && z >= 14.0 - m && z <= 34.0 + m) return true;
+  if (inRect(-2.35, 2.35, 31.0, 52.5)) return true; // Saltmere main pier
+  if (inRect(-14.5, -2.0, 41.5, 45.8)) return true; // Saltmere west wing pier
+  if (inRect(2.0, 14.5, 43.5, 47.8)) return true; // Saltmere east lobster pier
+
+  // 5. Silverbrook footpath & wooden bridges + ramp approaches
+  if (inRect(41.5, 68.5, 13.95, 17.65)) return true; // south footpath
+  if (inRect(46.5, 61.5, -6.2, -1.8)) return true; // silverbrook_main_bridge + ramps
+  if (inRect(47.5, 62.5, 14.0, 17.6)) return true; // silverbrook_south_footbridge + ramps
+
+  // 6. Dawnport central plaza, all 7 avenues, market pad, residential road & waterfront pier
+  if (inCircle(102.0, 6.0, 12.0)) return true;
+  if (inBox(102.0, 6.0, 6.0, 72.0)) return true; // Grand N-S (x=102)
+  if (inBox(112.0, 6.0, 48.0, 6.0)) return true; // Grand E-W (z=6)
+  if (inBox(112.0, -30.0, 48.0, 5.0)) return true; // North Cross (z=-30)
+  if (inBox(112.0, 42.0, 48.0, 5.0)) return true; // South Cross (z=42)
+  if (inBox(70.0, 6.0, 5.0, 72.0)) return true; // West Avenue (x=70)
+  if (inBox(140.0, 6.0, 5.0, 72.0)) return true; // East Avenue (x=140)
+  if (inBox(102.0, 30.0, 13.0, 10.0)) return true; // Market pad (102, 30)
+  if (inBox(102.0, -12.0, 36.0, 4.5)) return true; // Residential road (72x9)
+  if (inRect(150.0, 169.0, 0.0, 12.0)) return true; // Dawnport east waterfront pier
+
+  return false;
 }
 
 function buildZone(
@@ -1021,6 +1075,7 @@ function buildZone(
   manifest: EcosystemBuildManifest
 ): void {
   oreVeins.forEach((placement, index) => {
+    if (isOnPavedRoadOrBridge(placement.x, placement.z, 0.8)) return;
     createOreVein(ctx, zone, placement, index);
     manifest.oreVeins.push({
       id: `${zone.id}_${getOreVeinDef(placement.type).nodeId}_${index}`,
@@ -1036,8 +1091,8 @@ function buildZone(
   });
 
   zone.trees.forEach((placement, index) => {
-    // 2.5-unit keep-out: never place trees on/beside bridges, docks, or paths.
-    if (isTooCloseToBridgeDockOrPath(placement.x, placement.z)) return;
+    // Global keep-out: never place trees on cobblestone plazas, roadways, bridges, or docks.
+    if (isOnPavedRoadOrBridge(placement.x, placement.z, 0.8)) return;
     const kind = placement.kind;
     let group: THREE.Group;
     switch (kind) {

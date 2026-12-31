@@ -278,8 +278,8 @@ describe('SceneShell fantasy architecture integration', () => {
       expect(counts.curtain_wall).toBeGreaterThanOrEqual(13);
       // Keep corners (4) + North gate (2) + East gate (2) + South gate (2) + Dawnport corners (4) + Keep gate (2) + LH plinth (1) = 17
       expect(counts.castle_tower).toBeGreaterThanOrEqual(17);
-      // Keep N/E (2) + Dawnport west (1) + expansion interior/terrace/west (3) = 6
-      expect(counts.arched_gateway).toBeGreaterThanOrEqual(6);
+      // Keep N/E (2) + expansion interior/terrace (2) = 4 (standalone King's Road/west arches removed)
+      expect(counts.arched_gateway).toBeGreaterThanOrEqual(4);
       // Bank + Tavern + Guildhall + cottages/buildings in Dawnport expansion
       expect(counts.timber_building).toBeGreaterThanOrEqual(24);
       // Oakhaven smithy + Dawnport main furnace + Artisan Quarter furnace
