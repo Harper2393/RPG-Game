@@ -849,6 +849,10 @@ export function createSculptedPlayer(textures: ProceduralTextureLibrary): Articu
   staffGroup.visible = false;
   staffGroup.rotation.set(-0.04, 0, 0);
   rightHandSocket.add(swordGroup, staffGroup);
+  const handCastCharge = createStaffCastCharge(new THREE.Vector3(0, 0.04, 0.06), '#67e8f9');
+  handCastCharge.group.name = 'handCastCharge';
+  rightHandSocket.add(handCastCharge.group);
+  root.userData.handCastCharge = handCastCharge;
   weaponMount.add(rightHandSocket);
   rightArmPivot.add(weaponMount);
   torsoPivot.add(rightArmPivot);
@@ -986,6 +990,11 @@ interface StaffCastChargeState {
 }
 
 const DEFAULT_WEAPON_MOUNT_PITCH = 0.32;
+const _bowParentQ = new THREE.Quaternion();
+const _bowArmQ = new THREE.Quaternion();
+const _bowIdentityQ = new THREE.Quaternion();
+const _bowTorsoEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+const _bowArmEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0 || 1e-6)));
@@ -1063,20 +1072,24 @@ function setupDynamicBowString(builtGroup: THREE.Group, itemId: string): BowStri
   return state;
 }
 
+const BOW_NOCK_Y = 0.055;
+
 function applyBowStringGeometry(state: BowStringState, drawPull: number): void {
   const pull = Math.max(0, Math.min(0.36, drawPull));
   state.drawPull = pull;
   const { upper, lower, span, backZ } = state;
-  const len = Math.hypot(span, pull);
-  const tilt = Math.atan2(pull, span);
+  const upperSpan = span - BOW_NOCK_Y;
+  const lowerSpan = span + BOW_NOCK_Y;
+  const upperLen = Math.hypot(upperSpan, pull);
+  const lowerLen = Math.hypot(lowerSpan, pull);
 
-  upper.position.set(0, span * 0.5, backZ - pull * 0.5);
-  upper.scale.set(1, len, 1);
-  upper.rotation.set(tilt, 0, 0);
+  upper.position.set(0, BOW_NOCK_Y + upperSpan * 0.5, backZ - pull * 0.5);
+  upper.scale.set(1, upperLen, 1);
+  upper.rotation.set(Math.atan2(pull, upperSpan), 0, 0);
 
-  lower.position.set(0, -span * 0.5, backZ - pull * 0.5);
-  lower.scale.set(1, len, 1);
-  lower.rotation.set(-tilt, 0, 0);
+  lower.position.set(0, BOW_NOCK_Y - lowerSpan * 0.5, backZ - pull * 0.5);
+  lower.scale.set(1, lowerLen, 1);
+  lower.rotation.set(-Math.atan2(pull, lowerSpan), 0, 0);
 }
 
 /** Updates dynamic bowstring bend & arrow nock pull-back on a sculpted player rig. */
@@ -1230,11 +1243,15 @@ export function animateSculptedPlayer(
   rig.bowGroup.rotation.set(0, 0, 0);
 
   const castCharge = rig.staffGroup.userData.castCharge as StaffCastChargeState | undefined;
-  if (castCharge && opts.castElementColor) {
+  const handCastCharge = rig.root.userData.handCastCharge as StaffCastChargeState | undefined;
+  if (opts.castElementColor) {
     const tint = new THREE.Color(opts.castElementColor);
-    castCharge.outerRingMat.color.copy(tint);
-    castCharge.coreMat.color.copy(tint).lerp(new THREE.Color('#ffffff'), 0.45);
-    castCharge.innerRingMat.color.copy(tint).lerp(new THREE.Color('#fef9c3'), 0.35);
+    for (const chargeVfx of [castCharge, handCastCharge]) {
+      if (!chargeVfx) continue;
+      chargeVfx.outerRingMat.color.copy(tint);
+      chargeVfx.coreMat.color.copy(tint).lerp(new THREE.Color('#ffffff'), 0.45);
+      chargeVfx.innerRingMat.color.copy(tint).lerp(new THREE.Color('#fef9c3'), 0.35);
+    }
   }
 
   rig.headPivot.rotation.x = isWalking
@@ -1246,49 +1263,74 @@ export function animateSculptedPlayer(
     const p = Math.max(0, Math.min(1, 1 - attackPulse));
 
     if (weaponKind === 'bow') {
-      // True archery stance: sideways torso (+Y brings left shoulder forward toward +Z),
-      // counter-rotated head straight downrange, extended vertical bow arm, drawing arm back to cheek.
-      const stanceEnv = smoothstep(0.0, 0.14, p) * (1 - smoothstep(0.84, 1.0, p));
-      const drawHold = p < 0.5 ? smoothstep(0.04, 0.42, p) : 1 - smoothstep(0.5, 0.62, p);
+      // Slowed ~0.95s archery cycle:
+      // 0.00 -> 0.58 smooth draw (~0.55s), 0.58 -> 0.72 aim hold,
+      // 0.72 -> 0.80 release & recoil, 0.80 -> 1.00 recovery & re-nock.
+      const stanceEnv = smoothstep(0.0, 0.18, p) * (1 - smoothstep(0.82, 1.0, p));
+      const drawHold =
+        p < 0.58
+          ? smoothstep(0.04, 0.58, p)
+          : p < 0.72
+            ? 1
+            : 1 - smoothstep(0.72, 0.79, p);
       const releaseRecoil =
-        p >= 0.5 ? smoothstep(0.5, 0.58, p) * (1 - smoothstep(0.68, 0.92, p)) : 0;
+        p >= 0.72
+          ? smoothstep(0.72, 0.78, p) * (1 - smoothstep(0.8, 0.98, p))
+          : 0;
 
-      rig.torsoPivot.rotation.y = 0.68 * stanceEnv;
-      rig.torsoPivot.rotation.x = 0.04 * stanceEnv;
-      rig.headPivot.rotation.y = -0.66 * stanceEnv;
-      rig.headPivot.rotation.x = -0.03 * stanceEnv;
+      rig.torsoPivot.rotation.y = 0.88 * stanceEnv;
+      rig.torsoPivot.rotation.x = 0.02 * stanceEnv;
+      rig.headPivot.rotation.y = -0.84 * stanceEnv;
+      rig.headPivot.rotation.x = -0.02 * stanceEnv;
 
       // Archer leg stagger
       rig.leftLegPivot.rotation.x = -0.22 * stanceEnv;
       rig.rightLegPivot.rotation.x = 0.2 * stanceEnv;
 
-      // Left bow arm extended forward level straight downrange (+Z in world space)
-      rig.leftArmPivot.rotation.set(-1.18 * stanceEnv, -0.58 * stanceEnv, 0.06);
-      // Counter-pitch leftHandSocket so vertical bow stays perpendicular to ground
-      rig.leftHandSocket.rotation.set(1.18 * stanceEnv, -0.1 * stanceEnv, 0);
+      // Left bow arm extended straight downrange (+Z in character space)
+      rig.leftArmPivot.rotation.set(-1.22 * stanceEnv, -0.78 * stanceEnv, 0.06);
+      // Exact counter-rotation keeps the vertical bow upright and pointed straight +Z
+      _bowTorsoEuler.set(
+        rig.torsoPivot.rotation.x,
+        rig.torsoPivot.rotation.y,
+        rig.torsoPivot.rotation.z
+      );
+      _bowArmEuler.set(
+        rig.leftArmPivot.rotation.x,
+        rig.leftArmPivot.rotation.y,
+        rig.leftArmPivot.rotation.z
+      );
+      _bowParentQ
+        .setFromEuler(_bowTorsoEuler)
+        .multiply(_bowArmQ.setFromEuler(_bowArmEuler))
+        .invert();
+      rig.leftHandSocket.quaternion.copy(_bowIdentityQ).slerp(_bowParentQ, stanceEnv);
 
-      // Right drawing arm pulls smoothly back to cheek, then snaps in crisp follow-through recoil
-      if (p < 0.52) {
+      // Right drawing hand tracks smoothly straight behind the arrow nock to cheek, then recoils
+      const isLongbow = Boolean(meta?.itemId?.includes('longbow'));
+      const peakDraw = isLongbow ? 0.24 : 0.22;
+      if (p < 0.72) {
         rig.rightArmPivot.rotation.set(
-          -1.26 * stanceEnv + drawHold * 0.14,
-          -0.42 * drawHold,
-          -0.36 * drawHold - 0.18 * stanceEnv
+          THREE.MathUtils.lerp(-1.12, -1.2, drawHold) * stanceEnv,
+          THREE.MathUtils.lerp(-1.08, -0.92, drawHold) * stanceEnv,
+          THREE.MathUtils.lerp(-0.22, -0.8, drawHold) * stanceEnv
         );
       } else {
         rig.rightArmPivot.rotation.set(
-          -1.12 * stanceEnv - 0.18 * releaseRecoil,
-          -0.42 * (1 - releaseRecoil * 0.4) - 0.28 * releaseRecoil,
-          -0.54 * stanceEnv + 0.22 * releaseRecoil
+          -1.2 * stanceEnv - 0.14 * releaseRecoil,
+          -0.92 * stanceEnv + 0.18 * releaseRecoil,
+          -0.8 * stanceEnv + 0.28 * releaseRecoil
         );
       }
 
-      const drawPull = drawHold * (meta?.itemId?.includes('longbow') ? 0.28 : 0.22);
+      const drawPull = drawHold * peakDraw;
       updateBowStringDraw(rig, drawPull);
       if (rig.nockedArrow) {
-        // Hide arrow momentarily right after release, then re-nock during recovery
-        rig.nockedArrow.visible = p < 0.52 || p >= 0.86;
+        // Snap arrow loose on release (0.72..0.88), then re-nock during recovery
+        rig.nockedArrow.visible = p < 0.72 || p >= 0.88;
       }
       if (castCharge) castCharge.group.visible = false;
+      if (handCastCharge) handCastCharge.group.visible = false;
     } else if (weaponKind === 'staff') {
       // Dramatic caster cast: skyward windup with swirling rune charge -> forward lunge hurl
       const charge = p < 0.48 ? smoothstep(0.0, 0.42, p) : 1 - smoothstep(0.48, 0.62, p);
@@ -1325,19 +1367,23 @@ export function animateSculptedPlayer(
         const orbBoost = p < 0.56 ? 0.85 * Math.max(charge, lunge) : 0.4 * recover;
         rig.staffOrb.scale.setScalar(1 + orbBoost);
       }
-      if (castCharge && rig.staffGroup.visible) {
+
+      const activeCharge = rig.staffGroup.visible ? castCharge : handCastCharge;
+      const inactiveCharge = rig.staffGroup.visible ? handCastCharge : castCharge;
+      if (inactiveCharge) inactiveCharge.group.visible = false;
+      if (activeCharge) {
         const chargeAlpha =
           p < 0.56 ? smoothstep(0.02, 0.26, p) : 1 - smoothstep(0.56, 0.82, p);
-        castCharge.group.visible = chargeAlpha > 0.02;
+        activeCharge.group.visible = chargeAlpha > 0.02;
         const flare = p >= 0.46 && p <= 0.6 ? 1 + smoothstep(0.46, 0.52, p) * 0.45 : 1;
-        castCharge.group.scale.setScalar(Math.max(0.15, (0.3 + chargeAlpha * 1.05) * flare));
-        castCharge.coreMat.opacity = 0.88 * chargeAlpha;
-        castCharge.outerRingMat.opacity = 0.85 * chargeAlpha;
-        castCharge.innerRingMat.opacity = 0.78 * chargeAlpha;
-        castCharge.outerRing.rotation.z = time * 5.2 + p * 8.5;
-        castCharge.innerRing.rotation.y = -time * 6.4 - p * 10.2;
-        castCharge.sparks.rotation.y = time * 4.8 + p * 6.0;
-        castCharge.core.rotation.set(time * 3.0, time * 4.2, 0);
+        activeCharge.group.scale.setScalar(Math.max(0.15, (0.3 + chargeAlpha * 1.05) * flare));
+        activeCharge.coreMat.opacity = 0.88 * chargeAlpha;
+        activeCharge.outerRingMat.opacity = 0.85 * chargeAlpha;
+        activeCharge.innerRingMat.opacity = 0.78 * chargeAlpha;
+        activeCharge.outerRing.rotation.z = time * 5.2 + p * 8.5;
+        activeCharge.innerRing.rotation.y = -time * 6.4 - p * 10.2;
+        activeCharge.sparks.rotation.y = time * 4.8 + p * 6.0;
+        activeCharge.core.rotation.set(time * 3.0, time * 4.2, 0);
       }
       updateBowStringDraw(rig, 0);
     } else if (weaponKind === 'unarmed') {
@@ -1348,6 +1394,7 @@ export function animateSculptedPlayer(
       rig.torsoPivot.rotation.y = -0.36 * snap;
       rig.headPivot.rotation.y = 0.28 * snap;
       if (castCharge) castCharge.group.visible = false;
+      if (handCastCharge) handCastCharge.group.visible = false;
       updateBowStringDraw(rig, 0);
     } else {
       // Multi-phase melee swing cycling 0=overhead chop, 1=horizontal slash, 2=thrust/lunge
@@ -1423,16 +1470,19 @@ export function animateSculptedPlayer(
       }
 
       if (castCharge) castCharge.group.visible = false;
+      if (handCastCharge) handCastCharge.group.visible = false;
       updateBowStringDraw(rig, 0);
     }
   } else if (gatherPulse > 0.01) {
     if (castCharge) castCharge.group.visible = false;
+    if (handCastCharge) handCastCharge.group.visible = false;
     updateBowStringDraw(rig, 0);
   } else {
     // Combat-ready idle / walk stances tailored per equipped weapon category
     updateBowStringDraw(rig, 0);
     if (rig.nockedArrow) rig.nockedArrow.visible = true;
     if (castCharge) castCharge.group.visible = false;
+    if (handCastCharge) handCastCharge.group.visible = false;
 
     if (weaponKind === 'bow') {
       const walkSwing = isWalking ? Math.sin(opts.walkPhase) * 0.16 : 0;
@@ -3587,6 +3637,9 @@ export function syncSculptedPlayerEquipment(
         // Override baked shoulder offset so leather bow grip sits dead-center inside left fist
         built.group.position.set(0, 0, -arcZ);
         built.group.rotation.set(0, 0, 0);
+        // Seat nocked arrow horizontally on the arrow shelf above the left hand grip, pointing +Z
+        built.nockedArrow.position.set(0, BOW_NOCK_Y, 0);
+        built.nockedArrow.rotation.set(0, 0, 0);
         rig.bowGroup.position.set(0, 0, 0.01);
         rig.bowGroup.rotation.set(0, 0, 0);
         rig.bowGroup.add(built.group);
@@ -3612,29 +3665,36 @@ export function syncSculptedPlayerEquipment(
       } else {
         const built = createTieredWeaponMesh(weaponId, weaponDef);
         built.rotation.set(0, 0, 0);
-        built.position.set(0, 0, 0.015);
+        built.position.set(0, 0, 0.02);
         rig.swordGroup.position.set(0, 0, 0);
 
         if (category === 'dagger') {
+          // Local grip [-0.09..+0.09], guard +0.095 -> shift +0.05 so palm wraps grip & guard clears fingers
           rig.swordGroup.rotation.set(0.55, 0.05, 0);
-          built.position.set(0, 0.01, 0.015);
+          built.position.set(0, 0.05, 0.02);
         } else if (category === 'scimitar') {
-          // Rotate -90 deg Y so convex cutting belly & knuckle bow face forward (+Z)
+          // Local grip [-0.11..+0.11], cross +0.10, knuckle guard +0.02 -> rotate -90° Y so edge faces +Z, shift +0.06
           built.rotation.set(0, -Math.PI / 2, 0);
           rig.swordGroup.rotation.set(0.48, 0.0, 0);
-          built.position.set(0, 0.01, 0.015);
+          built.position.set(0, 0.06, 0.02);
         } else if (category === 'axe') {
-          // Rotate -90 deg Y so axe blade (+X) / pickaxe spikes (±X) align in forward chop plane (+Z)
+          // Local haft [-0.14..+0.70], collar +0.64..+0.66 -> rotate -90° Y for +Z chop plane;
+          // lower -0.04 & ease pitch to 0.18 so haft tail protrudes cleanly below fist while collar stays +0.60 ahead
           built.rotation.set(0, -Math.PI / 2, 0);
-          rig.swordGroup.rotation.set(0.32, 0.0, 0);
-          built.position.set(0, -0.06, 0.015);
-        } else if (category === 'two_hand' || category === 'warhammer' || category === 'mace') {
+          rig.swordGroup.rotation.set(0.18, 0.0, 0);
+          built.position.set(0, -0.04, 0.02);
+        } else if (category === 'two_hand') {
+          // Greatsword grip [-0.23..+0.11], swept guard +0.11 -> shift +0.10 for clean guard clearance & 2H room
           rig.swordGroup.rotation.set(0.28, 0.06, 0);
-          built.position.set(0, 0.08, 0.015);
+          built.position.set(0, 0.1, 0.02);
+        } else if (category === 'warhammer' || category === 'mace') {
+          // Mace/warhammer fallback sword mesh grip [-0.14..+0.09], guard +0.10 -> shift +0.09
+          rig.swordGroup.rotation.set(0.28, 0.06, 0);
+          built.position.set(0, 0.09, 0.02);
         } else {
-          // Classic sword: hilt dead-center in right fist, blade angled heroically forward & upward
+          // Classic sword grip [-0.14..+0.09], guard +0.10 (swept bottom +0.05 on r6) -> shift +0.075
           rig.swordGroup.rotation.set(0.46, 0.08, 0);
-          built.position.set(0, 0.025, 0.015);
+          built.position.set(0, 0.075, 0.02);
         }
 
         rig.swordGroup.add(built);

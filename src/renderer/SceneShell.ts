@@ -1020,10 +1020,43 @@ export const SPELL_ELEMENT_PALETTES: Record<
   }
 };
 
+export function isMagicCastActive(
+  combatStyle: CombatStyle | null | undefined,
+  weaponKind?: 'melee' | 'bow' | 'staff' | 'unarmed' | null,
+  eventMeta?: { spellId?: string | null; style?: string | null; attackType?: string | null }
+): boolean {
+  if (eventMeta?.attackType === 'magic') return true;
+  if (eventMeta?.style === 'magic_autocast') return true;
+  if (eventMeta?.spellId) return true;
+  if (combatStyle === 'magic_autocast') return true;
+  if (weaponKind === 'staff') return true;
+  return false;
+}
+
 export function resolveSpellElement(
   weaponItemId: string | null | undefined,
-  cycleIndex: number
+  cycleIndex: number,
+  selectedSpell?: string | null
 ): SpellElement {
+  const spellLower = (selectedSpell ?? '').toLowerCase();
+  if (spellLower.includes('wind') || spellLower.includes('air') || spellLower.includes('gale')) {
+    return 'wind_blast';
+  }
+  if (spellLower.includes('water') || spellLower.includes('ice') || spellLower.includes('frost')) {
+    return 'water_bolt';
+  }
+  if (spellLower.includes('earth') || spellLower.includes('nature') || spellLower.includes('stone')) {
+    return 'earth_shard';
+  }
+  if (
+    spellLower.includes('fire') ||
+    spellLower.includes('flame') ||
+    spellLower.includes('ember') ||
+    spellLower.includes('eldorian') ||
+    spellLower.includes('surge')
+  ) {
+    return 'fireball';
+  }
   const lower = (weaponItemId ?? '').toLowerCase();
   if (lower.includes('fire') || lower.includes('flame') || lower.includes('ember') || lower.includes('eldorian')) {
     return 'fireball';
@@ -1039,6 +1072,92 @@ export function resolveSpellElement(
   }
   const idx = ((Math.floor(cycleIndex) % 4) + 4) % 4;
   return SPELL_ELEMENT_ORDER[idx];
+}
+
+/** Builds a luminous elemental arcane circle grounded beneath the casting player's feet. */
+export function createCastRuneRingMesh(element: SpellElement): THREE.Group {
+  const pal = SPELL_ELEMENT_PALETTES[element];
+  const group = new THREE.Group();
+  group.name = 'castRuneRing';
+  group.userData.vfx = 'cast_rune_ring';
+  group.userData.spellElement = element;
+  group.raycast = () => {};
+
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: pal.primary,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: pal.core,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.84,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: pal.ring,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+
+  const outerRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.08, 36), outerMat);
+  outerRing.rotation.x = -Math.PI * 0.5;
+  outerRing.renderOrder = 6;
+
+  const fillDisc = new THREE.Mesh(new THREE.CircleGeometry(0.98, 28), fillMat);
+  fillDisc.rotation.x = -Math.PI * 0.5;
+  fillDisc.position.y = -0.005;
+  fillDisc.renderOrder = 5;
+
+  const innerGroup = new THREE.Group();
+  innerGroup.name = 'castRuneInner';
+  innerGroup.rotation.x = -Math.PI * 0.5;
+  innerGroup.position.y = 0.006;
+
+  const innerRing = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.64, 28), innerMat);
+  innerRing.renderOrder = 6;
+  innerGroup.add(innerRing);
+
+  const runeGeo = new THREE.OctahedronGeometry(0.065, 0);
+  const tickGeo = new THREE.PlaneGeometry(0.055, 0.34);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const rune = new THREE.Mesh(runeGeo, innerMat);
+    rune.position.set(Math.cos(a) * 0.82, Math.sin(a) * 0.82, 0.02);
+    rune.scale.set(0.85, 1.15, 0.5);
+    rune.renderOrder = 6;
+    innerGroup.add(rune);
+
+    const tick = new THREE.Mesh(tickGeo, outerMat);
+    tick.position.set(Math.cos(a) * 0.78, Math.sin(a) * 0.78, 0.005);
+    tick.rotation.z = a + Math.PI * 0.5;
+    tick.renderOrder = 6;
+    innerGroup.add(tick);
+  }
+
+  group.add(fillDisc, outerRing, innerGroup);
+  group.userData.innerRing = innerGroup;
+  group.userData.materials = [outerMat, innerMat, fillMat];
+  return group;
+}
+
+/** Retints an existing ground castRuneRing mesh to match the active spell element palette. */
+export function tintCastRuneRingMesh(ring: THREE.Group, element: SpellElement): void {
+  const pal = SPELL_ELEMENT_PALETTES[element];
+  ring.userData.spellElement = element;
+  const mats = ring.userData.materials as THREE.MeshBasicMaterial[] | undefined;
+  if (!mats) return;
+  mats[0].color.set(pal.primary);
+  mats[1].color.set(pal.core);
+  mats[2].color.set(pal.ring);
 }
 
 function disposeMeshTreeSafe(root: THREE.Object3D): void {
@@ -1423,6 +1542,16 @@ interface ProjectileAnim {
   magicTrail?: MagicTrailEffect;
 }
 
+interface PendingProjectile {
+  kind: 'arrow' | 'spell';
+  element?: SpellElement;
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  targetSpawnId: string | null;
+  delay: number;
+  elapsed: number;
+}
+
 interface QuestMarkerEntry {
   questId: string;
   marker: THREE.Mesh;
@@ -1545,6 +1674,11 @@ export class SceneShell {
   private playerCombatLevel = 3;
   private runEnabled = true;
   private playerAttackPulse = 0;
+  private playerAttackDuration = 0.36;
+  private playerAttackKind: 'melee' | 'bow' | 'staff' = 'melee';
+  private playerCastElement: SpellElement = 'wind_blast';
+  private castRuneRing: THREE.Group | null = null;
+  private pendingProjectiles: PendingProjectile[] = [];
   private meleeSwingCounter = 0;
   private activeSwingVariant = 0;
   private spellCycleCounter = 0;
@@ -5384,6 +5518,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       () => this.playerGroup.position.z,
       0.55
     );
+    this.castRuneRing = createCastRuneRingMesh(this.playerCastElement);
+    this.castRuneRing.visible = false;
+    this.scene.add(this.castRuneRing);
 
     // 14. Grand South Gatehouse & Enriched Saltmere Cove (South Zone, z ∈ [+16, +62])
     // South Curtain Walls connecting corner watchtowers to twin-turret South Gatehouse (|x| <= 3.2)
@@ -7992,7 +8129,11 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     const resolvedElement: SpellElement | undefined =
       kind === 'spell'
         ? element ??
-          resolveSpellElement(this.lastSyncedEquipment?.weapon?.itemId, this.spellCycleCounter++)
+          resolveSpellElement(
+            this.lastSyncedEquipment?.weapon?.itemId,
+            this.spellCycleCounter++,
+            this.gameState?.selectedSpell
+          )
         : undefined;
 
     const built =
@@ -8020,7 +8161,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       start: from,
       end: to,
       elapsed: 0,
-      duration: kind === 'arrow' ? 0.28 : (spellPal?.duration ?? 0.34),
+      duration: kind === 'arrow' ? 0.34 : (spellPal?.duration ?? 0.34),
       arcHeight: kind === 'arrow' ? 0.48 : (spellPal?.arcHeight ?? 0.24),
       magicTrail
     });
@@ -8303,15 +8444,75 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
   private handleGameEvent(evt: GameEvent, state: GameState): void {
     const weaponKind = getWeaponAnimKind(state.equipment);
+    const evtMeta = evt as GameEvent & { spellId?: string; style?: string; attackType?: string };
+    const isMagic = isMagicCastActive(state.combatStyle, weaponKind, evtMeta);
     const isRanged =
-      weaponKind === 'bow' ||
-      (weaponKind === 'unarmed' &&
-        (state.combatStyle === 'ranged_accurate' || state.combatStyle === 'longrange'));
-    const isMagic =
-      weaponKind === 'staff' ||
-      (weaponKind === 'unarmed' && state.combatStyle === 'magic_autocast');
+      !isMagic &&
+      (weaponKind === 'bow' ||
+        state.combatStyle === 'ranged_accurate' ||
+        state.combatStyle === 'longrange');
     const target = this.getTargetedMonster();
-    const targetPos = target ? target.rig.root.position : this.playerGroup.position.clone().add(new THREE.Vector3(1.5, 0, 0));
+    const targetPos = target
+      ? target.rig.root.position
+      : this.playerGroup.position.clone().add(new THREE.Vector3(1.5, 0, 0));
+
+    const triggerPlayerAttack = (isHit: boolean): void => {
+      if (isMagic) {
+        this.playerAttackKind = 'staff';
+        this.playerAttackDuration = 0.95;
+        this.playerAttackPulse = 1.0;
+        const elem = resolveSpellElement(
+          state.equipment.weapon?.itemId,
+          this.spellCycleCounter++,
+          evtMeta.spellId ?? state.selectedSpell
+        );
+        this.playerCastElement = elem;
+        this.activeCastElementColor = SPELL_ELEMENT_PALETTES[elem].primary;
+        if (this.castRuneRing) tintCastRuneRingMesh(this.castRuneRing, elem);
+        this.pendingProjectiles.push({
+          kind: 'spell',
+          element: elem,
+          start: this.playerGroup.position.clone(),
+          end: targetPos.clone(),
+          targetSpawnId: target?.spawnId ?? null,
+          delay: 0.44,
+          elapsed: 0
+        });
+        soundEffects.playSpellCast();
+      } else if (isRanged) {
+        this.playerAttackKind = 'bow';
+        this.playerAttackDuration = 0.95;
+        this.playerAttackPulse = 1.0;
+        this.pendingProjectiles.push({
+          kind: 'arrow',
+          start: this.playerGroup.position.clone(),
+          end: targetPos.clone(),
+          targetSpawnId: target?.spawnId ?? null,
+          delay: 0.68,
+          elapsed: 0
+        });
+        soundEffects.playBowShoot();
+      } else {
+        this.playerAttackKind = 'melee';
+        this.playerAttackDuration = 0.36;
+        this.playerAttackPulse = 1.0;
+        const variant = this.meleeSwingCounter++ % 3;
+        this.activeSwingVariant = variant;
+        const swingStyle: MeleeSwingStyle =
+          variant === 0 ? 'overhead' : variant === 1 ? 'horizontal' : 'thrust';
+        const arc = createOrientedMeleeSlashArc({
+          itemId: state.equipment.weapon?.itemId ?? null,
+          origin: this.playerGroup.position,
+          facingYaw: this.playerGroup.rotation.y,
+          swingStyle
+        });
+        this.scene.add(arc.mesh);
+        this.slashArcs.push(arc);
+        soundEffects.playCombatSwing();
+        if (isHit) soundEffects.playCombatHit();
+        else soundEffects.playCombatMiss();
+      }
+    };
 
     if (evt.kind === 'combat') {
       const hitMatch = evt.message.match(/You hit (.+?) for (\d+)/);
@@ -8323,62 +8524,14 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         if (!isRanged && !isMagic && (!target || !this.targetWithinMeleeRange(target))) {
           return;
         }
-        this.playerAttackPulse = 1.0;
         this.hitsplatMgr.spawnHitsplat(targetPos, dmg, true);
-        if (isRanged) {
-          this.spawnProjectile('arrow', this.playerGroup.position, targetPos);
-          soundEffects.playBowShoot();
-        } else if (isMagic) {
-          const elem = resolveSpellElement(state.equipment.weapon?.itemId, this.spellCycleCounter++);
-          this.activeCastElementColor = SPELL_ELEMENT_PALETTES[elem].primary;
-          this.spawnProjectile('spell', this.playerGroup.position, targetPos, elem);
-          soundEffects.playSpellCast();
-        } else {
-          const variant = this.meleeSwingCounter++ % 3;
-          this.activeSwingVariant = variant;
-          const swingStyle: MeleeSwingStyle =
-            variant === 0 ? 'overhead' : variant === 1 ? 'horizontal' : 'thrust';
-          const arc = createOrientedMeleeSlashArc({
-            itemId: state.equipment.weapon?.itemId ?? null,
-            origin: this.playerGroup.position,
-            facingYaw: this.playerGroup.rotation.y,
-            swingStyle
-          });
-          this.scene.add(arc.mesh);
-          this.slashArcs.push(arc);
-          soundEffects.playCombatSwing();
-          soundEffects.playCombatHit();
-        }
+        triggerPlayerAttack(true);
         return;
       }
 
       if (evt.message.includes('You miss')) {
-        this.playerAttackPulse = 1.0;
         this.hitsplatMgr.spawnHitsplat(targetPos, 'MISS', false);
-        if (isRanged) {
-          this.spawnProjectile('arrow', this.playerGroup.position, targetPos);
-          soundEffects.playBowShoot();
-        } else if (isMagic) {
-          const elem = resolveSpellElement(state.equipment.weapon?.itemId, this.spellCycleCounter++);
-          this.activeCastElementColor = SPELL_ELEMENT_PALETTES[elem].primary;
-          this.spawnProjectile('spell', this.playerGroup.position, targetPos, elem);
-          soundEffects.playSpellCast();
-        } else {
-          const variant = this.meleeSwingCounter++ % 3;
-          this.activeSwingVariant = variant;
-          const swingStyle: MeleeSwingStyle =
-            variant === 0 ? 'overhead' : variant === 1 ? 'horizontal' : 'thrust';
-          const arc = createOrientedMeleeSlashArc({
-            itemId: state.equipment.weapon?.itemId ?? null,
-            origin: this.playerGroup.position,
-            facingYaw: this.playerGroup.rotation.y,
-            swingStyle
-          });
-          this.scene.add(arc.mesh);
-          this.slashArcs.push(arc);
-          soundEffects.playCombatSwing();
-          soundEffects.playCombatMiss();
-        }
+        triggerPlayerAttack(false);
         return;
       }
 
@@ -8683,8 +8836,11 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     }
     this.hitsplatMgr.update(dt);
 
-    // Decay attack pulses
-    this.playerAttackPulse = Math.max(0, this.playerAttackPulse - dt * 2.8);
+    // Decay attack pulses over per-attack duration (0.95s bow/staff, 0.36s melee)
+    this.playerAttackPulse = Math.max(
+      0,
+      this.playerAttackPulse - dt / Math.max(0.1, this.playerAttackDuration)
+    );
 
     // Player Movement with Gatehouse Waypoints & Dynamic Weapon Range Stop
     if (this.isPlayerWalking) {
@@ -8798,10 +8954,41 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       combatStyle: this.currentCombatStyle,
       attackPulse: this.playerAttackPulse,
       gatherPulse,
-      equippedWeaponKind: this.playerRig.equippedWeaponKind ?? getWeaponAnimKind(this.lastSyncedEquipment),
+      equippedWeaponKind:
+        this.playerAttackPulse > 0.01
+          ? this.playerAttackKind
+          : this.playerRig.equippedWeaponKind ?? getWeaponAnimKind(this.lastSyncedEquipment),
       swingVariant: this.activeSwingVariant,
       castElementColor: this.activeCastElementColor
     });
+
+    if (this.castRuneRing) {
+      const isCasting = this.playerAttackPulse > 0.01 && this.playerAttackKind === 'staff';
+      this.castRuneRing.visible = isCasting;
+      if (isCasting) {
+        const p = Math.max(0, Math.min(1, 1 - this.playerAttackPulse));
+        const fadeIn = Math.min(1, p / 0.14);
+        const fadeOut = p > 0.72 ? Math.max(0, 1 - (p - 0.72) / 0.28) : 1;
+        const alpha = fadeIn * fadeOut;
+        const pulse =
+          0.9 + 0.16 * Math.sin(this.animTime * 9.5) + (p >= 0.42 && p <= 0.62 ? 0.15 : 0);
+        this.castRuneRing.position.set(
+          this.playerGroup.position.x,
+          this.playerGroup.position.y + 0.04,
+          this.playerGroup.position.z
+        );
+        this.castRuneRing.scale.setScalar((0.72 + 0.42 * fadeIn) * pulse);
+        this.castRuneRing.rotation.y += dt * 1.9;
+        const inner = this.castRuneRing.userData.innerRing as THREE.Object3D | undefined;
+        if (inner) inner.rotation.z = -this.animTime * 2.8;
+        const mats = this.castRuneRing.userData.materials as THREE.MeshBasicMaterial[] | undefined;
+        if (mats) {
+          mats[0].opacity = 0.9 * alpha;
+          mats[1].opacity = 0.84 * alpha;
+          mats[2].opacity = 0.24 * alpha;
+        }
+      }
+    }
 
     // NPC breathing animations
     // Ambient NPC patrol wander via NavGrid waypoints (constrained by water,
@@ -9311,6 +9498,24 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     }
 
 
+    if (this.pendingProjectiles.length > 0) {
+      const remainingPending: PendingProjectile[] = [];
+      for (const pending of this.pendingProjectiles) {
+        pending.elapsed += dt;
+        if (pending.elapsed >= pending.delay) {
+          const liveTarget = pending.targetSpawnId
+            ? this.monsterMap.get(pending.targetSpawnId)
+            : undefined;
+          const endPos =
+            liveTarget && !liveTarget.isDead ? liveTarget.rig.root.position : pending.end;
+          this.spawnProjectile(pending.kind, this.playerGroup.position, endPos, pending.element);
+        } else {
+          remainingPending.push(pending);
+        }
+      }
+      this.pendingProjectiles = remainingPending;
+    }
+
     const activeProj: ProjectileAnim[] = [];
     const projDir = new THREE.Vector3();
     const lookTarget = new THREE.Vector3();
@@ -9632,6 +9837,12 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       arc.dispose();
     }
     this.slashArcs = [];
+    this.pendingProjectiles = [];
+    if (this.castRuneRing) {
+      this.scene.remove(this.castRuneRing);
+      disposeMeshTreeSafe(this.castRuneRing);
+      this.castRuneRing = null;
+    }
     for (const burst of this.spellBursts) {
       this.scene.remove(burst.group);
       burst.dispose();

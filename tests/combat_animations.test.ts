@@ -14,11 +14,15 @@ import {
 } from '../src/world/fantasyCharacters';
 import {
   SPELL_ELEMENT_ORDER,
+  SPELL_ELEMENT_PALETTES,
   buildArrowProjectileMesh,
   buildSpellProjectileMesh,
+  createCastRuneRingMesh,
   createOrientedMeleeSlashArc,
   createSpellImpactBurst,
-  resolveSpellElement
+  isMagicCastActive,
+  resolveSpellElement,
+  tintCastRuneRingMesh
 } from '../src/renderer/SceneShell';
 
 function equip(weapon?: string, shield?: string): EquipmentState {
@@ -175,38 +179,77 @@ describe('Combat grips, weapon orientations, animations & VFX', () => {
     expect(bowString.upper.rotation.x).toBeGreaterThan(0.2);
     expect(bowString.lower.rotation.x).toBeLessThan(-0.2);
 
-    // Draw hold phase (p = 1 - 0.62 = 0.38)
+    // Mid-draw phase (p = 1 - 0.70 = 0.30): smoothly drawing back, arrow seated on rest shelf
+    expect(rig.nockedArrow?.position.y).toBeCloseTo(0.055, 3);
+    animateSculptedPlayer(rig, {
+      dt: 0.016,
+      time: 0.8,
+      isWalking: false,
+      walkPhase: 0,
+      combatStyle: 'ranged_accurate',
+      attackPulse: 0.7,
+      gatherPulse: 0
+    });
+    rig.root.updateMatrixWorld(true);
+    expect(rig.nockedArrow?.visible).toBe(true);
+    expect(bowString.drawPull).toBeGreaterThan(0.05);
+    expect(bowString.drawPull).toBeLessThan(0.2);
+
+    // Peak hold/aim phase (p = 1 - 0.35 = 0.65): full draw held steady at cheek
     animateSculptedPlayer(rig, {
       dt: 0.016,
       time: 1.0,
       isWalking: false,
       walkPhase: 0,
       combatStyle: 'ranged_accurate',
-      attackPulse: 0.62,
+      attackPulse: 0.35,
       gatherPulse: 0
     });
     rig.root.updateMatrixWorld(true);
-    expect(rig.torsoPivot.rotation.y).toBeGreaterThan(0.4);
-    expect(rig.headPivot.rotation.y).toBeLessThan(-0.4);
+    expect(rig.torsoPivot.rotation.y).toBeGreaterThan(0.6);
+    expect(rig.headPivot.rotation.y).toBeLessThan(-0.6);
     expect(rig.leftArmPivot.rotation.x).toBeLessThan(-0.9);
     expect(rig.nockedArrow?.visible).toBe(true);
-    expect(rig.nockedArrow?.position.z).toBeLessThan(-0.15);
-    expect(bowString.drawPull).toBeGreaterThan(0.15);
+    expect(rig.nockedArrow?.position.z).toBeLessThan(-0.2);
+    expect(bowString.drawPull).toBeGreaterThan(0.2);
 
-    // Check bow limbs stay vertical (upright) during draw
+    // Check bow limbs stay dead vertical & point straight +Z during draw
     const bowQuat = new THREE.Quaternion();
     rig.bowGroup.getWorldQuaternion(bowQuat);
     const bowUp = new THREE.Vector3(0, 1, 0).applyQuaternion(bowQuat);
-    expect(bowUp.y).toBeGreaterThan(0.85);
+    const bowFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(bowQuat);
+    expect(bowUp.y).toBeGreaterThan(0.95);
+    expect(bowFwd.z).toBeGreaterThan(0.95);
 
-    // Right after release (p = 1 - 0.35 = 0.65): arrow hidden & string snapped back
+    // Check right drawing hand aligns tightly behind the arrow nock on the bowstring
+    const builtBow = rig.bowGroup.children[0];
+    const nockWorld = new THREE.Vector3(0, 0.055, -0.19 - bowString.drawPull);
+    builtBow.localToWorld(nockWorld);
+    const rHandWorld = new THREE.Vector3();
+    rig.rightHand.getWorldPosition(rHandWorld);
+    expect(rHandWorld.distanceTo(nockWorld)).toBeLessThan(0.08);
+
+    // Release phase (p = 1 - 0.24 = 0.76): arrow snapped loose & hidden
     animateSculptedPlayer(rig, {
       dt: 0.016,
       time: 1.2,
       isWalking: false,
       walkPhase: 0,
       combatStyle: 'ranged_accurate',
-      attackPulse: 0.35,
+      attackPulse: 0.24,
+      gatherPulse: 0
+    });
+    expect(rig.nockedArrow?.visible).toBe(false);
+    expect(bowString.drawPull).toBeLessThan(0.12);
+
+    // End of release / recoil (p = 1 - 0.20 = 0.80): string fully rebounded
+    animateSculptedPlayer(rig, {
+      dt: 0.016,
+      time: 1.25,
+      isWalking: false,
+      walkPhase: 0,
+      combatStyle: 'ranged_accurate',
+      attackPulse: 0.2,
       gatherPulse: 0
     });
     expect(rig.nockedArrow?.visible).toBe(false);
@@ -462,5 +505,113 @@ describe('Combat grips, weapon orientations, animations & VFX', () => {
     overhead.dispose();
     horizontal.dispose();
     thrust.dispose();
+  });
+
+  it('positions melee hilts so crossguards/heads sit strictly in front of the right hand palm center across all weapon classes', () => {
+    const rig = createSculptedPlayer(textures);
+    const cases: Array<{ item: string; localGuardY: number; minGripClearanceY: number }> = [
+      { item: 'bronze_sword', localGuardY: 0.1, minGripClearanceY: 0.12 },
+      { item: 'rune_sword', localGuardY: 0.1, minGripClearanceY: 0.12 },
+      { item: 'steel_dagger', localGuardY: 0.095, minGripClearanceY: 0.1 },
+      { item: 'mithril_scimitar', localGuardY: 0.1, minGripClearanceY: 0.12 },
+      { item: 'iron_axe', localGuardY: 0.64, minGripClearanceY: 0.6 },
+      { item: 'steel_pickaxe', localGuardY: 0.66, minGripClearanceY: 0.6 },
+      { item: 'adamant_greatsword', localGuardY: 0.11, minGripClearanceY: 0.16 }
+    ];
+
+    for (const c of cases) {
+      syncSculptedPlayerEquipment(rig, equip(c.item));
+      const built = rig.swordGroup.children[0];
+      expect(built).toBeDefined();
+      // Guard / head Y in swordGroup space (where right hand palm center sits at y = 0)
+      const guardYInHand = built.position.y + c.localGuardY;
+      expect(guardYInHand).toBeGreaterThanOrEqual(c.minGripClearanceY);
+      expect(built.position.z).toBeGreaterThanOrEqual(0.015);
+    }
+  });
+
+  it('prioritizes magic_autocast and active spell casting even with a sword equipped and maps selectedSpell elements accurately', () => {
+    // 1) isMagicCastActive detects autocast regardless of equipped weapon
+    expect(isMagicCastActive('magic_autocast', 'melee')).toBe(true);
+    expect(isMagicCastActive('magic_autocast', 'bow')).toBe(true);
+    expect(isMagicCastActive('magic_autocast', 'unarmed')).toBe(true);
+    expect(isMagicCastActive('accurate', 'staff')).toBe(true);
+    expect(isMagicCastActive('accurate', 'melee', { spellId: 'wind_strike' })).toBe(true);
+    expect(isMagicCastActive('accurate', 'melee', { style: 'magic_autocast' })).toBe(true);
+    expect(isMagicCastActive('accurate', 'melee', { attackType: 'magic' })).toBe(true);
+    expect(isMagicCastActive('accurate', 'melee')).toBe(false);
+    expect(isMagicCastActive('ranged_accurate', 'bow')).toBe(false);
+
+    // 2) resolveSpellElement honors selectedSpell before weapon item affinity
+    expect(resolveSpellElement('rune_sword', 0, 'wind_strike')).toBe('wind_blast');
+    expect(resolveSpellElement('eldorian_staff', 0, 'water_bolt')).toBe('water_bolt');
+    expect(resolveSpellElement('battlestaff', 0, 'earth_wave')).toBe('earth_shard');
+    expect(resolveSpellElement('apprentice_staff', 0, 'fire_blast')).toBe('fireball');
+    expect(resolveSpellElement('battlestaff', 0, 'eldorian_surge')).toBe('fireball');
+
+    // 3) Casting with a sword equipped plays skyward cast animation with glowing palm orb (not melee swing)
+    const rig = createSculptedPlayer(textures);
+    syncSculptedPlayerEquipment(rig, equip('rune_sword', 'rune_shield'));
+    expect(rig.staffGroup.visible).toBe(false);
+
+    const handCastCharge = rig.root.userData.handCastCharge as {
+      group: THREE.Group;
+      outerRingMat: THREE.MeshBasicMaterial;
+    };
+    expect(handCastCharge).toBeDefined();
+
+    animateSculptedPlayer(rig, {
+      dt: 0.016,
+      time: 0.8,
+      isWalking: false,
+      walkPhase: 0,
+      combatStyle: 'magic_autocast',
+      equippedWeaponKind: 'staff',
+      attackPulse: 0.65,
+      gatherPulse: 0,
+      castElementColor: SPELL_ELEMENT_PALETTES.wind_blast.primary
+    });
+    expect(rig.rightArmPivot.rotation.x).toBeLessThan(-1.5);
+    expect(rig.torsoPivot.rotation.x).toBeLessThan(-0.08);
+    expect(handCastCharge.group.visible).toBe(true);
+    expect(handCastCharge.outerRingMat.color.getHexString()).toBe('2dd4bf');
+
+    // Back to idle hides palm orb cleanly
+    animateSculptedPlayer(rig, {
+      dt: 0.016,
+      time: 1.5,
+      isWalking: false,
+      walkPhase: 0,
+      combatStyle: 'magic_autocast',
+      equippedWeaponKind: 'melee',
+      attackPulse: 0,
+      gatherPulse: 0
+    });
+    expect(handCastCharge.group.visible).toBe(false);
+  });
+
+  it('builds and retints the grounded elemental castRuneRing across wind, water, earth, and fire spells', () => {
+    const ring = createCastRuneRingMesh('wind_blast');
+    expect(ring.name).toBe('castRuneRing');
+    expect(ring.userData.vfx).toBe('cast_rune_ring');
+    const mats = ring.userData.materials as THREE.MeshBasicMaterial[];
+    expect(mats.length).toBe(3);
+
+    for (const elem of SPELL_ELEMENT_ORDER) {
+      tintCastRuneRingMesh(ring, elem);
+      expect(ring.userData.spellElement).toBe(elem);
+      const expectedHex = new THREE.Color(SPELL_ELEMENT_PALETTES[elem].primary).getHexString();
+      expect(mats[0].color.getHexString()).toBe(expectedHex);
+    }
+
+    // Verify clean traversal disposal
+    ring.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        const m = obj.material;
+        if (Array.isArray(m)) m.forEach((mat) => mat.dispose());
+        else m.dispose();
+      }
+    });
   });
 });
