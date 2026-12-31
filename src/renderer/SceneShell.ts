@@ -69,7 +69,7 @@ import {
   CAMP_MONSTER_SPAWNS,
   createOreVeinMaterial,
   getOreVeinDef,
-  isOnPavedRoadOrBridge,
+  isOnPathOrPlaza,
   rebakeNavigationGrid,
   type OreVeinType
 } from '../world/ecosystemClusters';
@@ -4829,7 +4829,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       name: string,
       tierCount = 5
     ) => {
-      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      if (isOnPathOrPlaza(x, z)) return;
       const isMaple = mat === mapleLeafMat;
       const isYew = mat === yewMat;
       const treeGroup = createSculptedTree({
@@ -4856,7 +4856,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     };
 
     const makeOak = (x: number, z: number, scale: number, nodeId: string, name: string) => {
-      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      if (isOnPathOrPlaza(x, z)) return;
       const treeGroup = createSculptedTree({
         kind: 'oak',
         scale,
@@ -4874,7 +4874,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     };
 
     const makeWillow = (x: number, z: number, scale: number, nodeId: string, name: string) => {
-      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      if (isOnPathOrPlaza(x, z)) return;
       const treeGroup = createSculptedTree({
         kind: 'willow',
         scale,
@@ -4987,7 +4987,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
     // 6. Quarry Mining Outcrops (sculpted noise-displaced boulders + crystalline ore veins)
     const makeOreRock = (x: number, z: number, type: OreVeinType, name: string) => {
-      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      if (isOnPathOrPlaza(x, z)) return;
       const def = getOreVeinDef(type);
       const rockGroup = new THREE.Group();
       rockGroup.position.set(x, getTerrainHeight(x, z), z);
@@ -5872,6 +5872,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
     // 18+ Sunlit coastal palm trees & tide rock boulder clusters (ALL with solid circle colliders)
     const makePalmTree = (x: number, z: number, scale = 1.0) => {
+      if (isOnPathOrPlaza(x, z)) return;
       const palm = new THREE.Group();
       const py = getTerrainHeight(x, z);
       palm.position.set(x, py, z);
@@ -6081,7 +6082,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     // 12+ Ironcrag Ridge mining rock outcrops (Copper/Tin only). Iron/Coal are
     // exclusively in the Ironcrag Ridge rocky quarry outside Dawnport.
     const makeNorthOreNode = (x: number, z: number, type: OreVeinType, name: string) => {
-      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      if (isOnPathOrPlaza(x, z)) return;
       const def = getOreVeinDef(type);
       const node = createOreBoulder({
         type,
@@ -6346,7 +6347,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       label: string,
       kind: keyof typeof foliageMats
     ) => {
-      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      if (isOnPathOrPlaza(x, z)) return;
       const y = getTerrainHeight(x, z);
       const grp = createSculptedTree({
         kind,
@@ -6377,7 +6378,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     // 5. Silverbrook Valley Mining Outcrops (Copper/Tin only). Iron/Coal are
     // exclusively in the Ironcrag Ridge rocky quarry outside Dawnport.
     const addEastRock = (x: number, z: number, type: OreVeinType, label: string) => {
-      if (isOnPavedRoadOrBridge(x, z, 0.8)) return;
+      if (isOnPathOrPlaza(x, z)) return;
       const def = getOreVeinDef(type);
       const y = getTerrainHeight(x, z);
       const grp = createOreBoulder({
