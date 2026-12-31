@@ -108,7 +108,7 @@ export const SPELLBOOK_TELEPORTS: readonly SpellbookTeleportDef[] = [
     description:
       'Taps the old ley-line anchor beneath the Keep to return to the courtyard.',
     magicLevelReq: 10,
-    xpReward: 19,
+    xpReward: 15,
     runeCosts: [
       { itemId: 'law_rune', quantity: 1 },
       { itemId: 'air_rune', quantity: 3 },
@@ -136,7 +136,7 @@ export const SPELLBOOK_TELEPORTS: readonly SpellbookTeleportDef[] = [
     description:
       'Catches the harbor tide-light and arrives on the Dawnport Harbor plaza.',
     magicLevelReq: 20,
-    xpReward: 31,
+    xpReward: 35,
     runeCosts: [
       { itemId: 'law_rune', quantity: 1 },
       { itemId: 'air_rune', quantity: 3 },
