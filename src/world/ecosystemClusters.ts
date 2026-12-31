@@ -300,7 +300,7 @@ export const ECOSYSTEM_ZONES: readonly EcosystemZoneSpec[] = [
       { kind: 'willow', x: 45.8, z: -18, name: 'Willow Bend' },
       { kind: 'willow', x: 58.5, z: -30, scale: 1.0, name: 'Eastbank Willow' },
       { kind: 'willow', x: 58.5, z: -24, scale: 0.95, name: 'Eastbank Reach' },
-      { kind: 'willow', x: 47.5, z: 16, name: 'Southbank Willow' },
+      { kind: 'willow', x: 44.0, z: 22.0, name: 'Southbank Willow' },
       { kind: 'willow', x: 49.0, z: 22, name: 'Willow Reach' },
       { kind: 'willow', x: 47.0, z: 28, scale: 0.95, name: 'Willow Bend South' }
     ],
@@ -965,6 +965,26 @@ function safeKeepOreVeins(zone: EcosystemZoneSpec): readonly OreVeinPlacement[] 
   return zone.oreVeins.filter((vein) => vein.type === 'copper' || vein.type === 'tin');
 }
 
+/**
+ * Known bridge / dock / path footprints (from SceneShell) with a 2.5-unit
+ * keep-out buffer so no tree ever spawns on or beside a crossing, dock
+ * entrance, or cobblestone/dirt path approach.
+ */
+const BRIDGE_DOCK_PATH_KEEPOUTS: ReadonlyArray<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [
+  // Silverbrook main bridge x[48,60] z[-6.2,-1.8] + 2.5 buffer
+  { minX: 45.5, maxX: 62.5, minZ: -8.7, maxZ: 0.7 },
+  // Silverbrook south footbridge x[49,61] z[14,17.6] + 2.5 buffer
+  { minX: 46.5, maxX: 63.5, minZ: 11.5, maxZ: 20.1 },
+  // Dawnport east dock x[150,169] z[0,12] + 2.5 buffer
+  { minX: 147.5, maxX: 171.5, minZ: -2.5, maxZ: 14.5 }
+];
+
+function isTooCloseToBridgeDockOrPath(x: number, z: number): boolean {
+  return BRIDGE_DOCK_PATH_KEEPOUTS.some(
+    (k) => x >= k.minX && x <= k.maxX && z >= k.minZ && z <= k.maxZ
+  );
+}
+
 function buildZone(
   ctx: BuilderContext,
   zone: EcosystemZoneSpec,
@@ -987,6 +1007,8 @@ function buildZone(
   });
 
   zone.trees.forEach((placement, index) => {
+    // 2.5-unit keep-out: never place trees on/beside bridges, docks, or paths.
+    if (isTooCloseToBridgeDockOrPath(placement.x, placement.z)) return;
     const kind = placement.kind;
     let group: THREE.Group;
     switch (kind) {
