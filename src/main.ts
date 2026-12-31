@@ -170,6 +170,7 @@ function bootstrap(): void {
   // root is non-null here; alias it so closures keep the narrowed type.
   const appRoot: HTMLElement = root;
   let characterOverlay: HTMLElement | null = null;
+  let disposeCurrent: (() => void) | null = null;
 
   function removeCharacterOverlay(): void {
     characterOverlay?.remove();
@@ -233,6 +234,13 @@ function bootstrap(): void {
       onRespawn: () => {
         const pose = sceneShell?.respawnToDefaultSpawn() ?? null;
         return pose;
+      },
+      onSwitchCharacter: () => {
+        musicPlayer.setZone('menu');
+        const d = disposeCurrent;
+        disposeCurrent = null;
+        d?.();
+        refreshCharacterSelect();
       }
     });
 
@@ -347,6 +355,7 @@ function bootstrap(): void {
       sceneShell?.dispose();
     };
 
+    disposeCurrent = flushSave;
     window.addEventListener('beforeunload', flushSave);
     window.addEventListener('pagehide', flushSave);
     window.addEventListener('visibilitychange', () => {
