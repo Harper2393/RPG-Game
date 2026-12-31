@@ -239,6 +239,12 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Clamp emissive intensity so bloom/tone-mapping passes never see NaN/Inf. */
+const MAX_EMISSIVE_INTENSITY = 8.0;
+function clampEmissiveIntensity(value: number): number {
+  return Math.max(0, Math.min(MAX_EMISSIVE_INTENSITY, value));
+}
+
 const GRASS_CLEARANCE = 0.4;
 const GRASS_EPS = 1e-6;
 
@@ -530,7 +536,8 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float seamBlend = (1.0 - smoothstep(-0.02, 0.065, dir.y)) * (0.68 - 0.32 * sunAlign);
     col = mix(col, uFogColor, clamp(seamBlend, 0.0, 0.72));
 
-    gl_FragColor = vec4(col, 1.0);
+    // Clamp the sky output so no NaN/Inf reaches the bloom/tone-mapping passes.
+    gl_FragColor = vec4(clamp(col, 0.0, 16.0), 1.0);
   }
 `;
 
@@ -578,7 +585,8 @@ const TWILIGHT_GRADE_SHADER = {
       vec2 uv = (vUv - vec2(0.5)) * vec2(uOffset * 2.0);
       float vig = clamp(1.0 - dot(uv, uv) * uDarkness * 0.42, 0.35, 1.0);
       col *= vig;
-      gl_FragColor = vec4(col, texel.a);
+      // Clamp so no NaN/Inf reaches the bloom/tone-mapping passes.
+      gl_FragColor = vec4(clamp(col, 0.0, 4.0), texel.a);
     }
   `
 };
@@ -947,6 +955,10 @@ export class SceneShell {
   private splatFallbackTextures: THREE.Texture[] = [];
   private treeAnchorPositions: Array<[number, number, number]> = [];
   private boulderAnchorPositions: Array<[number, number, number]> = [];
+  /** Tagged occludable prop/canopy sub-meshes (tree canopies, large props). Only
+   *  these individual sub-meshes may be hidden by camera occlusion; shared
+   *  parent groups and world rendering are never touched. */
+  private occludableMeshes: THREE.Mesh[] = [];
   private grassKeepouts: GrassKeepout[] = [];
   private lootVisuals = new Map<number, GroundLootVisual>();
   private lastDeadMonsterPos: { x: number; z: number } | null = null;
@@ -984,6 +996,9 @@ export class SceneShell {
   private guildWindowLight!: THREE.PointLight;
   private dockLanternLight!: THREE.PointLight;
   private shrineCrystalLight!: THREE.PointLight;
+  /** Sun directional light; used to sanity-check the shadow frustum each frame so
+   *  it never blacks out the frame when geometry approaches the camera. */
+  private sunLight: THREE.DirectionalLight | null = null;
   private hearthFlames: THREE.Mesh[] = [];
   private torchFlames: THREE.Object3D[] = [];
   private lanternGroups: THREE.Object3D[] = [];
@@ -1101,20 +1116,21 @@ export class SceneShell {
     const hemi = new THREE.HemisphereLight('#7887b8', '#2a2045', 1.48);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#ffbe6b', 2.65);
-    sun.position.copy(SUN_DIR).multiplyScalar(32);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.radius = 2.6;
-    sun.shadow.camera.left = -26;
-    sun.shadow.camera.right = 26;
-    sun.shadow.camera.top = 26;
-    sun.shadow.camera.bottom = -26;
-    sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 78;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.025;
-    this.scene.add(sun);
+    this.sunLight = new THREE.DirectionalLight('#ffbe6b', 2.65);
+    this.sunLight.position.copy(SUN_DIR).multiplyScalar(32);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.radius = 2.6;
+    this.sunLight.shadow.camera.left = -26;
+    this.sunLight.shadow.camera.right = 26;
+    this.sunLight.shadow.camera.top = 26;
+    this.sunLight.shadow.camera.bottom = -26;
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 78;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.scene.add(this.sunLight);
+    this.sanitizeCameraPlanes();
 
     const rimLight = new THREE.DirectionalLight('#697fc7', 0.78);
     rimLight.position.set(-16, 12, -10);
@@ -1179,6 +1195,7 @@ export class SceneShell {
     this.buildMountainRings();
     this.buildVolumetricSunbeams();
     this.buildWorld();
+    this.initCameraOcclusion();
 
     this.buildInstancedGrass();
     this.buildBotanicalClusters();
@@ -1818,6 +1835,116 @@ export class SceneShell {
     );
   }
 
+  /**
+   * Collects every mesh tagged `userData.occludable === true` (individual
+   * prop/canopy sub-meshes only — never shared parent groups) so camera
+   * occlusion can hide/restore them per-frame without touching world rendering.
+   */
+  private initCameraOcclusion(): void {
+    this.occludableMeshes = [];
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.userData.occludable === true) {
+        this.occludableMeshes.push(obj);
+      }
+    });
+  }
+
+  /**
+   * Camera occlusion: raycasts from the camera toward the player and hides ONLY
+   * the closest individual occludable sub-mesh that blocks the sightline.
+   *
+   * Every frame every occludable sub-mesh is restored to visible first, so
+   * nothing stays hidden once the sightline is clear. We never hide a shared
+   * parent scene/world group and never turn off the renderer/composer.
+   */
+  private updateCameraOcclusion(): void {
+    // Restore every occludable sub-mesh each frame so nothing stays hidden.
+    for (const mesh of this.occludableMeshes) {
+      mesh.visible = true;
+    }
+    if (!this.playerGroup || !this.camera) return;
+
+    const camPos = this.camera.position;
+    const target = this.playerGroup.position.clone();
+    target.y += 1.4; // aim at the player's upper body so overhead canopies can fade
+    const dist = camPos.distanceTo(target);
+    if (!Number.isFinite(dist) || dist <= 0.0) return;
+
+    const dir = new THREE.Vector3().subVectors(target, camPos).normalize();
+    this.raycaster.set(camPos, dir);
+    this.raycaster.near = 0.05;
+    this.raycaster.far = dist;
+
+    // Cheap pre-filter: only raycast occludables that can possibly lie on the
+    // camera->player sight line.
+    const candidates = this.occludableMeshes.filter(
+      (m) => m.parent !== null && camPos.distanceTo(m.position) <= dist + 2.0
+    );
+    const hits = this.raycaster.intersectObjects(candidates, false);
+    if (hits.length > 0) {
+      const hit = hits[0];
+      const mesh = hit.object as THREE.Mesh;
+      // Only the individual tagged occludable sub-mesh is affected; never a
+      // parent group, never the scene/world rendering.
+      if (mesh.userData.occludable === true && hit.distance < dist) {
+        mesh.visible = false;
+      }
+    }
+  }
+
+  /**
+   * Sanitizes the camera near/far planes and the sun shadow frustum so they are
+   * always finite and ordered (near < far). Prevents geometry approaching the
+   * camera from clipping into an invalid plane and blacking out the frame.
+   */
+  private sanitizeCameraPlanes(): void {
+    const cam = this.camera;
+    let near = cam.near;
+    let far = cam.far;
+    if (!Number.isFinite(near) || near <= 0) near = 0.05;
+    if (!Number.isFinite(far) || far <= near) far = near + 1.0;
+    if (near !== cam.near || far !== cam.far) {
+      cam.near = near;
+      cam.far = far;
+      cam.updateProjectionMatrix();
+    }
+
+    const sun = this.sunLight;
+    if (sun && sun.shadow && sun.shadow.camera) {
+      const sc = sun.shadow.camera;
+      let sni = sc.near;
+      let sfar = sc.far;
+      if (!Number.isFinite(sni) || sni <= 0) sni = 0.5;
+      if (!Number.isFinite(sfar) || sfar <= sni) sfar = sni + 1.0;
+      let shadowChanged = false;
+      if (!Number.isFinite(sc.left) || !Number.isFinite(sc.right) || sc.left >= sc.right) {
+        sc.left = -26;
+        sc.right = 26;
+        shadowChanged = true;
+      }
+      if (!Number.isFinite(sc.top) || !Number.isFinite(sc.bottom) || sc.top <= sc.bottom) {
+        sc.top = 26;
+        sc.bottom = -26;
+        shadowChanged = true;
+      }
+      if (sni !== sc.near) {
+        sc.near = sni;
+        shadowChanged = true;
+      }
+      if (sfar !== sc.far) {
+        sc.far = sfar;
+        shadowChanged = true;
+      }
+      if (shadowChanged && this.renderer) {
+        try {
+          this.renderer.shadowMap.needsUpdate = true;
+        } catch {
+          /* noop */
+        }
+      }
+    }
+  }
+
   /** Temporary debug toggle: bypass EffectComposer and render straight to renderer. */
   public setForceDirectRenderer(enabled: boolean): void {
     this.forceDirectRenderer = enabled;
@@ -2067,7 +2194,8 @@ export class SceneShell {
           void main() {
             float h = clamp((vWorldY + 1.2) / max(1.0, uMaxY), 0.0, 1.0);
             vec3 col = mix(uMistColor, uPeakColor, smoothstep(0.08, 0.78, h));
-            gl_FragColor = vec4(col, 1.0);
+            // Clamp so no NaN/Inf reaches the bloom/tone-mapping passes.
+            gl_FragColor = vec4(clamp(col, 0.0, 2.0), 1.0);
           }
         `,
         uniforms: {
@@ -2118,7 +2246,8 @@ export class SceneShell {
             float shimmer = 0.78 + 0.22 * sin(uTime * 0.65 + uPhase + vUv.x * 4.2);
             float alpha = edge * vert * shimmer * 0.13;
             vec3 col = mix(vec3(1.0, 0.78, 0.42), vec3(1.0, 0.9, 0.64), vUv.y);
-            gl_FragColor = vec4(col, alpha);
+            // Clamp so no NaN/Inf reaches the bloom/tone-mapping passes.
+            gl_FragColor = vec4(clamp(col, 0.0, 2.0), clamp(alpha, 0.0, 1.0));
           }
         `,
         uniforms: {
@@ -3344,19 +3473,19 @@ export class SceneShell {
     const flameMat = new THREE.MeshStandardMaterial({
       color: '#ffc66b',
       emissive: '#ff7b1c',
-      emissiveIntensity: 2.45,
+      emissiveIntensity: clampEmissiveIntensity(2.45),
       roughness: 0.28
     });
     const windowGlowMat = new THREE.MeshStandardMaterial({
       color: '#ffe09c',
       emissive: '#ffaa38',
-      emissiveIntensity: 2.35,
+      emissiveIntensity: clampEmissiveIntensity(2.35),
       roughness: 0.22
     });
     const crystalMat = new THREE.MeshStandardMaterial({
       color: '#7dd3fc',
       emissive: '#0ea5e9',
-      emissiveIntensity: 2.1,
+      emissiveIntensity: clampEmissiveIntensity(2.1),
       roughness: 0.16,
       metalness: 0.32,
       flatShading: true
@@ -3364,7 +3493,7 @@ export class SceneShell {
     const runeMat = new THREE.MeshStandardMaterial({
       color: '#7dd3fc',
       emissive: '#06b6d4',
-      emissiveIntensity: 1.95,
+      emissiveIntensity: clampEmissiveIntensity(1.95),
       roughness: 0.22
     });
 
@@ -8334,6 +8463,12 @@ export class SceneShell {
     );
     this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-dt * 11.0));
     this.camera.lookAt(this.currentLookAt);
+
+    // Camera occlusion: hide only individual tagged occludable prop/canopy
+    // sub-meshes that block the camera->player sightline; restore every frame.
+    // Keeps camera near/far and shadow frustum sane so nothing blacks out.
+    this.updateCameraOcclusion();
+    this.sanitizeCameraPlanes();
 
     // Warm flickering lights, layered hearth flame tongues, torches & glow halos
     const hearthFlicker = 0.88 + Math.sin(this.animTime * 10.5) * 0.12;
