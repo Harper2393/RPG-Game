@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { getItemDef } from '../engine/items';
 import { DEFAULT_CHARACTER_APPEARANCE } from '../engine/state';
-import { EnemyDef, HairStyle } from '../engine/types';
+import { EnemyDef, EquipmentState, HairStyle } from '../engine/types';
 import {
   ArticulatedMonsterRig,
   ArticulatedNpcRig,
@@ -26,6 +28,7 @@ import {
   createSculptedHeadGeometry,
   createTaperedHairLockGeo,
   fabricMaps,
+  getWeaponAnimKind,
   makeHitCylinder,
   setShadow,
   skullSurfacePoint,
@@ -33,6 +36,15 @@ import {
 } from '../renderer/ActorModels';
 import { ProceduralTextureLibrary } from '../renderer/ProceduralTextures';
 import { applyTwilightShader, createContactShadowDisc } from '../renderer/TwilightShader';
+import {
+  buildTieredBowGroup,
+  buildTieredStaffGroup,
+  createTieredArmorMesh,
+  createTieredLegsArmorGroups,
+  createTieredShieldMesh,
+  createTieredWeaponMesh,
+  disposeObject3D
+} from './fantasyTerrain';
 
 export type FantasyCharArchetype =
   | 'player'
@@ -2973,3 +2985,342 @@ export function animateSculptedMonster(rig: ArticulatedMonsterRig, opts: Monster
     }
   }
 }
+
+function clearAndDisposeSocket(socket: THREE.Group): void {
+  for (const child of [...socket.children]) {
+    disposeObject3D(child);
+    socket.remove(child);
+  }
+}
+
+function setRigHandPose(hand: THREE.Group, pose: 'open' | 'fist' | 'relaxed'): void {
+  const mirror = hand.userData.mirror === true;
+  const s = mirror ? -1 : 1;
+  const fingers = (hand.userData.fingers ?? []) as THREE.Mesh[];
+  const thumb = hand.userData.thumb as THREE.Mesh | undefined;
+  if (!thumb) return;
+  if (pose === 'fist') {
+    for (const finger of fingers) finger.rotation.set(2.05, 0, 0);
+    thumb.rotation.set(0.35, 0, s * 0.85);
+  } else if (pose === 'relaxed') {
+    for (const finger of fingers) finger.rotation.set(1.75, 0, 0);
+    thumb.rotation.set(0.5, 0, s * 0.55);
+  } else {
+    for (const finger of fingers) finger.rotation.set(0.95, 0, 0);
+    thumb.rotation.set(0.45, 0, s * 0.65);
+  }
+}
+
+function buildSculptedCapeGroup(
+  itemId: string,
+  baseCapeColor: string
+): { group: THREE.Group; capeMesh: THREE.Mesh; basePositions: Float32Array } {
+  const group = new THREE.Group();
+  group.name = `cape_${itemId}`;
+  const isWarden = itemId === 'warden_cape';
+  const capeColor = isWarden ? '#6e1f2a' : itemId === 'travelers_cape' ? '#2e5939' : baseCapeColor;
+  const mat = new THREE.MeshStandardMaterial({
+    color: capeColor,
+    roughness: 0.88,
+    metalness: 0.02,
+    side: THREE.DoubleSide
+  });
+  applyTwilightShader(mat, { rimStrength: 0.3, shadowStrength: 0.38, celSpecular: 0.04 });
+  mat.userData.ownedByEquip = true;
+
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: '#e8bc52',
+    metalness: 0.38,
+    roughness: 0.78
+  });
+  applyTwilightShader(goldMat, { rimStrength: 0.32, shadowStrength: 0.3, celSpecular: 0.09 });
+  goldMat.userData.ownedByEquip = true;
+
+  const { geo: capeGeo, basePositions } = createDetailedCapeGeometry(
+    isWarden ? 0.68 : 0.62,
+    isWarden ? 0.98 : 0.94
+  );
+  const capeMesh = new THREE.Mesh(capeGeo, mat);
+  capeMesh.position.set(0, -0.45, -0.045);
+
+  const claspL = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), goldMat);
+  claspL.position.set(-0.185, 0.02, 0.1);
+  const claspR = claspL.clone();
+  claspR.position.x = 0.185;
+  group.add(capeMesh, claspL, claspR);
+
+  if (isWarden) {
+    const trimBar = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.04, 0.02), goldMat);
+    trimBar.position.set(0, -0.02, -0.03);
+    group.add(trimBar);
+  }
+
+  applyShadowRecursive(group);
+  return { group, capeMesh, basePositions };
+}
+
+/**
+ * Syncs Phase 4 tiered 3D equipment meshes across all 6 player rig sockets
+ * while preserving 100% compatibility with ArticulatedPlayerRig contracts
+ * (socket names, signature caching, 2H shield hiding, head appearance restore,
+ * cape vertex animation, and hand grip posing).
+ */
+export function syncSculptedPlayerEquipment(
+  rig: ArticulatedPlayerRig,
+  equipment: EquipmentState
+): void {
+  const weaponId = equipment.weapon?.itemId ?? null;
+  const weaponDef = weaponId ? getItemDef(weaponId) : undefined;
+  const isTwoHanded = Boolean(weaponDef?.twoHanded);
+  const shieldId = isTwoHanded ? null : (equipment.shield?.itemId ?? null);
+  const headId = equipment.head?.itemId ?? null;
+  const bodyId = equipment.body?.itemId ?? null;
+  const legsId = equipment.legs?.itemId ?? null;
+  const capeId = equipment.cape?.itemId ?? null;
+
+  const sigs = rig.equipmentSignatures;
+
+  // 1) Weapon (rightHandSocket)
+  const weaponSig = weaponId ?? '';
+  if (sigs.weapon !== weaponSig) {
+    sigs.weapon = weaponSig;
+    clearAndDisposeSocket(rig.swordGroup);
+    clearAndDisposeSocket(rig.bowGroup);
+    clearAndDisposeSocket(rig.staffGroup);
+    rig.swordGroup.visible = false;
+    rig.bowGroup.visible = false;
+    rig.staffGroup.visible = false;
+    rig.staffOrb = null;
+    rig.nockedArrow = null;
+
+    if (weaponId) {
+      const kind = getWeaponAnimKind(equipment);
+      if (kind === 'bow') {
+        const built = buildTieredBowGroup(weaponId, weaponDef);
+        rig.bowGroup.add(built.group);
+        rig.nockedArrow = built.nockedArrow;
+        rig.bowGroup.visible = true;
+      } else if (kind === 'staff') {
+        const built = buildTieredStaffGroup(weaponId, weaponDef);
+        rig.staffGroup.add(built.group);
+        rig.staffOrb = built.orb;
+        rig.staffGroup.visible = true;
+      } else {
+        const built = createTieredWeaponMesh(weaponId, weaponDef);
+        rig.swordGroup.add(built);
+        rig.swordGroup.visible = true;
+      }
+    }
+  }
+  rig.equippedWeaponKind = getWeaponAnimKind(equipment);
+
+  // 2) Shield (leftHandSocket) — automatically hidden when 2H weapon is equipped
+  const shieldSig = shieldId ?? '';
+  if (sigs.shield !== shieldSig) {
+    sigs.shield = shieldSig;
+    clearAndDisposeSocket(rig.shieldGroup);
+    rig.shieldGroup.visible = false;
+    if (shieldId) {
+      const shieldDef = getItemDef(shieldId);
+      rig.shieldGroup.add(createTieredShieldMesh(shieldId, shieldDef));
+      rig.shieldGroup.visible = true;
+    }
+  }
+
+  // 3) Head (headSocket inside helmGroup) — hides hair, hood & cosmetic helm when equipped
+  const headSig = headId ?? '';
+  if (sigs.head !== headSig) {
+    sigs.head = headSig;
+    clearAndDisposeSocket(rig.headSocket);
+    const cosmeticHelm = rig.helmGroup.getObjectByName('knightHelmCosmetic');
+    if (headId) {
+      const headDef = getItemDef(headId);
+      rig.headSocket.add(createTieredArmorMesh('head', headId, headDef));
+      rig.helmGroup.visible = true;
+      rig.hoodGroup.visible = false;
+      rig.hairGroup.visible = false;
+      rig.templeLocksGroup.visible = false;
+      if (cosmeticHelm) cosmeticHelm.visible = false;
+    } else {
+      rig.helmGroup.visible = rig.preferredHeadgear === 'helm';
+      rig.hoodGroup.visible = rig.preferredHeadgear === 'hood';
+      rig.hairGroup.visible = rig.preferredHeadgear === 'hair';
+      rig.templeLocksGroup.visible = rig.preferredHeadgear === 'hood';
+      if (cosmeticHelm) cosmeticHelm.visible = rig.preferredHeadgear === 'helm';
+    }
+  }
+
+  // 4) Body (torsoSocket)
+  const bodySig = bodyId ?? '';
+  if (sigs.body !== bodySig) {
+    sigs.body = bodySig;
+    clearAndDisposeSocket(rig.torsoSocket);
+    if (bodyId) {
+      const bodyDef = getItemDef(bodyId);
+      rig.torsoSocket.add(createTieredArmorMesh('body', bodyId, bodyDef));
+    }
+  }
+
+  // 5) Legs (legsSocket + left/right leg armor overlays)
+  const legsSig = legsId ?? '';
+  if (sigs.legs !== legsSig) {
+    sigs.legs = legsSig;
+    clearAndDisposeSocket(rig.legsSocket);
+    clearAndDisposeSocket(rig.leftLegArmorGroup);
+    clearAndDisposeSocket(rig.rightLegArmorGroup);
+    if (legsId) {
+      const legsDef = getItemDef(legsId);
+      const built = createTieredLegsArmorGroups(legsId, legsDef);
+      rig.legsSocket.add(built.waistGroup);
+      rig.leftLegArmorGroup.add(built.leftLegGroup);
+      rig.rightLegArmorGroup.add(built.rightLegGroup);
+    }
+  }
+
+  // 6) Cape (capeSocket)
+  const capeSig = capeId ?? '';
+  if (sigs.cape !== capeSig) {
+    sigs.cape = capeSig;
+    clearAndDisposeSocket(rig.capeSocket);
+    rig.capeMesh = null;
+    rig.capeBasePositions = null;
+    if (capeId) {
+      const built = buildSculptedCapeGroup(capeId, `#${rig.capeMat.color.getHexString()}`);
+      rig.capeSocket.add(built.group);
+      rig.capeMesh = built.capeMesh;
+      rig.capeBasePositions = built.basePositions;
+    }
+  }
+
+  // Pose hands around melee grip vs relaxed idle curl
+  setRigHandPose(rig.rightHand, rig.equippedWeaponKind === 'melee' ? 'fist' : 'relaxed');
+  setRigHandPose(rig.leftHand, 'relaxed');
+}
+
+// ============================================================================
+// Lightweight GLTFLoader (.glb) Override Hook with Automatic Procedural Fallback
+// ============================================================================
+
+export interface GlbLoaderLike {
+  loadAsync: (url: string) => Promise<{ scene: THREE.Object3D }>;
+}
+
+export interface GlbLoadOptions {
+  /** Optional loader factory for testing or custom DRACO/KTX2 setups. */
+  loaderFactory?: () => GlbLoaderLike;
+  /** Optional hook run after a `.glb` scene loads (shadows, scale, shader tweaks). */
+  onLoaded?: (model: THREE.Object3D) => void;
+  /** Whether to auto-apply shadow flags & Twilight shader to loaded `.glb` meshes. */
+  applyTwilight?: boolean;
+}
+
+export interface GlbLoadResult {
+  object: THREE.Object3D;
+  source: 'glb' | 'procedural';
+  error?: unknown;
+}
+
+const glbModelOverrides = new Map<string, string>();
+
+/** Registers a `.glb` override URL for a character key (`'player'`, NPC id, or enemy id). */
+export function registerGlbModelOverride(key: string, url: string): void {
+  const cleanKey = key.trim();
+  const cleanUrl = url.trim();
+  if (!cleanKey || !cleanUrl) return;
+  glbModelOverrides.set(cleanKey, cleanUrl);
+}
+
+/** Returns the registered `.glb` override URL for `key`, if any. */
+export function getGlbModelOverride(key: string): string | undefined {
+  return glbModelOverrides.get(key);
+}
+
+/** Clears all registered `.glb` model overrides (useful for tests & teardown). */
+export function clearGlbModelOverrides(): void {
+  glbModelOverrides.clear();
+}
+
+function defaultGlbLoaderFactory(): GlbLoaderLike {
+  return new GLTFLoader() as unknown as GlbLoaderLike;
+}
+
+/**
+ * Loads a `.glb` model via `GLTFLoader.loadAsync(url)` and falls back cleanly
+ * to `fallbackFactory()` with zero unhandled rejections if loading is unavailable
+ * (e.g. jsdom) or fails (404 / corrupt / network error).
+ */
+export async function loadGlbModelWithFallback(
+  url: string | null | undefined,
+  fallbackFactory: () => THREE.Object3D,
+  options: GlbLoadOptions = {}
+): Promise<GlbLoadResult> {
+  if (!url || !url.trim()) {
+    return { object: fallbackFactory(), source: 'procedural' };
+  }
+  // When using the real GLTFLoader in headless environments without fetch, fall back quietly.
+  if (!options.loaderFactory && typeof fetch !== 'function') {
+    return { object: fallbackFactory(), source: 'procedural' };
+  }
+
+  try {
+    const loader = (options.loaderFactory ?? defaultGlbLoaderFactory)();
+    const gltf = await loader.loadAsync(url);
+    if (!gltf || !gltf.scene) {
+      return { object: fallbackFactory(), source: 'procedural' };
+    }
+    const model = gltf.scene;
+    model.userData.glbUrl = url;
+    model.userData.modelSource = 'glb';
+    applyShadowRecursive(model);
+    if (options.applyTwilight !== false) {
+      model.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              applyTwilightShader(m, { rimStrength: 0.28, shadowStrength: 0.3, celSpecular: 0.06 });
+            }
+          }
+        }
+      });
+    }
+    options.onLoaded?.(model);
+    return { object: model, source: 'glb' };
+  } catch (err) {
+    return { object: fallbackFactory(), source: 'procedural', error: err };
+  }
+}
+
+/**
+ * Opt-in helper to swap a character rig's procedural visuals with a registered
+ * `.glb` override when present. Returns `false` immediately (zero startup cost)
+ * when no override is registered for `key`.
+ */
+export async function applyGlbOverrideIfRegistered(
+  targetGroup: THREE.Group,
+  key: string,
+  options: GlbLoadOptions = {}
+): Promise<boolean> {
+  const url = getGlbModelOverride(key);
+  if (!url) return false;
+  const placeholder = new THREE.Group();
+  const result = await loadGlbModelWithFallback(url, () => placeholder, options);
+  if (result.source !== 'glb') return false;
+
+  // Hide existing procedural meshes (keeping sockets/contact shadows intact) and attach override.
+  const existingOverride = targetGroup.getObjectByName('glbOverrideModel');
+  if (existingOverride) {
+    disposeObject3D(existingOverride, true);
+    targetGroup.remove(existingOverride);
+  }
+  for (const child of targetGroup.children) {
+    if (child.userData?.isContactShadow) continue;
+    child.visible = false;
+  }
+  result.object.name = 'glbOverrideModel';
+  targetGroup.add(result.object);
+  targetGroup.userData.modelSource = 'glb';
+  targetGroup.userData.glbOverrideKey = key;
+  return true;
+}
+

@@ -20,8 +20,7 @@ import {
   ArticulatedPlayerRig,
   WeaponAnimKind,
   applyPlayerAppearance,
-  getWeaponAnimKind,
-  syncPlayerEquipmentMeshes
+  getWeaponAnimKind
 } from './ActorModels';
 import {
   animateSculptedMonster,
@@ -29,8 +28,20 @@ import {
   animateSculptedPlayer,
   createSculptedMonster,
   createSculptedNpc,
-  createSculptedPlayer
+  createSculptedPlayer,
+  syncSculptedPlayerEquipment
 } from '../world/fantasyCharacters';
+import {
+  TERRAIN_SPLAT_BLEND_CONFIG,
+  createDirectionalSignpost,
+  createLawnWildflowerField,
+  createMagicProjectileTrail,
+  createMeleeSlashArc,
+  createMossySteppingStones,
+  disposeObject3D,
+  type MagicTrailEffect,
+  type SlashArcEffect
+} from '../world/fantasyTerrain';
 import { HitsplatManager } from './HitsplatManager';
 import { ProceduralTextureLibrary, createProceduralTextures } from './ProceduralTextures';
 import {
@@ -961,6 +972,7 @@ interface ProjectileAnim {
   elapsed: number;
   duration: number;
   arcHeight: number;
+  magicTrail?: MagicTrailEffect;
 }
 
 interface QuestMarkerEntry {
@@ -1048,6 +1060,9 @@ export class SceneShell {
   private questMarkers: QuestMarkerEntry[] = [];
   private rippleRings: THREE.Mesh[] = [];
   private projectiles: ProjectileAnim[] = [];
+  private slashArcs: SlashArcEffect[] = [];
+  private lawnWildflowerMesh: THREE.InstancedMesh | null = null;
+  private phase4Props: THREE.Object3D[] = [];
   private grassMesh: THREE.InstancedMesh | null = null;
   private wildflowerMesh: THREE.InstancedMesh | null = null;
   private fernMesh: THREE.InstancedMesh | null = null;
@@ -1308,6 +1323,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
     this.buildInstancedGrass();
     this.buildBotanicalClusters();
+    this.buildPhase4GroundStorytelling();
 
     // Check WebGL availability
     this.hasWebGL = canCreateWebGLContext();
@@ -2487,7 +2503,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
          float spy = vSplatWorldPos.y;
          float fbmMacro = tpFbm(sp * 0.09);
          float fbmMid = tpFbm(sp * 0.28 + vec2(4.2, -7.1));
-         float fbmEdge = (tpFbm(sp * 0.55) - 0.5) * 1.45 + (fbmMid - 0.5) * 0.65;
+         float fbmEdge = (tpFbm(sp * 0.52) - 0.5) * 1.65 + (fbmMid - 0.5) * 0.85;
          float unusedUvKeep = vSplatUv.x * 0.0;
 
          // Tileable world-space samples (multi-scale break-up eliminates obvious grid tiling)
@@ -2522,23 +2538,24 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
          dCobble = min(dCobble, tpSdBox(sp, vec2(140.0, 6.0), vec2(5.0, 72.0)));
          dCobble = min(dCobble, tpSdBox(sp, vec2(102.0, 30.0), vec2(13.0, 10.0)));
          dCobble = min(dCobble, tpSdBox(sp, vec2(102.0, -12.0), vec2(36.0, 4.5)));
-         float wCobble = 1.0 - smoothstep(-0.55, 0.85, dCobble + fbmEdge * 0.72);
+         float wCobble = 1.0 - smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.cobbleFeather[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.cobbleFeather[1].toFixed(2)}, dCobble + fbmEdge * ${TERRAIN_SPLAT_BLEND_CONFIG.cobbleFbmWeight.toFixed(2)});
 
          // --- Packed Dirt SDFs (East Trade Road, South coastal road, Silverbrook footpaths, road shoulders & banks) ---
          float tradeZ = sp.x < 50.0 ? -4.0 * smoothstep(22.0, 46.0, sp.x) : -4.0 + 10.0 * smoothstep(58.0, 82.0, sp.x);
          float dTrade = max(abs(sp.y - tradeZ) - 2.35, max(20.5 - sp.x, sp.x - 84.5));
          float dSouth = max(abs(sp.x) - 2.25, max(14.5 - sp.y, sp.y - 31.8));
          float dFoot = max(abs(sp.y - 15.8) - 1.85, max(41.5 - sp.x, sp.x - 68.5));
-         float dCobbleShoulder = abs(dCobble) - 1.25;
+         float dCobbleShoulder = abs(dCobble) - 1.55;
          float dDirt = min(min(dTrade, dSouth), min(dFoot, dCobbleShoulder));
-         float wDirt = 1.0 - smoothstep(-0.6, 1.35, dDirt + fbmEdge * 0.9);
-         // Pond & river bank earthy dirt ring
-         float pd = length((sp - vec2(-13.2, 7.6)) / vec2(4.2, 3.0));
-         float pondBank = smoothstep(0.9, 1.12, pd) * (1.0 - smoothstep(1.18, 1.48, pd));
+         float wDirt = 1.0 - smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.dirtFeather[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.dirtFeather[1].toFixed(2)}, dDirt + fbmEdge * ${TERRAIN_SPLAT_BLEND_CONFIG.dirtFbmWeight.toFixed(2)});
+         // Pond & river bank earthy dirt ring (widened feathered FBM breakup eliminates sharp shoreline rings)
+         float pd = length((sp - vec2(-13.2, 7.6)) / vec2(4.2, 3.0)) + (fbmMid - 0.5) * 0.14;
+         float pondBank = smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.pondBankInner[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.pondBankInner[1].toFixed(2)}, pd) * (1.0 - smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.pondBankOuter[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.pondBankOuter[1].toFixed(2)}, pd));
          float riverX = 54.0 + sin(sp.y * 0.055) * 2.4;
-         float riverBand = smoothstep(3.2, 4.4, abs(sp.x - riverX)) * (1.0 - smoothstep(4.6, 6.9, abs(sp.x - riverX)));
-         float riverMask = step(44.0, sp.x) * step(sp.x, 65.0) * step(-115.0, sp.y) * step(sp.y, 75.0);
-         wDirt = clamp(max(wDirt, max(pondBank * 0.9, riverBand * riverMask * 0.78)), 0.0, 1.0);
+         float riverDist = abs(sp.x - riverX) + (fbmMid - 0.5) * 0.65;
+         float riverBand = smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.riverBankInner[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.riverBankInner[1].toFixed(2)}, riverDist) * (1.0 - smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.riverBankOuter[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.riverBankOuter[1].toFixed(2)}, riverDist));
+         float riverMask = smoothstep(42.0, 46.5, sp.x) * (1.0 - smoothstep(62.5, 67.0, sp.x)) * smoothstep(-118.0, -112.0, sp.y) * (1.0 - smoothstep(72.0, 78.0, sp.y));
+         wDirt = clamp(max(wDirt, max(pondBank * 0.88, riverBand * riverMask * 0.78)), 0.0, 1.0);
 
          // --- Mossy Stone SDFs (Whisperwood road & sanctuary ruins, Keep wall foundations, rocky outcrops) ---
          float northX = sin((sp.y + 16.0) * 0.09) * 3.0;
@@ -2549,25 +2566,25 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
          float dWallWE = max(abs(abs(sp.x) - 21.5) - 1.75, max(-17.0 - sp.y, sp.y - 16.0));
          float dArchDawn = max(abs(sp.x - 82.0) - 2.0, abs(sp.y - 6.0) - 6.2);
          float dMoss = min(min(dNorthRoad, dSanc), min(min(dWallN, dWallS), min(dWallWE, dArchDawn)));
-         float wMoss = 1.0 - smoothstep(-0.5, 1.15, dMoss + fbmEdge * 0.85);
-         float rockSlope = smoothstep(0.85, 2.35, spy + (fbmMid - 0.5) * 0.55);
+         float wMoss = 1.0 - smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.mossFeather[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.mossFeather[1].toFixed(2)}, dMoss + fbmEdge * ${TERRAIN_SPLAT_BLEND_CONFIG.mossFbmWeight.toFixed(2)});
+         float rockSlope = smoothstep(0.75, 2.55, spy + (fbmMid - 0.5) * 0.75);
          wMoss = clamp(max(wMoss, rockSlope), 0.0, 1.0);
 
          // Normalized painterly terrain blend (grass -> dirt -> mossy stone -> cobble)
          vec3 splatCol = texGrass;
-         splatCol = mix(splatCol, texDirt, wDirt * (1.0 - wCobble * 0.72));
-         splatCol = mix(splatCol, texMoss, wMoss * (1.0 - wCobble * 0.55));
+         splatCol = mix(splatCol, texDirt, wDirt * (1.0 - wCobble * 0.76));
+         splatCol = mix(splatCol, texMoss, wMoss * (1.0 - wCobble * 0.58));
          splatCol = mix(splatCol, texCobble, wCobble);
 
          // Subtle coastal sand & seabed tinting (Saltmere Cove, pond bed, river bed, East Harbor)
-         float southBeach = smoothstep(17.0, 26.5, sp.y + fbmEdge * 1.4) * (1.0 - smoothstep(54.0, 68.0, abs(sp.x)));
+         float southBeach = smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.southBeachRange[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.southBeachRange[1].toFixed(2)}, sp.y + fbmEdge * 1.85) * (1.0 - smoothstep(52.0, 70.0, abs(sp.x)));
          float sandMask = southBeach * (1.0 - wCobble * 0.85);
          // Warmer, lower-contrast sand keeps the river-mouth shore from blowing out
          // to a white edge under the twilight sun.
          vec3 sandCol = vec3(0.60, 0.51, 0.37) * (0.88 + fbmMid * 0.18);
          splatCol = mix(splatCol, sandCol, sandMask * 0.82);
-         float waterBedMask = 1.0 - smoothstep(-0.45, -0.05, spy);
-         vec3 bedCol = mix(vec3(0.11, 0.22, 0.26), vec3(0.26, 0.25, 0.21), smoothstep(-0.85, -0.1, spy));
+         float waterBedMask = 1.0 - smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.waterBedRange[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.waterBedRange[1].toFixed(2)}, spy + (fbmMid - 0.5) * 0.1);
+         vec3 bedCol = mix(vec3(0.11, 0.22, 0.26), vec3(0.26, 0.25, 0.21), smoothstep(-0.9, -0.06, spy));
          splatCol = mix(splatCol, bedCol, waterBedMask * 0.85);
 
          // Subtle luminance-derived micro-relief contrast (no extra normal/bump samplers!)
@@ -2585,7 +2602,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
          aoDist = min(aoDist, tpSdCircle(sp, vec2(117.5, -11.5), 2.65));
          aoDist = min(aoDist, tpSdCircle(sp, vec2(102.0, 6.0), 2.55));
          aoDist = min(aoDist, tpSdCircle(sp, vec2(24.0, 33.0), 3.1));
-         float foundationAo = mix(0.60, 1.0, smoothstep(-0.35, 2.15, aoDist));
+         float foundationAo = mix(0.60, 1.0, smoothstep(${TERRAIN_SPLAT_BLEND_CONFIG.foundationAoRange[0].toFixed(2)}, ${TERRAIN_SPLAT_BLEND_CONFIG.foundationAoRange[1].toFixed(2)}, aoDist));
          splatCol *= foundationAo;
 
          diffuseColor.rgb = splatCol * mix(vec3(1.0), diffuseColor.rgb * 1.42, 0.28);
@@ -3351,6 +3368,112 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         return [(rand() - 0.5) * 34, -13 + rand() * 24];
       }
     );
+  }
+
+  private buildPhase4GroundStorytelling(): void {
+    // 1. Mossy stepping stones along dirt-to-cobble transitions, pond shore & Silverbrook banks
+    // Explicitly non-blocking (no collision circles, raycast disabled).
+    const stoneClusters: Array<{ name: string; points: Array<[number, number]>; seed: number }> = [
+      {
+        name: 'steppingStones_eastGate',
+        seed: 401,
+        points: [
+          [22.4, -0.5], [23.3, 0.25], [24.2, -0.35], [25.1, 0.2], [25.9, -0.2]
+        ]
+      },
+      {
+        name: 'steppingStones_southGate',
+        seed: 402,
+        points: [
+          [-0.45, 15.8], [0.4, 16.55], [-0.3, 17.4], [0.45, 18.2], [-0.15, 19.05]
+        ]
+      },
+      {
+        name: 'steppingStones_pondShore',
+        seed: 403,
+        points: [
+          [POND_CENTER_X + 4.35, POND_CENTER_Z - 1.35],
+          [POND_CENTER_X + 4.75, POND_CENTER_Z - 0.45],
+          [POND_CENTER_X + 4.55, POND_CENTER_Z + 0.55],
+          [POND_CENTER_X + 3.9, POND_CENTER_Z + 1.45]
+        ]
+      },
+      {
+        name: 'steppingStones_silverbrookWest',
+        seed: 404,
+        points: [
+          [48.2, 15.4], [49.1, 15.95], [49.95, 15.55]
+        ]
+      },
+      {
+        name: 'steppingStones_silverbrookEast',
+        seed: 405,
+        points: [
+          [59.8, 15.6], [60.75, 16.1], [61.65, 15.55]
+        ]
+      }
+    ];
+
+    for (const cluster of stoneClusters) {
+      const stones = createMossySteppingStones({
+        name: cluster.name,
+        points: cluster.points,
+        seed: cluster.seed,
+        getHeight: getTerrainHeight
+      });
+      this.phase4Props.push(stones);
+      this.scene.add(stones);
+    }
+
+    // 2. Low painterly lawn wildflower field strictly on non-path lawns
+    const isExcludedForLawnFlowers = (x: number, z: number, y: number): boolean => {
+      if (y < 0.02 || y > 1.35) return true;
+      if (this.isGrassWaterAt(x, z, y)) return true;
+      if (this.isGrassKeepoutHit(x, z)) return true;
+      // Extra path/road/plaza/pasture/dock safety margin
+      if (Math.hypot(x, z) < 5.6) return true;
+      if (Math.abs(x) < 3.0 && z > -17.0 && z < 33.5) return true;
+      if (Math.abs(z) < 3.0 && Math.abs(x) < 23.0) return true;
+      // East Trade Road band
+      const tradeZ =
+        x < 50 ? -4.0 * Math.max(0, Math.min(1, (x - 22) / 24)) : -4.0 + 10.0 * Math.max(0, Math.min(1, (x - 58) / 24));
+      if (x >= 20.0 && x <= 84.0 && Math.abs(z - tradeZ) < 3.2) return true;
+      // South footbridge path
+      if (x >= 41.0 && x <= 69.0 && Math.abs(z - 15.8) < 2.6) return true;
+      // Keep NW market, NE pasture/training, SE smithy courtyards
+      if (x > -20.5 && x < -6.5 && z > -14.2 && z < -1.5) return true;
+      if (x > 6.6 && x < 20.5 && z > -14.2 && z < -1.4) return true;
+      if (x > 6.6 && x < 20.8 && z > 1.8 && z < 13.4) return true;
+      if (isOnCoastalDock(x, z) || isOnRiverBridge(x, z) || isOnDawnportDock(x, z)) return true;
+      // Pond & Silverbrook banks margin
+      if (Math.hypot((x - POND_CENTER_X) / 4.6, (z - POND_CENTER_Z) / 3.4) < 1.08) return true;
+      const rx = getSilverbrookRiverCenterX(z);
+      if (x > 45 && x < 64 && z > -115 && z < 75 && Math.abs(x - rx) < 4.9) return true;
+      // Dawnport paved plaza/roads
+      if (Math.hypot(x - DAWNPORT_CENTER_X, z - DAWNPORT_CENTER_Z) < 12.2) return true;
+      // Whisperwood north road
+      const northX = Math.sin((z + 16.0) * 0.09) * 3.0;
+      if (z < -15.0 && z > -61.0 && Math.abs(x - northX) < 2.8) return true;
+      return false;
+    };
+
+    this.lawnWildflowerMesh = createLawnWildflowerField({
+      seed: 6197,
+      timeUniform: this.windTimeUniform,
+      getHeight: getTerrainHeight,
+      isExcluded: isExcludedForLawnFlowers,
+      regions: [
+        // Keep SW meadow lawn (south & west of pond)
+        { minX: -19.5, maxX: -4.2, minZ: 3.0, maxZ: 13.5, count: 65 },
+        // Silverbrook Valley west meadows
+        { minX: 25.0, maxX: 46.0, minZ: -16.5, maxZ: 12.0, count: 120 },
+        // Silverbrook Valley east meadows & riverbank lawns
+        { minX: 61.5, maxX: 79.0, minZ: -16.0, maxZ: 13.0, count: 110 },
+        // Whisperwood sunlit forest clearings
+        { minX: -24.0, maxX: 24.0, minZ: -44.0, maxZ: -19.5, count: 95 }
+      ]
+    });
+    this.scene.add(this.lawnWildflowerMesh);
   }
 
   private buildWorld(): void {
@@ -5526,6 +5649,70 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       this.worldCollision.addCircle(wx, wz, 0.35, 'prop', `waypost_${wx}`);
     }
 
+    // 3b. Carved wooden directional signposts at key crossroads (clear of roads & bridges)
+    const signpostSpecs: Array<{
+      id: string;
+      x: number;
+      z: number;
+      arms: Array<{ label: string; direction: number }>;
+    }> = [
+      {
+        id: 'signpost_east_gate_fork',
+        x: 28.5,
+        z: 2.8,
+        arms: [
+          { label: 'Oakhaven Keep', direction: Math.PI },
+          { label: "King's Road", direction: -0.18 },
+          { label: 'Dawnport', direction: 0.08 }
+        ]
+      },
+      {
+        id: 'signpost_silverbrook_bridge',
+        x: 46.8,
+        z: -0.4,
+        arms: [
+          { label: 'Dawnport', direction: 0.14 },
+          { label: 'Oakhaven Keep', direction: Math.PI + 0.12 },
+          { label: "King's Road", direction: -Math.PI * 0.42 }
+        ]
+      },
+      {
+        id: 'signpost_dawnport_west',
+        x: 77.6,
+        z: 2.6,
+        arms: [
+          { label: 'Dawnport', direction: -0.12 },
+          { label: "King's Road", direction: Math.PI - 0.16 },
+          { label: 'Oakhaven Keep', direction: Math.PI + 0.06 }
+        ]
+      },
+      {
+        id: 'signpost_south_junction',
+        x: 4.6,
+        z: 20.4,
+        arms: [
+          { label: 'Oakhaven Keep', direction: Math.PI * 0.54 },
+          { label: "King's Road", direction: 0.45 },
+          { label: 'Dawnport', direction: 0.12 }
+        ]
+      }
+    ];
+    for (const sp of signpostSpecs) {
+      const sy = getTerrainHeight(sp.x, sp.z);
+      const post = createDirectionalSignpost({
+        woodMat: railWoodMat,
+        darkWoodMat: deckWoodMat,
+        ironMat: darkMetalMat,
+        stoneMat: darkStoneMat,
+        arms: sp.arms
+      });
+      post.position.set(sp.x, sy, sp.z);
+      this.phase4Props.push(post);
+      this.scene.add(post);
+      this.addContactShadow(() => sp.x, () => sp.z, 0.36);
+      this.worldCollision.addCircle(sp.x, sp.z, 0.34, 'prop', sp.id);
+    }
+
     // 4. Silverbrook Valley Foraging Groves (Oak, Willow, Maple, Yew, shimmering Magic Trees)
     const addEastTree = (
       x: number,
@@ -7356,13 +7543,26 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     group.position.copy(from);
     group.lookAt(to);
     this.scene.add(group);
+    let magicTrail: MagicTrailEffect | undefined;
+    if (kind === 'spell') {
+      magicTrail = createMagicProjectileTrail({
+        color: '#38bdf8',
+        coreColor: '#e0f2fe',
+        segments: 12,
+        width: 0.24
+      });
+      const initDir = new THREE.Vector3().subVectors(to, from);
+      magicTrail.update(0, from, initDir);
+      this.scene.add(magicTrail.group);
+    }
     this.projectiles.push({
       mesh: group,
       start: from,
       end: to,
       elapsed: 0,
       duration: kind === 'arrow' ? 0.28 : 0.34,
-      arcHeight: kind === 'arrow' ? 0.45 : 0.22
+      arcHeight: kind === 'arrow' ? 0.45 : 0.22,
+      magicTrail
     });
   }
 
@@ -7390,7 +7590,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       applyPlayerAppearance(this.playerRig, state.appearance);
     }
     this.lastSyncedEquipment = state.equipment;
-    syncPlayerEquipmentMeshes(this.playerRig, state.equipment);
+    syncSculptedPlayerEquipment(this.playerRig, state.equipment);
 
     const task = state.activeTask;
     let stationKey = 'idle';
@@ -7672,6 +7872,13 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           this.spawnProjectile('spell', this.playerGroup.position, targetPos);
           soundEffects.playSpellCast();
         } else {
+          const arc = createMeleeSlashArc({
+            itemId: state.equipment.weapon?.itemId ?? null,
+            origin: this.playerGroup.position,
+            facingYaw: this.playerGroup.rotation.y
+          });
+          this.scene.add(arc.mesh);
+          this.slashArcs.push(arc);
           soundEffects.playCombatSwing();
           soundEffects.playCombatHit();
         }
@@ -7688,6 +7895,13 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           this.spawnProjectile('spell', this.playerGroup.position, targetPos);
           soundEffects.playSpellCast();
         } else {
+          const arc = createMeleeSlashArc({
+            itemId: state.equipment.weapon?.itemId ?? null,
+            origin: this.playerGroup.position,
+            facingYaw: this.playerGroup.rotation.y
+          });
+          this.scene.add(arc.mesh);
+          this.slashArcs.push(arc);
           soundEffects.playCombatSwing();
           soundEffects.playCombatMiss();
         }
@@ -8622,6 +8836,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
 
     const activeProj: ProjectileAnim[] = [];
+    const projDir = new THREE.Vector3();
     for (const proj of this.projectiles) {
       proj.elapsed += dt;
       const t = proj.elapsed / proj.duration;
@@ -8633,14 +8848,33 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
             (obj.material as THREE.Material).dispose();
           }
         });
+        if (proj.magicTrail) {
+          this.scene.remove(proj.magicTrail.group);
+          proj.magicTrail.dispose();
+        }
         continue;
       }
       const pos = new THREE.Vector3().lerpVectors(proj.start, proj.end, t);
       pos.y += Math.sin(t * Math.PI) * proj.arcHeight;
+      if (proj.magicTrail) {
+        projDir.subVectors(pos, proj.mesh.position);
+        proj.magicTrail.update(dt, pos, projDir);
+      }
       proj.mesh.position.copy(pos);
       activeProj.push(proj);
     }
     this.projectiles = activeProj;
+
+    const activeSlashArcs: SlashArcEffect[] = [];
+    for (const arc of this.slashArcs) {
+      if (arc.update(dt)) {
+        activeSlashArcs.push(arc);
+      } else {
+        this.scene.remove(arc.mesh);
+        arc.dispose();
+      }
+    }
+    this.slashArcs = activeSlashArcs;
 
     // Guard against NaN/Infinity camera state (e.g. from a bad restored save
     // or terrain query) which would otherwise produce blank frames.
@@ -8893,8 +9127,27 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
           (obj.material as THREE.Material).dispose();
         }
       });
+      if (proj.magicTrail) {
+        this.scene.remove(proj.magicTrail.group);
+        proj.magicTrail.dispose();
+      }
     }
     this.projectiles = [];
+    for (const arc of this.slashArcs) {
+      this.scene.remove(arc.mesh);
+      arc.dispose();
+    }
+    this.slashArcs = [];
+    if (this.lawnWildflowerMesh) {
+      this.scene.remove(this.lawnWildflowerMesh);
+      disposeObject3D(this.lawnWildflowerMesh);
+      this.lawnWildflowerMesh = null;
+    }
+    for (const prop of this.phase4Props) {
+      this.scene.remove(prop);
+      disposeObject3D(prop);
+    }
+    this.phase4Props = [];
     this.disposeComposer();
     if (this.renderer) {
       if (this.onContextLost) {
