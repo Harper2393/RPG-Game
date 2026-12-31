@@ -1814,6 +1814,12 @@ export class SceneShell {
   private pendingTargetSpawnId: string | null = null;
   private walkTime = 0;
 
+  // Total deaths as of the last syncState. Used to detect a death respawn
+  // (engine increments totalDeaths exactly when the player is knocked out and
+  // resurrected at Oakhaven Keep) even though state.playerX/Z are not moved by
+  // the death handler.
+  private lastSyncedTotalDeaths: number | null = null;
+
   /** Unified navigation grid, baked once the full world collision is registered. */
   private navGrid: NavGrid | null = null;
 
@@ -8801,6 +8807,47 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     );
 
     this.currentStationKey = stationKey;
+
+    // --- State-to-world player position sync ---------------------------------
+    // Charter travel, teleport and save-load all move the player in engine
+    // state (state.playerX/Z). The render loop keeps state.playerX/Z tracking
+    // the live mesh during normal locomotion, so any remaining x/z mismatch is
+    // an external relocation that the live 3D mesh must follow. Death respawn
+    // is signaled by totalDeaths incrementing (engine/handlePlayerDeath does
+    // not move state.playerX/Z).
+    const mesh = this.playerGroup.position;
+    const posChanged =
+      Math.abs(mesh.x - state.playerX) > 1e-3 ||
+      Math.abs(mesh.z - state.playerZ) > 1e-3;
+
+    const resurrected =
+      this.lastSyncedTotalDeaths != null &&
+      state.stats.totalDeaths > this.lastSyncedTotalDeaths;
+
+    if (posChanged || resurrected) {
+      const x = resurrected ? DEFAULT_PLAYER_X : state.playerX;
+      const z = resurrected ? DEFAULT_PLAYER_Z : state.playerZ;
+      const rotY = resurrected ? DEFAULT_PLAYER_ROT_Y : state.playerRotY;
+      this.setPlayerPosition(x, z, rotY);
+      // Wipe the active combat target so a slain or distant enemy is not left
+      // as the player's combat target after a teleport or respawn.
+      if (this.targetedSpawnId) {
+        this.targetedSpawnId = null;
+        this.pendingTargetSpawnId = null;
+        this.targetRing.visible = false;
+      }
+      if (resurrected) {
+        // Keep engine state and the live mesh in agreement after a death respawn.
+        state.playerX = DEFAULT_PLAYER_X;
+        state.playerY = this.getSurfaceY(DEFAULT_PLAYER_X, DEFAULT_PLAYER_Z);
+        state.playerZ = DEFAULT_PLAYER_Z;
+        state.playerRotY = DEFAULT_PLAYER_ROT_Y;
+        state.location = 'Oakhaven Keep';
+      }
+    }
+
+    // Record the death count so the next syncState can recognize a resurrection.
+    this.lastSyncedTotalDeaths = state.stats.totalDeaths;
 
     if (this.fallbackEl) {
       const sub = this.fallbackEl.querySelector('[data-role="fallback-activity"]');
