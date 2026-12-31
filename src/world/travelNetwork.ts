@@ -108,7 +108,7 @@ export const SPELLBOOK_TELEPORTS: readonly SpellbookTeleportDef[] = [
     description:
       'Taps the old ley-line anchor beneath the Keep to return to the courtyard.',
     magicLevelReq: 10,
-    xpReward: 300,
+    xpReward: 19,
     runeCosts: [
       { itemId: 'law_rune', quantity: 1 },
       { itemId: 'air_rune', quantity: 3 },
@@ -122,7 +122,7 @@ export const SPELLBOOK_TELEPORTS: readonly SpellbookTeleportDef[] = [
     description:
       'Sums the farmstead and crossroads ley-marks to open a shortcut along the King\'s Road.',
     magicLevelReq: 15,
-    xpReward: 400,
+    xpReward: 25,
     runeCosts: [
       { itemId: 'law_rune', quantity: 1 },
       { itemId: 'air_rune', quantity: 2 },
@@ -136,7 +136,7 @@ export const SPELLBOOK_TELEPORTS: readonly SpellbookTeleportDef[] = [
     description:
       'Catches the harbor tide-light and arrives on the Dawnport Harbor plaza.',
     magicLevelReq: 20,
-    xpReward: 600,
+    xpReward: 31,
     runeCosts: [
       { itemId: 'law_rune', quantity: 1 },
       { itemId: 'air_rune', quantity: 3 },

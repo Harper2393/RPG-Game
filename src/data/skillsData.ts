@@ -36,7 +36,7 @@ export const SPELLS_DATA: readonly SpellDef[] = [
     id: 'fire_blast',
     name: 'Fire Blast',
     levelReq: 30,
-    baseCastXp: 34.5,
+    baseCastXp: 22.5,
     maxHit: 16,
     runes: [
       { itemId: 'fire_rune', quantity: 3 },
@@ -49,7 +49,7 @@ export const SPELLS_DATA: readonly SpellDef[] = [
     id: 'earth_wave',
     name: 'Earth Wave',
     levelReq: 45,
-    baseCastXp: 48,
+    baseCastXp: 28.5,
     maxHit: 22,
     runes: [
       { itemId: 'earth_rune', quantity: 4 },
@@ -62,7 +62,7 @@ export const SPELLS_DATA: readonly SpellDef[] = [
     id: 'eldorian_surge',
     name: 'Eldorian Surge',
     levelReq: 62,
-    baseCastXp: 68,
+    baseCastXp: 35,
     maxHit: 30,
     runes: [
       { itemId: 'fire_rune', quantity: 5 },

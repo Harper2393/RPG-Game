@@ -105,6 +105,50 @@ function markShadow<T extends THREE.Object3D>(obj: T, cast = true, receive = tru
 }
 
 // ---------------------------------------------------------------------------
+// Open-Top Beam Geometry Helper
+// ---------------------------------------------------------------------------
+function createOpenTopBeamGeometry(
+  width: number,
+  height: number,
+  depth: number
+): THREE.BufferGeometry {
+  const rawBox = new THREE.BoxGeometry(width, height, depth);
+  const nonIndexed = rawBox.toNonIndexed();
+  rawBox.dispose();
+
+  const posAttr = nonIndexed.getAttribute('position') as THREE.BufferAttribute;
+  const normAttr = nonIndexed.getAttribute('normal') as THREE.BufferAttribute;
+  const uvAttr = nonIndexed.getAttribute('uv') as THREE.BufferAttribute;
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+
+  for (let i = 0; i < normAttr.count; i += 3) {
+    const avgNormalY = (normAttr.getY(i) + normAttr.getY(i + 1) + normAttr.getY(i + 2)) / 3;
+    if (avgNormalY > 0.5) {
+      continue;
+    }
+    for (let v = 0; v < 3; v++) {
+      const idx = i + v;
+      positions.push(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
+      normals.push(normAttr.getX(idx), normAttr.getY(idx), normAttr.getZ(idx));
+      uvs.push(uvAttr.getX(idx), uvAttr.getY(idx));
+    }
+  }
+
+  nonIndexed.dispose();
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+// ---------------------------------------------------------------------------
 // Builder Function
 // ---------------------------------------------------------------------------
 export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellarInstance {
@@ -159,6 +203,29 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
     roughnessMap: timberMaps.roughnessMap
   });
   applyTwilightShader(timberMat, { rimStrength: 0.3, shadowStrength: 0.42 });
+
+  const rafterMat = new THREE.MeshStandardMaterial({
+    color: timberMat.color.getHex(),
+    roughness: timberMat.roughness,
+    metalness: timberMat.metalness,
+    map: timberMaps.map,
+    normalMap: timberMaps.normalMap,
+    roughnessMap: timberMaps.roughnessMap,
+    side: THREE.FrontSide
+  });
+  applyTwilightShader(rafterMat, { rimStrength: 0.3, shadowStrength: 0.42 });
+
+  const ladderWoodMat = new THREE.MeshStandardMaterial({
+    color: '#7a5633',
+    emissive: '#2a1708',
+    emissiveIntensity: 0.22,
+    roughness: 0.78,
+    metalness: 0.04,
+    map: timberMaps.map,
+    normalMap: timberMaps.normalMap,
+    roughnessMap: timberMaps.roughnessMap
+  });
+  applyTwilightShader(ladderWoodMat, { rimStrength: 0.34, shadowStrength: 0.36 });
 
   const ironMat = new THREE.MeshStandardMaterial({
     color: '#242429',
@@ -285,6 +352,7 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   // Floor mesh spanning [491, 509] x [492, 508] at y = -18
   const floorGeo = new THREE.BoxGeometry(18.0, 0.3, 16.0);
   const floorMesh = markShadow(new THREE.Mesh(floorGeo, floorMat), false, true);
+  floorMesh.name = 'cellar_floor_mesh';
   floorMesh.position.set(500.0, -18.15, 500.0);
   cellarGroup.add(floorMesh);
 
@@ -426,19 +494,24 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
     worldCollision.addBox(p.x, p.z, 0.4, 0.4, 'pillar', 0, p.id);
   }
 
-  // Cross-timber ceiling beams spanning across the room
+  // Cross-timber ceiling beams & rafters grouped so they can be culled cleanly from above.
+  // Each beam omits its +Y top face and uses FrontSide material so underside/side faces
+  // render normally from inside the cellar while disappearing from above.
+  const ceilingRaftersGroup = new THREE.Group();
+  ceilingRaftersGroup.name = 'cellar_ceiling_rafters';
+
   // Longitudinal main beams along X = 495, 500, 505 from z = 492 to 508
   for (const bx of [495.0, 500.0, 505.0]) {
-    const beam = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 16.0), timberMat));
+    const beam = markShadow(new THREE.Mesh(createOpenTopBeamGeometry(0.44, 0.42, 16.0), rafterMat));
     beam.position.set(bx, -13.72, 500.0);
-    cellarGroup.add(beam);
+    ceilingRaftersGroup.add(beam);
   }
 
   // Transverse cross-beams along Z = 496, 500, 504 from x = 491 to 509
   for (const bz of [496.0, 500.0, 504.0]) {
-    const beam = markShadow(new THREE.Mesh(new THREE.BoxGeometry(18.0, 0.38, 0.44), timberMat));
+    const beam = markShadow(new THREE.Mesh(createOpenTopBeamGeometry(18.0, 0.38, 0.44), rafterMat));
     beam.position.set(500.0, -13.74, bz);
-    cellarGroup.add(beam);
+    ceilingRaftersGroup.add(beam);
   }
 
   // Secondary ceiling rafters running along Z
@@ -446,10 +519,13 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
     if (Math.abs(rx - 495) < 0.4 || Math.abs(rx - 500) < 0.4 || Math.abs(rx - 505) < 0.4) {
       continue;
     }
-    const rafter = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 16.0), timberMat));
+    const rafter = markShadow(
+      new THREE.Mesh(createOpenTopBeamGeometry(0.18, 0.22, 16.0), rafterMat)
+    );
     rafter.position.set(rx, -13.6, 500.0);
-    cellarGroup.add(rafter);
+    ceilingRaftersGroup.add(rafter);
   }
+  cellarGroup.add(ceilingRaftersGroup);
 
   // Ceiling mesh at y = -13.5 with THREE.FrontSide normals facing downward
   // When viewed from above (y > -13.5), backface culling keeps the cellar open to camera.
@@ -466,8 +542,8 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   const sconceConfigs = [
     { x: 500.0, y: -15.8, z: 492.25, rotY: 0 },
     { x: 500.0, y: -15.8, z: 507.75, rotY: Math.PI },
-    { x: 491.25, y: -15.8, z: 500.0, rotY: Math.PI * 0.5 },
-    { x: 508.75, y: -15.8, z: 500.0, rotY: -Math.PI * 0.5 },
+    { x: 491.25, y: -15.8, z: 497.2, rotY: Math.PI * 0.5 },
+    { x: 508.75, y: -15.8, z: 497.8, rotY: -Math.PI * 0.5 },
     { x: 495.42, y: -15.8, z: 496.0, rotY: Math.PI * 0.5 },
     { x: 504.58, y: -15.8, z: 504.0, rotY: -Math.PI * 0.5 }
   ];
@@ -536,7 +612,7 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   // =========================================================================
   const shelfGroup = new THREE.Group();
   shelfGroup.name = 'cellar_provision_shelves';
-  shelfGroup.position.set(491.9, -18.0, 497.0);
+  shelfGroup.position.set(491.9, -18.0, 500.5);
 
   // 4 vertical timber uprights
   for (const ox of [-0.28, 0.28]) {
@@ -657,7 +733,7 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   cellarGroup.add(shelfGroup);
 
   // Register Shelf collision & interaction
-  worldCollision.addBox(491.9, 497.0, 0.5, 1.5, 'prop', 0, 'cellar_provision_shelf');
+  worldCollision.addBox(491.9, 500.5, 0.5, 1.5, 'prop', 0, 'cellar_provision_shelf');
   registerInteractive(shelfGroup, {
     type: 'inspect',
     id: 'cellar_provision_shelf',
@@ -671,7 +747,7 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   // =========================================================================
   const wineRackGroup = new THREE.Group();
   wineRackGroup.name = 'cellar_wine_rack';
-  wineRackGroup.position.set(508.1, -18.0, 497.0);
+  wineRackGroup.position.set(508.1, -18.0, 501.5);
 
   // Outer framing box
   const rackFrameMat = timberMat;
@@ -765,7 +841,7 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   cellarGroup.add(wineRackGroup);
 
   // Register Wine Rack collision & interaction
-  worldCollision.addBox(508.1, 497.0, 0.5, 1.5, 'prop', 0, 'cellar_wine_rack');
+  worldCollision.addBox(508.1, 501.5, 0.5, 1.5, 'prop', 0, 'cellar_wine_rack');
   registerInteractive(wineRackGroup, {
     type: 'inspect',
     id: 'cellar_wine_rack',
@@ -835,7 +911,7 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   // 10. Cellar Exit Ladder
   // =========================================================================
   const ladderGroup = new THREE.Group();
-  ladderGroup.name = 'cellar_ladder';
+  ladderGroup.name = 'cellar_exit_ladder';
   ladderGroup.position.set(CELLAR_LADDER_POS.x, CELLAR_LADDER_POS.y, CELLAR_LADDER_POS.z);
 
   // Leaning ladder angled from z = 493.2 (floor) to z = 492.2 (wall top at y = -13.5)
@@ -846,44 +922,135 @@ export function buildOakhavenCellar(opts: OakhavenCellarOptions): OakhavenCellar
   const ladderSubGrp = new THREE.Group();
   ladderSubGrp.rotation.x = ladderPitch;
 
-  // Sturdy wooden side rails
+  // Sturdy golden-oak side rails
   for (const side of [-1, 1] as const) {
     const rail = markShadow(
-      new THREE.Mesh(new THREE.BoxGeometry(0.07, ladderLength, 0.12), timberMat)
+      new THREE.Mesh(new THREE.BoxGeometry(0.085, ladderLength, 0.14), ladderWoodMat)
     );
     rail.position.set(side * 0.32, ladderLength * 0.5, 0);
     ladderSubGrp.add(rail);
 
     // Iron wall-mount bracket at top
     const wallBracket = markShadow(
-      new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.24), ironMat)
+      new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.14, 0.24), ironMat)
     );
     wallBracket.position.set(side * 0.32, ladderLength - 0.1, -0.06);
     ladderSubGrp.add(wallBracket);
   }
 
-  // 13 cylindrical wooden rungs
+  // 13 cylindrical golden-oak rungs
   const rungCount = 13;
   for (let r = 1; r <= rungCount; r++) {
     const ry = (r / (rungCount + 1)) * ladderLength;
     const rung = markShadow(
-      new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.58, 8), timberMat)
+      new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.6, 8), ladderWoodMat)
     );
     rung.rotation.z = Math.PI * 0.5;
     rung.position.set(0, ry, 0);
     ladderSubGrp.add(rung);
   }
 
+  // Invisible raycast hit-box spanning ladder width and height for reliable clicks/taps
+  const ladderHitbox = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, ladderLength, 0.75),
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false
+    })
+  );
+  ladderHitbox.name = 'cellar_ladder_hitbox';
+  ladderHitbox.position.set(0, ladderLength * 0.5, 0);
+  ladderHitbox.castShadow = false;
+  ladderHitbox.receiveShadow = false;
+  ladderHitbox.visible = true;
+  ladderSubGrp.add(ladderHitbox);
+
   ladderGroup.add(ladderSubGrp);
+
+  // Recessed wooden stairwell trapdoor frame / light-shaft rim overhead at ceiling
+  const trapdoorRimGrp = new THREE.Group();
+  trapdoorRimGrp.name = 'cellar_ladder_trapdoor_rim';
+  trapdoorRimGrp.position.set(0, 4.46, -0.9);
+
+  const rimGlowMat = new THREE.MeshBasicMaterial({
+    color: '#ffcc70',
+    side: THREE.FrontSide
+  });
+
+  // 4-sided wooden frame hugging the ceiling opening above the ladder
+  const rimFront = markShadow(new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.09, 0.1), ladderWoodMat));
+  rimFront.position.set(0, -0.02, 0.28);
+  const rimBack = markShadow(new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.09, 0.1), ladderWoodMat));
+  rimBack.position.set(0, -0.02, -0.26);
+  const rimLeft = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.64), ladderWoodMat));
+  rimLeft.position.set(-0.63, -0.02, 0.01);
+  const rimRight = markShadow(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.64), ladderWoodMat));
+  rimRight.position.set(0.63, -0.02, 0.01);
+
+  // Warm amber emissive glow strip recessed inside the trapdoor lip (facing downward)
+  const glowStrip = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.44), rimGlowMat);
+  glowStrip.rotation.x = Math.PI * 0.5;
+  glowStrip.position.set(0, 0.01, 0.01);
+  glowStrip.castShadow = false;
+  glowStrip.receiveShadow = false;
+
+  trapdoorRimGrp.add(rimFront, rimBack, rimLeft, rimRight, glowStrip);
+  ladderGroup.add(trapdoorRimGrp);
+
+  // Dedicated warm iron-and-amber lantern mounted beside the ladder (excluded from sconces[])
+  const lanternGrp = new THREE.Group();
+  lanternGrp.name = 'cellar_ladder_lantern';
+  lanternGrp.position.set(0.48, 2.25, -0.35);
+
+  const lanternBracket = markShadow(
+    new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.04), ironMat)
+  );
+  lanternBracket.position.set(-0.1, 0.16, -0.06);
+
+  const lanternCap = markShadow(
+    new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.11, 0.08, 6), ironMat)
+  );
+  lanternCap.position.set(0, 0.13, 0);
+
+  const lanternBase = markShadow(
+    new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.08, 0.05, 6), ironMat)
+  );
+  lanternBase.position.set(0, -0.11, 0);
+
+  const lanternGlassMat = new THREE.MeshStandardMaterial({
+    color: '#ffd27d',
+    emissive: '#ff9e2c',
+    emissiveIntensity: 1.65,
+    roughness: 0.28,
+    metalness: 0.05
+  });
+  const lanternCore = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.068, 0.068, 0.19, 8),
+    lanternGlassMat
+  );
+  lanternCore.position.set(0, 0.01, 0);
+  lanternCore.castShadow = false;
+  lanternCore.receiveShadow = false;
+
+  const ladderLight = new THREE.PointLight('#ffb84d', 3.1, 9.0);
+  ladderLight.position.set(0, 0.02, 0.04);
+
+  lanternGrp.add(lanternBracket, lanternCap, lanternBase, lanternCore, ladderLight);
+  ladderGroup.add(lanternGrp);
+
   cellarGroup.add(ladderGroup);
 
-  // Register Ladder collision & interaction
-  worldCollision.addBox(500.0, 493.2, 0.55, 0.45, 'prop', 0, 'cellar_ladder');
+  // Register Ladder collision from north wall (492.0) to base (493.56) so no pocket exists
+  // behind the ladder while keeping CELLAR_SPAWN_POS (500.0, 494.0) walkable in NavGrid
+  // (cell center 494.25 - 493.56 = 0.69 > default NavGrid clearance 0.65).
+  worldCollision.addBox(500.0, 492.78, 0.55, 0.78, 'prop', 0, 'cellar_ladder');
   registerInteractive(ladderGroup, {
     type: 'inspect',
     id: 'cellar_ladder',
     name: 'Cellar Ladder',
-    examine: 'A sturdy wooden ladder leading up to the keep trapdoor.'
+    examine: 'A sturdy wooden exit ladder leading back up to Oakhaven Keep.'
   });
 
   // Attach root cellar group to scene
