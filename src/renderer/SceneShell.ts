@@ -54,6 +54,7 @@ import { WaterMesh, createWaterMesh } from './WaterShader';
 import { WorldCollider, WorldCollisionSystem } from './WorldCollision';
 import { TerrainEdgeBlender, sampleTerrainColorGrid, type TerrainEdgePatch } from './terrainEdges';
 import { buildDawnportExpansion, type GrassKeepout } from '../world/dawnportExpansion';
+import { buildAmbientTownLife } from '../world/ambientTownLife';
 import {
   buildEcosystemClusters,
   createOreVeinMaterial,
@@ -6212,6 +6213,9 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       getTerrainHeight,
       windTimeUniform: this.windTimeUniform
     });
+
+    // Phase 4 — Ambient Non-Combat Town & Road Life.
+    buildAmbientTownLife();
 
     // Explicitly rebake the unified NavGrid after cluster registration so the
     // A*/wander navigation data covers the new groves and quarry (bake is
