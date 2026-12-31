@@ -60,6 +60,9 @@ import { buildAmbientTownLife } from '../world/ambientTownLife';
 import {
   buildOakhavenCellar,
   isPointInCellar,
+  CELLAR_OFFSET_X,
+  CELLAR_OFFSET_Y,
+  CELLAR_OFFSET_Z,
   CELLAR_SPAWN_POS,
   KEEP_EXIT_POS,
   CELLAR_BOUNDS,
@@ -113,6 +116,21 @@ export const NPC_DIALOGUE_DISTANCE = 2.55;
 export const DEFAULT_CAMERA_DISTANCE = 9.4;
 export const DEFAULT_CAMERA_PITCH_DEG = 28;
 export const DEFAULT_CAMERA_PITCH = THREE.MathUtils.degToRad(DEFAULT_CAMERA_PITCH_DEG);
+export const CELLAR_MIN_CAMERA_DISTANCE = 1.85;
+export const CELLAR_DEFAULT_CAMERA_DISTANCE = 2.65;
+export const CELLAR_MAX_CAMERA_DISTANCE = 4.4;
+export const CELLAR_MIN_CAMERA_PITCH = 0.08;
+export const CELLAR_DEFAULT_CAMERA_PITCH = 0.2;
+export const CELLAR_MAX_CAMERA_PITCH = 0.38;
+export const CELLAR_ENTRY_CAMERA_YAW = Math.PI - 0.36;
+export const CELLAR_CAMERA_BOUNDS = {
+  minX: 491.38,
+  maxX: 508.62,
+  minZ: 492.38,
+  maxZ: 507.62,
+  minY: CELLAR_OFFSET_Y + 0.65,
+  maxY: CELLAR_OFFSET_Y + 3.75
+};
 export type CameraFocusMode = 'gameplay' | 'character_creation' | 'npc_dialogue';
 
 function escapeHtml(text: string): string {
@@ -1766,6 +1784,7 @@ export class SceneShell {
   /** NPC currently turning toward its dialogue facing angle (smoothed in render). */
   private dialogueNpcTurn: { id: string; targetYaw: number } | null = null;
   private savedGameplayCamera: { yaw: number; pitch: number; distance: number } | null = null;
+  private savedOverworldCamera: { yaw: number; pitch: number; distance: number } | null = null;
   private currentLookAt = DEFAULT_IDLE_LOOK.clone();
   private targetLookAt = DEFAULT_IDLE_LOOK.clone();
   private activePointers = new Map<number, { x: number; y: number }>();
@@ -2385,6 +2404,12 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   private getPitchBounds(distance: number): { minPitch: number; maxPitch: number } {
+    if (this.isPlayerInCellar()) {
+      return {
+        minPitch: CELLAR_MIN_CAMERA_PITCH,
+        maxPitch: CELLAR_MAX_CAMERA_PITCH
+      };
+    }
     const zf = this.getZoomInFactor(distance);
     return {
       minPitch: THREE.MathUtils.lerp(0.16, 0.05, zf),
@@ -2393,6 +2418,40 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   private setTargetZoomDistance(newDist: number, autoAdjustPitch = true): void {
+    if (this.isPlayerInCellar()) {
+      const clamped = THREE.MathUtils.clamp(
+        newDist,
+        CELLAR_MIN_CAMERA_DISTANCE,
+        CELLAR_MAX_CAMERA_DISTANCE
+      );
+      this.targetDistance = clamped;
+      if (autoAdjustPitch) {
+        const wideT = THREE.MathUtils.clamp(
+          (clamped - CELLAR_MIN_CAMERA_DISTANCE) /
+            (CELLAR_MAX_CAMERA_DISTANCE - CELLAR_MIN_CAMERA_DISTANCE),
+          0,
+          1
+        );
+        const autoPitch = THREE.MathUtils.lerp(
+          CELLAR_MIN_CAMERA_PITCH,
+          CELLAR_DEFAULT_CAMERA_PITCH,
+          wideT
+        );
+        this.targetPitch = THREE.MathUtils.clamp(
+          autoPitch,
+          CELLAR_MIN_CAMERA_PITCH,
+          CELLAR_MAX_CAMERA_PITCH
+        );
+      } else {
+        this.targetPitch = THREE.MathUtils.clamp(
+          this.targetPitch,
+          CELLAR_MIN_CAMERA_PITCH,
+          CELLAR_MAX_CAMERA_PITCH
+        );
+      }
+      this.onZoomChange?.(clamped);
+      return;
+    }
     const clamped = Math.max(MIN_CAMERA_DISTANCE, Math.min(MAX_CAMERA_DISTANCE, newDist));
     this.targetDistance = clamped;
     const bounds = this.getPitchBounds(clamped);
@@ -2429,6 +2488,28 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     pitch: number,
     distance: number
   ): THREE.Vector3 {
+    if (this.isPlayerInCellar()) {
+      const d = THREE.MathUtils.clamp(
+        distance,
+        CELLAR_MIN_CAMERA_DISTANCE,
+        CELLAR_MAX_CAMERA_DISTANCE
+      );
+      const p = THREE.MathUtils.clamp(pitch, CELLAR_MIN_CAMERA_PITCH, CELLAR_MAX_CAMERA_PITCH);
+      const px = this.playerGroup ? this.playerGroup.position.x : CELLAR_SPAWN_POS.x;
+      const pz = this.playerGroup ? this.playerGroup.position.z : CELLAR_SPAWN_POS.z;
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const pivot =
+        this.focusMode === 'gameplay'
+          ? new THREE.Vector3(px - rightX * 0.16, CELLAR_OFFSET_Y + 1.38, pz - rightZ * 0.16)
+          : lookAt;
+      const pos = this.computeOrbitCameraPos(pivot, yaw, p, d);
+      pos.x = THREE.MathUtils.clamp(pos.x, CELLAR_CAMERA_BOUNDS.minX, CELLAR_CAMERA_BOUNDS.maxX);
+      pos.z = THREE.MathUtils.clamp(pos.z, CELLAR_CAMERA_BOUNDS.minZ, CELLAR_CAMERA_BOUNDS.maxZ);
+      pos.y = THREE.MathUtils.clamp(pos.y, CELLAR_CAMERA_BOUNDS.minY, CELLAR_CAMERA_BOUNDS.maxY);
+      return pos;
+    }
+
     // Anchor camera orbit sphere on the hero pivot so wide 28° views reveal horizon & sky
     const zf = this.getZoomInFactor(distance);
     const px = this.playerGroup ? this.playerGroup.position.x : DEFAULT_IDLE_PLAYER_POS.x;
@@ -2457,7 +2538,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   private computeDesiredLookAt(distForBlend = this.orbitDistance): THREE.Vector3 {
     const px = this.playerGroup ? this.playerGroup.position.x : DEFAULT_IDLE_PLAYER_POS.x;
     const pz = this.playerGroup ? this.playerGroup.position.z : DEFAULT_IDLE_PLAYER_POS.z;
-    const py = getTerrainHeight(px, pz);
+    const inCellar = this.isPlayerInCellar();
+    const py = inCellar ? CELLAR_OFFSET_Y : getTerrainHeight(px, pz);
 
     if (this.focusMode === 'character_creation') {
       // Shift lookAt right along camera-right so Hero sits clearly left-center beside Character Creation panel
@@ -2471,13 +2553,27 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       if (npc) {
         const nx = npc.root.position.x;
         const nz = npc.root.position.z;
-        const ny = getTerrainHeight(nx, nz);
+        const ny =
+          this.oakhavenCellar && isPointInCellar(nx, nz)
+            ? CELLAR_OFFSET_Y
+            : getTerrainHeight(nx, nz);
         return new THREE.Vector3(
           THREE.MathUtils.lerp(px, nx, 0.5),
           THREE.MathUtils.lerp(py, ny, 0.5) + 1.38,
           THREE.MathUtils.lerp(pz, nz, 0.5)
         );
       }
+    }
+
+    if (inCellar && this.focusMode === 'gameplay') {
+      const forwardX = -Math.sin(this.orbitYaw);
+      const forwardZ = -Math.cos(this.orbitYaw);
+      const rightX = Math.cos(this.orbitYaw);
+      const rightZ = -Math.sin(this.orbitYaw);
+      const lookX = THREE.MathUtils.clamp(px + forwardX * 1.45 - rightX * 0.16, 491.6, 508.4);
+      const lookZ = THREE.MathUtils.clamp(pz + forwardZ * 1.45 - rightZ * 0.16, 492.6, 507.4);
+      const lookY = py + 1.45;
+      return new THREE.Vector3(lookX, lookY, lookZ);
     }
 
     // Horizon-revealing look target across hero toward Keep, mountains & twilight sky
@@ -2487,6 +2583,13 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     const rightX = Math.cos(this.orbitYaw);
     const rightZ = -Math.sin(this.orbitYaw);
     return new THREE.Vector3(px + rightX * lateral, lookY, pz + rightZ * lateral);
+  }
+
+  private syncCellarCeilingCulling(): void {
+    const rafters = this.oakhavenCellar?.group.getObjectByName('cellar_ceiling_rafters');
+    if (rafters) {
+      rafters.visible = this.camera.position.y < CELLAR_OFFSET_Y + 4.15;
+    }
   }
 
   private snapCameraImmediate(): void {
@@ -2504,6 +2607,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     );
     this.camera.position.copy(camPos);
     this.camera.lookAt(center);
+    this.syncCellarCeilingCulling();
   }
 
   /**
@@ -7320,11 +7424,42 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
         ];
       }
       case 'inspect': {
+        if (interaction.id === 'cellar_ladder') {
+          const examineInteraction: SceneInteraction = {
+            type: 'inspect',
+            id: `${interaction.id}_examine`,
+            name: interaction.name ?? 'Cellar Ladder',
+            examine:
+              interaction.examine ??
+              'A sturdy wooden ladder leading back up to Oakhaven Keep.'
+          };
+          return [
+            {
+              label: 'Climb-up',
+              priority: 3,
+              interaction,
+              point,
+              action: () => this.triggerInteraction(interaction, point)
+            },
+            {
+              label: 'Exit Cellar',
+              priority: 3,
+              interaction,
+              point,
+              action: () => this.triggerInteraction(interaction, point)
+            },
+            {
+              label: `Examine ${interaction.name ?? 'Cellar Ladder'}`,
+              priority: 4,
+              interaction: examineInteraction,
+              point,
+              action: () => this.executeInteraction(examineInteraction)
+            }
+          ];
+        }
         let label = `Examine ${interaction.name ?? 'Object'}`;
         if (interaction.id === 'cellar_trapdoor') {
           label = 'Enter Cellar';
-        } else if (interaction.id === 'cellar_ladder') {
-          label = 'Climb Ladder';
         } else if (interaction.id === 'cellar_provision_shelf') {
           label = 'Search Provision Shelf';
         } else if (interaction.id === 'cellar_wine_rack') {
@@ -7384,14 +7519,23 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.pointerNdc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
-    // 1. Raycast ground mesh for 'Walk here'
+    // 1. Raycast ground mesh (or cellar floor) for 'Walk here'
     let groundPoint = new THREE.Vector3(0, 0, 0);
-    const groundHits = this.raycaster.intersectObject(this.groundMesh, false);
-    if (groundHits.length > 0) {
-      groundPoint = groundHits[0].point.clone();
+    if (this.isPlayerInCellar()) {
+      const cellarPt = this.intersectCellarFloor();
+      if (cellarPt) {
+        groundPoint = cellarPt;
+      } else {
+        groundPoint.set(CELLAR_SPAWN_POS.x, CELLAR_OFFSET_Y, CELLAR_SPAWN_POS.z);
+      }
     } else {
-      const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-      this.raycaster.ray.intersectPlane(groundPlane, groundPoint);
+      const groundHits = this.raycaster.intersectObject(this.groundMesh, false);
+      if (groundHits.length > 0) {
+        groundPoint = groundHits[0].point.clone();
+      } else {
+        const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        this.raycaster.ray.intersectPlane(groundPlane, groundPoint);
+      }
     }
 
     // 2. Raycast through all interactive objects
@@ -7842,6 +7986,40 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     );
   }
 
+  private isPlayerInCellar(): boolean {
+    return Boolean(
+      this.oakhavenCellar &&
+        this.playerGroup &&
+        isPointInCellar(this.playerGroup.position.x, this.playerGroup.position.z)
+    );
+  }
+
+  private intersectCellarFloor(): THREE.Vector3 | null {
+    const floorMesh = this.oakhavenCellar?.group.getObjectByName('cellar_floor_mesh');
+    if (floorMesh) {
+      const hits = this.raycaster.intersectObject(floorMesh, false);
+      if (hits.length > 0) {
+        const pt = hits[0].point.clone();
+        pt.x = THREE.MathUtils.clamp(pt.x, CELLAR_BOUNDS.minX, CELLAR_BOUNDS.maxX);
+        pt.z = THREE.MathUtils.clamp(pt.z, CELLAR_BOUNDS.minZ, CELLAR_BOUNDS.maxZ);
+        pt.y = CELLAR_OFFSET_Y;
+        return pt;
+      }
+    }
+    const cellarPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(CELLAR_OFFSET_X, CELLAR_OFFSET_Y, CELLAR_OFFSET_Z)
+    );
+    const pt = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(cellarPlane, pt)) {
+      pt.x = THREE.MathUtils.clamp(pt.x, CELLAR_BOUNDS.minX, CELLAR_BOUNDS.maxX);
+      pt.z = THREE.MathUtils.clamp(pt.z, CELLAR_BOUNDS.minZ, CELLAR_BOUNDS.maxZ);
+      pt.y = CELLAR_OFFSET_Y;
+      return pt;
+    }
+    return null;
+  }
+
   private handleTap(clientX: number, clientY: number): void {
     const rect = this.getContainerRect();
     if (rect.width <= 0 || rect.height <= 0) return;
@@ -7858,6 +8036,14 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
 
     this.pointerNdc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    if (this.isPlayerInCellar()) {
+      const pt = this.intersectCellarFloor();
+      if (pt) {
+        soundEffects.playUiClick();
+        this.moveToPosition(pt.x, pt.z);
+      }
+      return;
+    }
     const groundHits = this.raycaster.intersectObject(this.groundMesh, false);
     if (groundHits.length > 0) {
       const pt = groundHits[0].point;
@@ -7867,6 +8053,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   private getSurfaceY(x: number, z: number): number {
+    if (this.oakhavenCellar && isPointInCellar(x, z)) return CELLAR_OFFSET_Y;
     const deck = this.worldCollision.findWalkableDeck(x, z);
     if (deck) return deck.deckY;
     return isOnCoastalDock(x, z) ? Math.max(0.24, getTerrainHeight(x, z)) : getTerrainHeight(x, z);
@@ -7995,6 +8182,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   public setPlayerPosition(x: number, z: number, rotY?: number): void {
+    const wasInCellar = this.isPlayerInCellar();
     const inCellar = Boolean(this.oakhavenCellar && isPointInCellar(x, z));
     const cx = inCellar
       ? Math.max(CELLAR_BOUNDS.minX, Math.min(CELLAR_BOUNDS.maxX, x))
@@ -8010,6 +8198,31 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.playerGroup.position.set(cx, y, cz);
     if (typeof rotY === 'number' && Number.isFinite(rotY)) {
       this.playerGroup.rotation.y = rotY;
+    }
+    if (inCellar) {
+      if (!wasInCellar) {
+        this.savedOverworldCamera = {
+          yaw: this.targetYaw,
+          pitch: this.targetPitch,
+          distance: this.targetDistance
+        };
+      }
+      if (!wasInCellar || this.targetDistance > CELLAR_MAX_CAMERA_DISTANCE) {
+        this.targetYaw = CELLAR_ENTRY_CAMERA_YAW;
+        this.targetDistance = CELLAR_DEFAULT_CAMERA_DISTANCE;
+        this.targetPitch = CELLAR_DEFAULT_CAMERA_PITCH;
+        this.onZoomChange?.(this.targetDistance);
+      }
+    } else if (wasInCellar && this.savedOverworldCamera) {
+      this.targetYaw = this.savedOverworldCamera.yaw;
+      this.targetPitch = this.savedOverworldCamera.pitch;
+      this.targetDistance = THREE.MathUtils.clamp(
+        this.savedOverworldCamera.distance,
+        MIN_CAMERA_DISTANCE,
+        MAX_CAMERA_DISTANCE
+      );
+      this.savedOverworldCamera = null;
+      this.onZoomChange?.(this.targetDistance);
     }
     this.snapCameraImmediate();
   }
@@ -8079,28 +8292,39 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   private triggerInteraction(interaction: SceneInteraction, hitPoint: THREE.Vector3): void {
     if (interaction.type === 'combat' && interaction.spawnId) {
       const inst = this.monsterMap.get(interaction.spawnId);
-      if (!inst || inst.isDead) return;
-      this.targetedSpawnId = inst.spawnId;
-      this.pendingTargetSpawnId = inst.spawnId;
+      const cellarRat =
+        !inst && this.oakhavenCellar
+          ? this.oakhavenCellar.rats.find((r) => r.spawnId === interaction.spawnId)
+          : undefined;
+      const target = inst ?? cellarRat;
+      if (!target || (inst && inst.isDead)) return;
+      this.targetedSpawnId = target.spawnId;
+      this.pendingTargetSpawnId = target.spawnId;
       // Selecting a target only sets the pending attack target and target
       // ring. Aggression (chase + retaliation) is triggered by the engine on
       // the player's first attack roll, not on tap/selection.
-      this.targetRing.position.set(inst.curX, getTerrainHeight(inst.curX, inst.curZ) + 0.05, inst.curZ);
+      const targetGroundY = inst
+        ? getTerrainHeight(target.curX, target.curZ)
+        : CELLAR_OFFSET_Y;
+      this.targetRing.position.set(target.curX, targetGroundY + 0.05, target.curZ);
       this.targetRing.visible = true;
 
       const range = getWeaponRangeForStyle(this.currentCombatStyle);
-      const dist = Math.hypot(this.playerGroup.position.x - inst.curX, this.playerGroup.position.z - inst.curZ);
+      const dist = Math.hypot(
+        this.playerGroup.position.x - target.curX,
+        this.playerGroup.position.z - target.curZ
+      );
       if (dist <= range) {
         this.isPlayerWalking = false;
         this.moveWaypoints = [];
         this.playerGroup.rotation.y = Math.atan2(
-          inst.curX - this.playerGroup.position.x,
-          inst.curZ - this.playerGroup.position.z
+          target.curX - this.playerGroup.position.x,
+          target.curZ - this.playerGroup.position.z
         );
         this.pendingInteraction = null;
         this.executeInteraction(interaction);
       } else {
-        const { waypoints, finalDest } = this.buildRouteWaypoints(inst.curX, inst.curZ);
+        const { waypoints, finalDest } = this.buildRouteWaypoints(target.curX, target.curZ);
         this.moveWaypoints = waypoints.slice(1);
         this.playerTargetPos.copy(waypoints[0] ?? new THREE.Vector3(finalDest.x, 0, finalDest.z));
         this.isPlayerWalking = true;
@@ -8111,8 +8335,8 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       return;
     }
 
-    const gy = getTerrainHeight(hitPoint.x, hitPoint.z);
-    this.destRing.position.set(hitPoint.x, Math.max(0.06, gy + 0.05), hitPoint.z);
+    const gy = this.getSurfaceY(hitPoint.x, hitPoint.z);
+    this.destRing.position.set(hitPoint.x, gy + 0.05, hitPoint.z);
     this.destRing.scale.set(0.2, 0.2, 0.2);
     this.destRing.visible = true;
     this.destRingTimer = 0;
@@ -8126,7 +8350,10 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     if (dist > stopDist) {
       let targetX = hitPoint.x;
       let targetZ = hitPoint.z;
-      if (interaction.type === 'loot' || interaction.type === 'npc') {
+      if (interaction.id === 'cellar_ladder') {
+        targetX = CELLAR_SPAWN_POS.x;
+        targetZ = CELLAR_SPAWN_POS.z;
+      } else if (interaction.type === 'loot' || interaction.type === 'npc') {
         const dir = new THREE.Vector3(
           hitPoint.x - this.playerGroup.position.x,
           0,
@@ -8169,11 +8396,30 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   public teleportToCellar(): void {
+    if (!this.isPlayerInCellar()) {
+      this.savedOverworldCamera = {
+        yaw: this.targetYaw,
+        pitch: this.targetPitch,
+        distance: this.targetDistance
+      };
+    }
     this.isPlayerWalking = false;
     this.moveWaypoints = [];
     this.pendingInteraction = null;
     this.pendingTargetSpawnId = null;
     this.playerGroup.position.set(CELLAR_SPAWN_POS.x, CELLAR_SPAWN_POS.y, CELLAR_SPAWN_POS.z);
+    this.playerGroup.rotation.y = 0;
+    this.targetYaw = CELLAR_ENTRY_CAMERA_YAW;
+    this.targetDistance = CELLAR_DEFAULT_CAMERA_DISTANCE;
+    this.targetPitch = CELLAR_DEFAULT_CAMERA_PITCH;
+    if (this.gameState) {
+      this.gameState.playerX = CELLAR_SPAWN_POS.x;
+      this.gameState.playerY = CELLAR_SPAWN_POS.y;
+      this.gameState.playerZ = CELLAR_SPAWN_POS.z;
+      this.gameState.playerRotY = 0;
+      this.gameState.location = 'Oakhaven Cellar';
+    }
+    this.onZoomChange?.(this.targetDistance);
     this.snapCameraImmediate();
     this.onHoverChange?.('You descend into the cool, dark Oakhaven Cellar.');
   }
@@ -8183,7 +8429,33 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     this.moveWaypoints = [];
     this.pendingInteraction = null;
     this.pendingTargetSpawnId = null;
+    if (this.targetedSpawnId?.startsWith('cellar_rat_')) {
+      this.targetedSpawnId = null;
+      this.targetRing.visible = false;
+    }
     this.playerGroup.position.set(KEEP_EXIT_POS.x, KEEP_EXIT_POS.y, KEEP_EXIT_POS.z);
+    this.playerGroup.rotation.y = Math.PI * 0.5;
+    if (this.savedOverworldCamera) {
+      this.targetYaw = this.savedOverworldCamera.yaw;
+      this.targetPitch = this.savedOverworldCamera.pitch;
+      this.targetDistance = THREE.MathUtils.clamp(
+        this.savedOverworldCamera.distance,
+        MIN_CAMERA_DISTANCE,
+        MAX_CAMERA_DISTANCE
+      );
+      this.savedOverworldCamera = null;
+    } else {
+      this.targetDistance = DEFAULT_CAMERA_DISTANCE;
+      this.targetPitch = DEFAULT_CAMERA_PITCH;
+    }
+    if (this.gameState) {
+      this.gameState.playerX = KEEP_EXIT_POS.x;
+      this.gameState.playerY = KEEP_EXIT_POS.y;
+      this.gameState.playerZ = KEEP_EXIT_POS.z;
+      this.gameState.playerRotY = Math.PI * 0.5;
+      this.gameState.location = 'Oakhaven Keep';
+    }
+    this.onZoomChange?.(this.targetDistance);
     this.snapCameraImmediate();
     this.onHoverChange?.('You climb back up into Oakhaven Keep.');
   }
@@ -8961,8 +9233,10 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     // Player Movement with Gatehouse Waypoints & Dynamic Weapon Range Stop
     if (this.isPlayerWalking) {
       if (this.pendingInteraction?.type === 'combat' && this.pendingTargetSpawnId) {
-        const tgt = this.monsterMap.get(this.pendingTargetSpawnId);
-        if (tgt && !tgt.isDead) {
+        const tgt =
+          this.monsterMap.get(this.pendingTargetSpawnId) ??
+          this.oakhavenCellar?.rats.find((r) => r.spawnId === this.pendingTargetSpawnId);
+        if (tgt && (!('isDead' in tgt) || !tgt.isDead)) {
           const range = getWeaponRangeForStyle(this.currentCombatStyle);
           const distToTarget = Math.hypot(
             tgt.curX - this.playerGroup.position.x,
@@ -9507,11 +9781,21 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     this.orbitYaw += yawDiff * orbitDamp;
+    const inCellar = this.isPlayerInCellar();
     this.orbitPitch += (this.targetPitch - this.orbitPitch) * orbitDamp;
+    if (inCellar) {
+      this.orbitPitch = THREE.MathUtils.clamp(
+        this.orbitPitch,
+        CELLAR_MIN_CAMERA_PITCH,
+        CELLAR_MAX_CAMERA_PITCH
+      );
+    }
+    const minCamDist = inCellar ? CELLAR_MIN_CAMERA_DISTANCE : MIN_CAMERA_DISTANCE;
+    const maxCamDist = inCellar ? CELLAR_MAX_CAMERA_DISTANCE : MAX_CAMERA_DISTANCE;
     this.orbitDistance = Math.max(
-      MIN_CAMERA_DISTANCE,
+      minCamDist,
       Math.min(
-        MAX_CAMERA_DISTANCE,
+        maxCamDist,
         this.orbitDistance + (this.targetDistance - this.orbitDistance) * orbitDamp
       )
     );
@@ -9529,6 +9813,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
     );
     this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-dt * 11.0));
     this.camera.lookAt(this.currentLookAt);
+    this.syncCellarCeilingCulling();
 
     // Camera occlusion: hide only individual tagged occludable prop/canopy
     // sub-meshes that block the camera->player sightline; restore every frame.

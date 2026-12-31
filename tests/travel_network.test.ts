@@ -181,6 +181,8 @@ describe('Spellbook teleport definitions', () => {
       expect(Number.isFinite(spell.destination.z)).toBe(true);
       expect(Number.isFinite(spell.magicLevelReq)).toBe(true);
       expect(spell.xpReward).toBeGreaterThan(0);
+      expect(spell.xpReward).toBeGreaterThanOrEqual(5.5);
+      expect(spell.xpReward).toBeLessThanOrEqual(35);
       expect(spell.runeCosts.length).toBeGreaterThan(0);
       expect(getTravelLocation(spell.destination.id)).toBe(spell.destination);
     }
@@ -495,10 +497,11 @@ describe('attemptSpellbookTeleport', () => {
     expect(countItem(state.inventory, 'air_rune')).toBe(0);
     expect(countItem(state.inventory, 'fire_rune')).toBe(0);
     expect(result.xpGained).toBe(15);
-    // 1154 XP (level 10) + 15 stays at level 10.
+    // 1154 XP (level 10) + 15 stays at level 10 (1169 XP).
     expect(result.leveledUp).toBe(false);
     expect(result.magicLevel).toBe(10);
     expect(state.skills.magic.level).toBe(10);
+    expect(state.skills.magic.xp).toBe(1169);
   });
 
   it('grants XP and levels up Magic when the reward crosses a threshold', () => {

@@ -630,8 +630,10 @@ describe('Oakhaven Cellar — Underground Environment & Interactions', () => {
           { type: 'inspect', id: 'cellar_ladder', name: 'Cellar Ladder' },
           new THREE.Vector3(500, -18, 493.2)
         );
-        expect(ladderActions).toHaveLength(1);
-        expect(ladderActions[0].label).toBe('Climb Ladder');
+        const ladderLabels = ladderActions.map((a: any) => a.label);
+        expect(ladderLabels).toContain('Climb-up');
+        expect(ladderLabels).toContain('Exit Cellar');
+        expect(ladderLabels).toContain('Examine Cellar Ladder');
 
         const shelfActions = (shell as any).buildActionForInteraction(
           { type: 'inspect', id: 'cellar_provision_shelf', name: 'Provision Shelf' },
@@ -659,6 +661,171 @@ describe('Oakhaven Cellar — Underground Environment & Interactions', () => {
       } finally {
         shell.dispose();
         expect(shell.oakhavenCellar).toBeNull();
+      }
+    });
+
+    it('frames the cellar camera inside walls, below ceiling, looking toward +Z, and keeps zoom clamped', () => {
+      ensureMockDom();
+      const container = globalThis.document.createElement('div') as HTMLDivElement;
+      const shell = new SceneShell(container);
+
+      try {
+        shell.setZoomDistance(10.2, true);
+        const overworldDist = shell.getCameraState().distance;
+
+        shell.teleportToCellar();
+        const cam = shell.camera.position;
+        const camState = shell.getCameraState();
+        const forward = new THREE.Vector3();
+        shell.camera.getWorldDirection(forward);
+
+        // Camera strictly inside cellar walls and below ceiling/beams
+        expect(cam.x).toBeGreaterThan(491.3);
+        expect(cam.x).toBeLessThan(508.7);
+        expect(cam.z).toBeGreaterThan(492.3);
+        expect(cam.z).toBeLessThan(507.7);
+        expect(cam.y).toBeGreaterThan(-17.5);
+        expect(cam.y).toBeLessThan(-13.9);
+        expect(camState.distance).toBeLessThanOrEqual(4.4);
+        expect(forward.z).toBeGreaterThan(0);
+
+        // Exit Ladder mid-height is in front of the entry camera
+        const toLadder = new THREE.Vector3(500.0, -16.5, 493.2).sub(cam);
+        expect(toLadder.dot(forward)).toBeGreaterThan(0);
+
+        // Zooming far out stays clamped inside cellar walls and below ceiling
+        shell.setZoomDistance(14, true);
+        const zoomedState = shell.getCameraState();
+        expect(zoomedState.distance).toBeLessThanOrEqual(4.4);
+        expect(shell.camera.position.x).toBeGreaterThan(491.3);
+        expect(shell.camera.position.x).toBeLessThan(508.7);
+        expect(shell.camera.position.z).toBeGreaterThan(492.3);
+        expect(shell.camera.position.z).toBeLessThan(507.7);
+        expect(shell.camera.position.y).toBeGreaterThan(-17.5);
+        expect(shell.camera.position.y).toBeLessThan(-13.9);
+
+        // Exiting restores previous overworld camera distance
+        shell.teleportToOverworld();
+        expect(shell.getCameraState().distance).toBeCloseTo(overworldDist, 3);
+
+        // Placing player directly inside cellar via setPlayerPosition (save load) also frames inside
+        shell.setPlayerPosition(CELLAR_SPAWN_POS.x, CELLAR_SPAWN_POS.z, 0);
+        expect(shell.getCameraState().distance).toBeLessThanOrEqual(4.4);
+        expect(shell.camera.position.y).toBeLessThan(-13.9);
+        expect(shell.camera.position.z).toBeGreaterThan(492.3);
+        expect(shell.camera.position.z).toBeLessThan(507.7);
+      } finally {
+        shell.dispose();
+      }
+    });
+
+    it('culls cellar ceiling rafters when camera rises above -13.8 and uses FrontSide ceiling geometry', () => {
+      ensureMockDom();
+      const container = globalThis.document.createElement('div') as HTMLDivElement;
+      const shell = new SceneShell(container);
+
+      try {
+        shell.teleportToCellar();
+        const rafters = shell.oakhavenCellar!.group.getObjectByName('cellar_ceiling_rafters');
+        expect(rafters).toBeDefined();
+        expect(rafters!.visible).toBe(true);
+
+        // Any mesh inside ceiling rafters should use FrontSide (open-top culling from above)
+        rafters!.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const mat of mats) {
+              expect(mat.side).toBe(THREE.FrontSide);
+            }
+          }
+        });
+
+        // Simulate camera above ceiling plane (-13.8)
+        shell.camera.position.y = -13.5;
+        (shell as any).syncCellarCeilingCulling();
+        expect(rafters!.visible).toBe(false);
+
+        // Simulate camera back inside cellar
+        shell.camera.position.y = -16.0;
+        (shell as any).syncCellarCeilingCulling();
+        expect(rafters!.visible).toBe(true);
+      } finally {
+        shell.dispose();
+      }
+    });
+
+    it('returns player to KEEP_EXIT_POS and restores overworld camera via single-tap and long-press ladder actions', () => {
+      ensureMockDom();
+      const container = globalThis.document.createElement('div') as HTMLDivElement;
+      const shell = new SceneShell(container);
+
+      try {
+        const ladderInteraction: SceneInteraction = {
+          type: 'inspect',
+          id: 'cellar_ladder',
+          name: 'Cellar Ladder'
+        };
+        const ladderPoint = new THREE.Vector3(
+          CELLAR_LADDER_POS.x,
+          CELLAR_LADDER_POS.y,
+          CELLAR_LADDER_POS.z
+        );
+
+        shell.setZoomDistance(9.8, true);
+        const initialDist = shell.getCameraState().distance;
+
+        // 1. Single-tap via triggerInteraction
+        shell.teleportToCellar();
+        expect(isPointInCellar(shell.getPlayerPose().x, shell.getPlayerPose().z)).toBe(true);
+        (shell as any).triggerInteraction(ladderInteraction, ladderPoint);
+        let pose = shell.getPlayerPose();
+        expect(pose.x).toBeCloseTo(KEEP_EXIT_POS.x);
+        expect(pose.y).toBeCloseTo(KEEP_EXIT_POS.y);
+        expect(pose.z).toBeCloseTo(KEEP_EXIT_POS.z);
+        expect(shell.getCameraState().distance).toBeCloseTo(initialDist, 3);
+
+        // 2. Long-press 'Climb-up' action
+        shell.teleportToCellar();
+        const actionsA = (shell as any).buildActionForInteraction(ladderInteraction, ladderPoint);
+        const climbUp = actionsA.find((a: any) => a.label === 'Climb-up');
+        expect(climbUp).toBeDefined();
+        climbUp.action();
+        pose = shell.getPlayerPose();
+        expect(pose.x).toBeCloseTo(KEEP_EXIT_POS.x);
+        expect(pose.y).toBeCloseTo(KEEP_EXIT_POS.y);
+        expect(pose.z).toBeCloseTo(KEEP_EXIT_POS.z);
+        expect(shell.getCameraState().distance).toBeCloseTo(initialDist, 3);
+
+        // 3. Long-press 'Exit Cellar' action
+        shell.teleportToCellar();
+        const actionsB = (shell as any).buildActionForInteraction(ladderInteraction, ladderPoint);
+        const exitCellar = actionsB.find((a: any) => a.label === 'Exit Cellar');
+        expect(exitCellar).toBeDefined();
+        exitCellar.action();
+        pose = shell.getPlayerPose();
+        expect(pose.x).toBeCloseTo(KEEP_EXIT_POS.x);
+        expect(pose.y).toBeCloseTo(KEEP_EXIT_POS.y);
+        expect(pose.z).toBeCloseTo(KEEP_EXIT_POS.z);
+        expect(shell.getCameraState().distance).toBeCloseTo(initialDist, 3);
+
+        // 4. Distant ladder click routes to walkable CELLAR_SPAWN_POS instead of behind the wall
+        shell.setPlayerPosition(500, 504, Math.PI);
+        (shell as any).triggerInteraction(ladderInteraction, new THREE.Vector3(500, -15.5, 492.0));
+        expect((shell as any).isPlayerWalking).toBe(true);
+        const destRing = (shell as any).destRing as THREE.Mesh;
+        expect(destRing.position.y).toBeCloseTo(CELLAR_OFFSET_Y + 0.05, 3);
+
+        // 5. Cellar rat targeting places targetRing on the cellar floor (y = -17.95)
+        const rat = shell.oakhavenCellar!.rats[0];
+        (shell as any).triggerInteraction(
+          { type: 'combat', id: 'field_rat', spawnId: rat.spawnId, name: 'Giant Rat' },
+          new THREE.Vector3(rat.curX, CELLAR_OFFSET_Y + 0.3, rat.curZ)
+        );
+        const targetRing = (shell as any).targetRing as THREE.Group;
+        expect(targetRing.visible).toBe(true);
+        expect(targetRing.position.y).toBeCloseTo(CELLAR_OFFSET_Y + 0.05, 3);
+      } finally {
+        shell.dispose();
       }
     });
   });
