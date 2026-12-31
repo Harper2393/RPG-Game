@@ -2505,10 +2505,14 @@ export class HudController {
         .join('');
       const hairButtons = (
         [
-          { id: 'swept', label: 'Swept' },
-          { id: 'short', label: 'Short' },
-          { id: 'long', label: 'Long' },
-          { id: 'ponytail', label: 'Ponytail' }
+          { id: 'swept', label: 'Swept Hero' },
+          { id: 'shaggy', label: 'Shaggy Wolf' },
+          { id: 'side_part', label: 'Side Part' },
+          { id: 'long', label: 'Long Flowing' },
+          { id: 'ponytail', label: 'High Ponytail' },
+          { id: 'twin_braids', label: 'Twin Braids' },
+          { id: 'top_knot', label: 'Top Knot' },
+          { id: 'wavy_curls', label: 'Wavy Curls' }
         ] as const
       )
         .map(
@@ -2518,8 +2522,8 @@ export class HudController {
         .join('');
       const headgearChips = (
         [
-          { id: 'hood', label: 'Hood' },
-          { id: 'helm', label: 'Helm' }
+          { id: 'hood', label: 'Ranger Hood' },
+          { id: 'helm', label: 'Knight Helm' }
         ] as const
       )
         .map(

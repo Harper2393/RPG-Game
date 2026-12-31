@@ -157,9 +157,9 @@ export function makeHitCylinder(radius: number, height: number): THREE.Mesh {
 
 export function actorMat(
   params: THREE.MeshStandardMaterialParameters,
-  rimStrength = 0.56,
-  shadowStrength = 0.38,
-  celSpecular = 0.28
+  rimStrength = 0.3,
+  shadowStrength = 0.34,
+  celSpecular = 0.06
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ ...params, flatShading: false });
   applyTwilightShader(mat, { rimStrength, shadowStrength, celSpecular });
@@ -287,6 +287,1074 @@ export function createTaperedHairLockGeo(
   return geo;
 }
 
+const HEAD_PROFILE_STATIONS: ReadonlyArray<[number, number]> = [
+  [0.02, 0.0],
+  [0.032, 0.068],
+  [0.072, 0.118],
+  [0.132, 0.156],
+  [0.198, 0.178],
+  [0.265, 0.188],
+  [0.332, 0.18],
+  [0.388, 0.145],
+  [0.422, 0.088],
+  [0.435, 0.0]
+];
+
+function headRadiusAtY(y: number): number {
+  const clamped = Math.max(0.02, Math.min(0.435, y));
+  for (let i = 0; i < HEAD_PROFILE_STATIONS.length - 1; i++) {
+    const [y0, r0] = HEAD_PROFILE_STATIONS[i];
+    const [y1, r1] = HEAD_PROFILE_STATIONS[i + 1];
+    if (clamped >= y0 && clamped <= y1) {
+      const t = (clamped - y0) / Math.max(1e-6, y1 - y0);
+      return r0 + (r1 - r0) * t;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Exact surface point on the sculpted player head (headPivot local coordinates),
+ * matching createSculptedHeadGeometry's lathe profile and jaw/width/depth scaling.
+ * azimuth: 0 = front (+Z), +PI/2 = right (+X), -PI/2 = left (-X), PI = back (-Z).
+ */
+export function skullSurfacePoint(y: number, azimuth: number, offset = 0): THREE.Vector3 {
+  const r = headRadiusAtY(y);
+  const jawT = Math.max(0, 1 - (y - 0.02) / 0.16);
+  const widthScale = 0.94 - jawT * 0.14;
+  const sinA = Math.sin(azimuth);
+  const cosA = Math.cos(azimuth);
+  const zScale = 1.04 * (cosA >= 0 ? 1 + jawT * 0.14 : 1 - jawT * 0.08);
+  const x = sinA * (r * widthScale + offset);
+  const z = cosA * (r * zScale + offset);
+  return new THREE.Vector3(x, y, z);
+}
+
+export interface HairStrandOptions {
+  width: number;
+  thickness: number;
+  tubularSegs?: number;
+  radialSegs?: number;
+  ridgeAmp?: number;
+  twist?: number;
+  rootScale?: number;
+  peakT?: number;
+  tipScale?: number;
+}
+
+/**
+ * Builds a curved, tapered, subtly ridged 3D hair strand ribbon along a
+ * Catmull-Rom curve with parallel-transport frames and outward-facing end caps.
+ * Guarantees outward winding and finite vertices with zero twist singularities.
+ */
+export function createSculptedHairStrandGeo(
+  points: THREE.Vector3[],
+  opts: HairStrandOptions
+): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(points);
+  const tubularSegs = opts.tubularSegs ?? 12;
+  const radialSegs = opts.radialSegs ?? 10;
+  const ridgeAmp = opts.ridgeAmp ?? 0.1;
+  const twistTotal = opts.twist ?? 0;
+  const rootScale = opts.rootScale ?? 0.72;
+  const peakT = opts.peakT ?? 0.24;
+  const tipScale = opts.tipScale ?? 0.06;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const fallbackUp = new THREE.Vector3(1, 0, 0);
+  const prevNormal = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+  const rotSide = new THREE.Vector3();
+  const rotNormal = new THREE.Vector3();
+
+  for (let i = 0; i <= tubularSegs; i++) {
+    const t = i / tubularSegs;
+    const p = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t);
+    if (tangent.lengthSq() < 1e-8) {
+      tangent.set(0, -1, 0);
+    } else {
+      tangent.normalize();
+    }
+
+    if (i === 0) {
+      const ref = Math.abs(tangent.dot(worldUp)) > 0.9 ? fallbackUp : worldUp;
+      side.crossVectors(tangent, ref).normalize();
+      normal.crossVectors(side, tangent).normalize();
+      prevNormal.copy(normal);
+    } else {
+      normal.copy(prevNormal);
+      normal.addScaledVector(tangent, -normal.dot(tangent));
+      if (normal.lengthSq() < 1e-6) {
+        const ref = Math.abs(tangent.dot(worldUp)) > 0.9 ? fallbackUp : worldUp;
+        side.crossVectors(tangent, ref).normalize();
+        normal.crossVectors(side, tangent).normalize();
+      } else {
+        normal.normalize();
+        side.crossVectors(tangent, normal).normalize();
+      }
+      prevNormal.copy(normal);
+    }
+
+    const tw = twistTotal * t;
+    const ct = Math.cos(tw);
+    const st = Math.sin(tw);
+    rotSide.copy(side).multiplyScalar(ct).addScaledVector(normal, st);
+    rotNormal.copy(normal).multiplyScalar(ct).addScaledVector(side, -st);
+
+    // Smooth root -> peak swell -> crisp tapered tip
+    const taper =
+      t < peakT
+        ? rootScale + (1 - rootScale) * Math.sin((t / Math.max(0.01, peakT)) * (Math.PI / 2))
+        : tipScale + (1 - tipScale) * Math.pow(Math.max(0, 1 - (t - peakT) / Math.max(0.01, 1 - peakT)), 0.72);
+    const hw = opts.width * 0.5 * taper;
+    const ht = opts.thickness * 0.5 * taper;
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const u = j / radialSegs;
+      const ang = u * Math.PI * 2;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      // Subtle painted multi-strand groove ridges along the rounded outer face
+      const ridge = 1 + ridgeAmp * (Math.cos(ang * 3) * 0.55 + (sa > 0 ? 0.35 : -0.2));
+      const flatInner = sa < 0 ? 0.8 : 1.08;
+      const sx = ca * hw * ridge;
+      const ny = sa * ht * flatInner * ridge;
+      positions.push(
+        p.x + rotSide.x * sx + rotNormal.x * ny,
+        p.y + rotSide.y * sx + rotNormal.y * ny,
+        p.z + rotSide.z * sx + rotNormal.z * ny
+      );
+      uvs.push(u, t);
+    }
+  }
+
+  const stride = radialSegs + 1;
+  for (let i = 0; i < tubularSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * stride + j;
+      const b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + j + 1;
+      const d = i * stride + j + 1;
+      indices.push(a, b, d);
+      indices.push(b, c, d);
+    }
+  }
+
+  // Outward-facing start and end caps (matches createVariableTubeGeo verified winding)
+  const startCenterIdx = positions.length / 3;
+  const p0 = curve.getPointAt(0);
+  positions.push(p0.x, p0.y, p0.z);
+  uvs.push(0.5, 0);
+  for (let j = 0; j < radialSegs; j++) {
+    indices.push(startCenterIdx, j, j + 1);
+  }
+
+  const endCenterIdx = positions.length / 3;
+  const p1 = curve.getPointAt(1);
+  positions.push(p1.x, p1.y, p1.z);
+  uvs.push(0.5, 1);
+  const lastRow = tubularSegs * stride;
+  for (let j = 0; j < radialSegs; j++) {
+    indices.push(endCenterIdx, lastRow + j + 1, lastRow + j);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Builds a continuous sculpted woven hair braid draping cleanly over the shoulder with intertwined helical plait strands and cuff tassel. */
+function createSculptedBraidGroup(
+  side: -1 | 1,
+  hairMat: THREE.Material,
+  tieMat: THREE.Material,
+  beadMat: THREE.Material
+): THREE.Group {
+  const g = new THREE.Group();
+  const spine = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(side * 0.148, 0.255, -0.055),
+    new THREE.Vector3(side * 0.174, 0.16, 0.042),
+    new THREE.Vector3(side * 0.158, 0.055, 0.104),
+    new THREE.Vector3(side * 0.142, -0.055, 0.135),
+    new THREE.Vector3(side * 0.132, -0.17, 0.142)
+  ]);
+
+  const braidPts = spine.getPoints(16);
+  // Solid subtly ridged core preventing any gaps or pinched necks between plait weaves
+  g.add(
+    new THREE.Mesh(
+      createSculptedHairStrandGeo(braidPts, {
+        width: 0.068,
+        thickness: 0.048,
+        tubularSegs: 18,
+        radialSegs: 10,
+        ridgeAmp: 0.16,
+        twist: side * 2.2,
+        rootScale: 1.0,
+        peakT: 0.08,
+        tipScale: 0.62
+      }),
+      hairMat
+    )
+  );
+
+  // Two thick counter-wound helical plait strands creating a continuous woven braid silhouette
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const sideVec = new THREE.Vector3();
+  const normVec = new THREE.Vector3();
+  for (const phase of [0, Math.PI]) {
+    const helixPts: THREE.Vector3[] = [];
+    const steps = 18;
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * 0.86;
+      const p = spine.getPointAt(t);
+      const tan = spine.getTangentAt(t).normalize();
+      sideVec.crossVectors(tan, worldUp);
+      if (sideVec.lengthSq() < 1e-4) sideVec.set(1, 0, 0);
+      sideVec.normalize();
+      normVec.crossVectors(sideVec, tan).normalize();
+
+      const scale = 1 - t * 0.3;
+      const ang = phase + t * Math.PI * 5.2 * side;
+      const offX = Math.cos(ang) * 0.02 * scale;
+      const offY = Math.sin(ang) * 0.015 * scale;
+      helixPts.push(p.clone().addScaledVector(sideVec, offX).addScaledVector(normVec, offY));
+    }
+    g.add(
+      new THREE.Mesh(
+        createSculptedHairStrandGeo(helixPts, {
+          width: 0.046,
+          thickness: 0.032,
+          tubularSegs: 22,
+          radialSegs: 8,
+          ridgeAmp: 0.12,
+          rootScale: 0.94,
+          peakT: 0.12,
+          tipScale: 0.68
+        }),
+        hairMat
+      )
+    );
+  }
+
+  // Sculpted tied cuff and accent bead near bottom of braid
+  const tiePos = spine.getPointAt(0.84);
+  const tieTan = spine.getTangentAt(0.84).normalize();
+  const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.01, 8, 16), tieMat);
+  cuff.position.copy(tiePos);
+  cuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tieTan);
+  const bead = new THREE.Mesh(new THREE.OctahedronGeometry(0.013, 0), beadMat);
+  bead.position.copy(tiePos).add(new THREE.Vector3(0, 0, 0.025));
+  g.add(cuff, bead);
+
+  // Soft tapered tassel tip strands
+  const end = spine.getPointAt(0.85);
+  for (const [dx, dz, len] of [
+    [-0.018, 0.006, 0.095],
+    [0.0, 0.01, 0.115],
+    [0.018, -0.004, 0.09]
+  ]) {
+    g.add(
+      new THREE.Mesh(
+        createSculptedHairStrandGeo(
+          [
+            new THREE.Vector3(end.x, end.y, end.z),
+            new THREE.Vector3(end.x + dx * 0.8, end.y - len * 0.52, end.z + dz),
+            new THREE.Vector3(end.x + dx * 1.45, end.y - len, end.z + dz * 1.2)
+          ],
+          { width: 0.03, thickness: 0.024, tubularSegs: 6, radialSegs: 8, rootScale: 0.86, tipScale: 0.08 }
+        ),
+        hairMat
+      )
+    );
+  }
+  return g;
+}
+
+/**
+ * Builds a recessed hair-colored inner contour under-layer matching the sculpted
+ * skull profile strictly underneath the outer 3D strand ribbons so zero pale
+ * scalp skin ever peeks between strands from front, temple, crown, or rear views.
+ */
+function addHairUnderLayer(
+  parent: THREE.Group,
+  hairMat: THREE.Material,
+  opts: { frontY?: number; templeY?: number; napeY?: number; offset?: number } = {}
+): void {
+  const frontY = opts.frontY ?? 0.305;
+  const templeY = opts.templeY ?? 0.215;
+  const napeY = opts.napeY ?? 0.115;
+  const baseOff = opts.offset ?? 0.011;
+  const azSegs = 28;
+  const rowSegs = 7;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= rowSegs; i++) {
+    const v = i / rowSegs;
+    for (let j = 0; j <= azSegs; j++) {
+      const u = j / azSegs;
+      const az = u * Math.PI * 2;
+      const absAz = Math.abs(Math.atan2(Math.sin(az), Math.cos(az)));
+      let rimY: number;
+      if (absAz < 0.78) {
+        const t = absAz / 0.78;
+        rimY = frontY + (templeY - frontY) * (t * t * (3 - 2 * t));
+      } else {
+        const t = (absAz - 0.78) / (Math.PI - 0.78);
+        rimY = templeY + (napeY - templeY) * (t * t * (3 - 2 * t));
+      }
+      const y = rimY + (0.438 - rimY) * v;
+      const off = baseOff * (0.7 + 0.3 * Math.sin(v * Math.PI * 0.65));
+      const p = v >= 0.999 ? new THREE.Vector3(0, 0.442, 0) : skullSurfacePoint(y, az, off);
+      positions.push(p.x, p.y, p.z);
+      uvs.push(u, v);
+    }
+  }
+
+  const stride = azSegs + 1;
+  for (let i = 0; i < rowSegs; i++) {
+    for (let j = 0; j < azSegs; j++) {
+      const a = i * stride + j;
+      const b = i * stride + j + 1;
+      const c = (i + 1) * stride + j + 1;
+      const d = (i + 1) * stride + j;
+      indices.push(a, b, d);
+      if (i < rowSegs - 1) {
+        indices.push(b, c, d);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const under = new THREE.Mesh(geo, hairMat);
+  under.name = 'hairUnderLayer';
+  parent.add(under);
+}
+
+/**
+ * Builds all 9 sculpted, multi-layered 3D hairstyles with overlapping directional
+ * crown ribbons over a recessed hairline under-layer, tapered bangs/fringe, cheek-framing
+ * temple side-locks, and distinct Twilight Princess / FFX silhouettes.
+ */
+export function buildSculptedHairStyles(
+  hairMat: THREE.Material,
+  goldMat: THREE.Material,
+  leatherMat: THREE.Material,
+  crystalMat: THREE.Material
+): Record<HairStyle, THREE.Group> {
+  const addStrand = (
+    parent: THREE.Group,
+    pts: THREE.Vector3[],
+    width: number,
+    thickness: number,
+    extra: Partial<HairStrandOptions> = {}
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(
+      createSculptedHairStrandGeo(pts, { width, thickness, ...extra }),
+      hairMat
+    );
+    parent.add(mesh);
+    return mesh;
+  };
+
+  /**
+   * Builds a dense, organic layered crown mass covering the skull from the part/apex
+   * radially down to temples and nape with overlapping sculpted thick strand ribbons.
+   */
+  const addCrownLayers = (
+    parent: THREE.Group,
+    opts: {
+      count?: number;
+      partX?: number;
+      partY?: number;
+      partZ?: number;
+      endY?: number;
+      frontEndY?: number;
+      backEndY?: number;
+      lift?: number;
+      offset?: number;
+      width?: number;
+      thickness?: number;
+      sweepAz?: number;
+      underFrontY?: number;
+      underTempleY?: number;
+      underNapeY?: number;
+    } = {}
+  ): void => {
+    const count = opts.count ?? 18;
+    const partX = opts.partX ?? 0;
+    const partY = opts.partY ?? 0.45;
+    const partZ = opts.partZ ?? -0.008;
+    const lift = opts.lift ?? 0.018;
+    const off = opts.offset ?? 0.024;
+    const w = opts.width ?? 0.132;
+    const th = opts.thickness ?? 0.05;
+    const sweepAz = opts.sweepAz ?? 0;
+
+    // Recessed hair under-layer beneath sculpted ribbons so zero pale scalp shows
+    addHairUnderLayer(parent, hairMat, {
+      frontY: opts.underFrontY ?? 0.3,
+      templeY: opts.underTempleY ?? 0.215,
+      napeY: opts.underNapeY ?? 0.115,
+      offset: 0.011
+    });
+
+    for (let i = 0; i < count; i++) {
+      const az = (i / count) * Math.PI * 2;
+      const frontFactor = Math.max(0, Math.cos(az));
+      const backFactor = Math.max(0, -Math.cos(az));
+      const targetY =
+        frontFactor > 0.55
+          ? (opts.frontEndY ?? 0.298)
+          : backFactor > 0.35
+            ? (opts.backEndY ?? 0.11)
+            : (opts.endY ?? 0.205);
+
+      const sideSign = Math.sin(az) >= 0 ? 1 : -1;
+      const azMid = az + sweepAz * (1 - frontFactor * 0.5) * 0.45 * sideSign;
+      const azEnd = az + sweepAz * (0.4 + backFactor * 0.6) * sideSign;
+
+      const rootPt = new THREE.Vector3(
+        partX + Math.sin(az) * 0.028,
+        partY,
+        partZ + Math.cos(az) * 0.028
+      );
+      const upperPt = skullSurfacePoint(0.398, az + sweepAz * 0.12 * sideSign, off + lift * 0.9);
+      const midPt = skullSurfacePoint(
+        0.398 * 0.46 + targetY * 0.54,
+        azMid,
+        off + lift * (0.4 + frontFactor * 0.35)
+      );
+      const endPt = skullSurfacePoint(targetY, azEnd, off * 0.78);
+      addStrand(parent, [rootPt, upperPt, midPt, endPt], w, th, {
+        tubularSegs: 10,
+        radialSegs: 8,
+        ridgeAmp: 0.12,
+        rootScale: 0.96,
+        peakT: 0.32,
+        tipScale: backFactor > 0.3 ? 0.62 : 0.46
+      });
+    }
+
+    // Overlapping crown seal tufts closing the exact whorl/part apex from top-down camera views
+    const apexFront = new THREE.Vector3(partX, partY + 0.008, partZ + 0.072);
+    const apexBack = new THREE.Vector3(partX, partY + 0.006, partZ - 0.088);
+    addStrand(
+      parent,
+      [
+        apexBack,
+        new THREE.Vector3(partX - 0.024, partY + 0.016, partZ - 0.008),
+        apexFront
+      ],
+      0.118,
+      0.044,
+      { tubularSegs: 8, radialSegs: 8, rootScale: 0.78, peakT: 0.5, tipScale: 0.5 }
+    );
+    addStrand(
+      parent,
+      [
+        apexBack,
+        new THREE.Vector3(partX + 0.024, partY + 0.016, partZ - 0.008),
+        apexFront
+      ],
+      0.118,
+      0.044,
+      { tubularSegs: 8, radialSegs: 8, rootScale: 0.78, peakT: 0.5, tipScale: 0.5 }
+    );
+  };
+
+  /** Adds a strand defined in intuitive skull-surface (y, azimuth, outwardOffset) stations. */
+  const addSkullStrand = (
+    parent: THREE.Group,
+    stations: ReadonlyArray<[number, number, number]>,
+    width: number,
+    thickness: number,
+    extra: Partial<HairStrandOptions> = {}
+  ): THREE.Mesh =>
+    addStrand(
+      parent,
+      stations.map(([y, az, off]) => skullSurfacePoint(y, az, off)),
+      width,
+      thickness,
+      extra
+    );
+
+  // ── 1. SWEPT HERO (classic Link / Tidus layered swept bangs & dynamic back waves) ──
+  const hairSwept = new THREE.Group();
+  hairSwept.name = 'hair_swept';
+  addCrownLayers(hairSwept, {
+    count: 18,
+    partX: -0.012,
+    partY: 0.45,
+    frontEndY: 0.298,
+    endY: 0.205,
+    backEndY: 0.105,
+    lift: 0.022,
+    offset: 0.024,
+    width: 0.132,
+    thickness: 0.048,
+    sweepAz: 0.22
+  });
+  // Sculpted matte brow circlet seated cleanly outside hair ribbons (zero clipping)
+  const sweptBandPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 28; i++) {
+    const az = (i / 28) * Math.PI * 2;
+    sweptBandPts.push(skullSurfacePoint(0.34 + Math.cos(az) * 0.008, az, 0.056));
+  }
+  const sweptBand = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(sweptBandPts, true), 32, 0.011, 8, true),
+    goldMat
+  );
+  hairSwept.add(sweptBand);
+  // Swept diagonal fringe bangs framing brow without blocking eyes
+  addSkullStrand(hairSwept, [[0.435, -0.06, 0.028], [0.365, -0.22, 0.042], [0.276, -0.44, 0.036]], 0.088, 0.036, { ridgeAmp: 0.14 });
+  addSkullStrand(hairSwept, [[0.44, 0.02, 0.032], [0.37, 0.2, 0.044], [0.274, 0.45, 0.038]], 0.09, 0.036, { ridgeAmp: 0.14 });
+  addSkullStrand(hairSwept, [[0.438, -0.02, 0.036], [0.365, -0.06, 0.048], [0.285, -0.17, 0.04]], 0.072, 0.032, { ridgeAmp: 0.14 });
+  addSkullStrand(hairSwept, [[0.425, 0.16, 0.028], [0.352, 0.34, 0.042], [0.268, 0.56, 0.036]], 0.074, 0.032);
+  addSkullStrand(hairSwept, [[0.422, -0.18, 0.028], [0.348, -0.36, 0.042], [0.266, -0.58, 0.036]], 0.074, 0.032);
+  // Swept-back layered cheek/temple side locks (leaving pointed ears peeking behind)
+  for (const s of [-1, 1] as const) {
+    addSkullStrand(hairSwept, [[0.38, s * 0.68, 0.026], [0.27, s * 0.92, 0.032], [0.135, s * 1.02, 0.024], [0.055, s * 0.98, 0.016]], 0.072, 0.034);
+    addSkullStrand(hairSwept, [[0.34, s * 1.12, 0.022], [0.23, s * 1.48, 0.034], [0.125, s * 1.88, 0.038]], 0.068, 0.032);
+  }
+  // Sweeping layered nape & hero tail plumes
+  for (const [az0, az1, yEnd, push] of [
+    [-2.52, -2.68, 0.04, 0.078],
+    [-2.85, -2.95, 0.015, 0.092],
+    [3.14, 3.14, 0.0, 0.105],
+    [2.85, 2.95, 0.015, 0.092],
+    [2.52, 2.68, 0.04, 0.078],
+    [2.22, 2.38, 0.08, 0.064],
+    [-2.22, -2.38, 0.08, 0.064]
+  ]) {
+    addSkullStrand(
+      hairSwept,
+      [
+        [0.37, az0, 0.024],
+        [0.24, (az0 + az1) * 0.5, 0.048],
+        [0.12, az1, push * 0.72],
+        [yEnd, az1, push]
+      ],
+      0.096,
+      0.042
+    );
+  }
+
+  // ── 2. SHAGGY WOLF (wild layered wolf-cut clumps kicking out at temples & nape) ──
+  const hairShaggy = new THREE.Group();
+  hairShaggy.name = 'hair_shaggy';
+  addCrownLayers(hairShaggy, {
+    count: 18,
+    partX: 0.01,
+    partY: 0.456,
+    frontEndY: 0.298,
+    endY: 0.205,
+    backEndY: 0.105,
+    lift: 0.028,
+    offset: 0.026,
+    width: 0.132,
+    thickness: 0.05
+  });
+  // Choppy uneven tousled crown spikes (soft curved clumps, NOT raw triangles)
+  for (const [az, liftY, reach] of [
+    [-0.9, 0.495, 0.075],
+    [0.85, 0.505, 0.072],
+    [2.3, 0.488, 0.085],
+    [-2.4, 0.492, 0.088],
+    [3.05, 0.5, 0.09]
+  ]) {
+    addSkullStrand(
+      hairShaggy,
+      [
+        [0.42, az, 0.018],
+        [liftY, az, reach * 0.55],
+        [liftY - 0.035, az, reach]
+      ],
+      0.074,
+      0.038,
+      { ridgeAmp: 0.15, tipScale: 0.07 }
+    );
+  }
+  // Choppy wolf-cut forehead bangs
+  for (const [az0, az1, yEnd, off] of [
+    [-0.48, -0.58, 0.258, 0.034],
+    [-0.26, -0.34, 0.278, 0.04],
+    [-0.08, -0.14, 0.268, 0.044],
+    [0.08, 0.04, 0.284, 0.044],
+    [0.26, 0.34, 0.266, 0.04],
+    [0.48, 0.58, 0.256, 0.034]
+  ]) {
+    addSkullStrand(
+      hairShaggy,
+      [[0.43, az0, 0.028], [0.355, (az0 + az1) * 0.5, off + 0.008], [yEnd, az1, off]],
+      0.064,
+      0.032,
+      { ridgeAmp: 0.15 }
+    );
+  }
+  // Outward-flicking layered cheek & temple wolf tufts
+  for (const s of [-1, 1] as const) {
+    addSkullStrand(hairShaggy, [[0.38, s * 0.72, 0.026], [0.255, s * 0.96, 0.038], [0.14, s * 1.12, 0.056]], 0.068, 0.034);
+    addSkullStrand(hairShaggy, [[0.34, s * 1.05, 0.028], [0.215, s * 1.28, 0.048], [0.105, s * 1.48, 0.072]], 0.072, 0.034);
+    addSkullStrand(hairShaggy, [[0.31, s * 1.5, 0.026], [0.185, s * 1.72, 0.054], [0.065, s * 1.88, 0.088]], 0.078, 0.036);
+  }
+  // Wild layered wolf-cut mullet nape kicking outward at collar
+  for (const az of [-2.35, -2.65, -2.92, 3.12, 2.86, 2.58, 2.3]) {
+    addSkullStrand(
+      hairShaggy,
+      [
+        [0.36, az, 0.026],
+        [0.21, az, 0.056],
+        [0.085, az + (az > 0 ? 0.08 : -0.08), 0.092],
+        [-0.015, az + (az > 0 ? 0.14 : -0.14), 0.135]
+      ],
+      0.086,
+      0.038,
+      { ridgeAmp: 0.16, tipScale: 0.06 }
+    );
+  }
+
+  // ── 3. SIDE PART (crisp asymmetric deep side part + sweeping draped bang curtain) ──
+  const hairSidePart = new THREE.Group();
+  hairSidePart.name = 'hair_side_part';
+  addCrownLayers(hairSidePart, {
+    count: 18,
+    partX: 0.068,
+    partY: 0.448,
+    partZ: 0.01,
+    frontEndY: 0.302,
+    endY: 0.205,
+    backEndY: 0.115,
+    lift: 0.018,
+    offset: 0.022,
+    width: 0.13,
+    thickness: 0.046,
+    sweepAz: -0.16
+  });
+  // Long asymmetric draped curtain sweeping from deep right part across brow to left cheek
+  addSkullStrand(hairSidePart, [[0.432, 0.38, 0.032], [0.375, 0.05, 0.048], [0.295, -0.3, 0.044], [0.205, -0.62, 0.032]], 0.098, 0.038, { ridgeAmp: 0.12 });
+  addSkullStrand(hairSidePart, [[0.428, 0.22, 0.036], [0.368, -0.08, 0.05], [0.292, -0.38, 0.042], [0.218, -0.58, 0.03]], 0.086, 0.034);
+  addSkullStrand(hairSidePart, [[0.415, 0.46, 0.028], [0.345, 0.28, 0.044], [0.282, 0.02, 0.042]], 0.078, 0.032);
+  // Tucked right-side sweep behind temple (closes temple hairline gap)
+  addSkullStrand(hairSidePart, [[0.412, 0.56, 0.028], [0.328, 0.78, 0.034], [0.215, 0.96, 0.028], [0.105, 1.05, 0.02]], 0.084, 0.036);
+  addSkullStrand(hairSidePart, [[0.38, 0.78, 0.024], [0.26, 1.04, 0.028], [0.145, 1.24, 0.022]], 0.074, 0.032);
+  // Left cheek-framing curtain locks (closes viewer's left temple hairline gap)
+  addSkullStrand(hairSidePart, [[0.38, -0.64, 0.028], [0.265, -0.88, 0.032], [0.135, -0.96, 0.024], [0.06, -0.9, 0.018]], 0.082, 0.036);
+  addSkullStrand(hairSidePart, [[0.405, -0.34, 0.028], [0.315, -0.68, 0.034], [0.21, -0.88, 0.028]], 0.074, 0.03);
+  // Neat tapered nape waves
+  for (const az of [-2.3, -2.65, -2.95, 3.05, 2.72, 2.38]) {
+    addSkullStrand(
+      hairSidePart,
+      [
+        [0.365, az, 0.022],
+        [0.24, az - 0.06, 0.038],
+        [0.115, az - 0.1, 0.046],
+        [0.055, az - 0.08, 0.042]
+      ],
+      0.094,
+      0.04
+    );
+  }
+
+  // ── 4. CLASSIC SHORT (backward-compatible feathered textured layered cut) ──
+  const hairShort = new THREE.Group();
+  hairShort.name = 'hair_short';
+  addCrownLayers(hairShort, {
+    count: 18,
+    partX: -0.01,
+    partY: 0.448,
+    frontEndY: 0.305,
+    endY: 0.22,
+    backEndY: 0.13,
+    lift: 0.016,
+    offset: 0.02,
+    width: 0.124,
+    thickness: 0.044
+  });
+  // Crisp short layered fringe tufts
+  for (const [az0, az1, yEnd] of [
+    [-0.42, -0.46, 0.285],
+    [-0.2, -0.26, 0.292],
+    [0.0, -0.04, 0.296],
+    [0.2, 0.26, 0.29],
+    [0.42, 0.46, 0.284]
+  ]) {
+    addSkullStrand(hairShort, [[0.425, az0, 0.024], [0.362, (az0 + az1) * 0.5, 0.036], [yEnd, az1, 0.032]], 0.064, 0.028);
+  }
+  // Neat short temple tapers
+  for (const s of [-1, 1] as const) {
+    addSkullStrand(hairShort, [[0.36, s * 0.72, 0.02], [0.27, s * 0.88, 0.026], [0.165, s * 0.94, 0.02]], 0.058, 0.028);
+    addSkullStrand(hairShort, [[0.33, s * 1.18, 0.02], [0.23, s * 1.4, 0.026], [0.145, s * 1.56, 0.022]], 0.064, 0.028);
+  }
+  // Feathered close-cropped nape layers
+  for (const az of [-2.4, -2.75, 3.14, 2.75, 2.4]) {
+    addSkullStrand(hairShort, [[0.35, az, 0.02], [0.235, az, 0.032], [0.115, az, 0.03]], 0.088, 0.036);
+  }
+
+  // ── 5. LONG FLOWING (full parted crown, soft curtain bangs, tiered shoulder cascades) ──
+  const hairLong = new THREE.Group();
+  hairLong.name = 'hair_long';
+  addCrownLayers(hairLong, {
+    count: 18,
+    partX: 0,
+    partY: 0.45,
+    frontEndY: 0.298,
+    endY: 0.19,
+    backEndY: 0.095,
+    lift: 0.018,
+    offset: 0.022,
+    width: 0.132,
+    thickness: 0.048
+  });
+  const circletPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 28; i++) {
+    const az = (i / 28) * Math.PI * 2;
+    circletPts.push(skullSurfacePoint(0.332 + Math.cos(az) * 0.008, az, 0.048));
+  }
+  const circlet = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(circletPts, true), 32, 0.011, 8, true),
+    goldMat
+  );
+  const gemPt = skullSurfacePoint(0.34, 0, 0.06);
+  const circletGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.019, 0), crystalMat);
+  circletGem.position.copy(gemPt);
+  hairLong.add(circlet, circletGem);
+  // Soft center-parted cheek-framing curtain bangs
+  for (const s of [-1, 1] as const) {
+    addSkullStrand(hairLong, [[0.435, s * 0.06, 0.028], [0.355, s * 0.32, 0.042], [0.23, s * 0.68, 0.038], [0.06, s * 0.82, 0.026]], 0.076, 0.032);
+    addSkullStrand(hairLong, [[0.425, s * 0.24, 0.028], [0.32, s * 0.62, 0.038], [0.16, s * 0.9, 0.034], [-0.04, s * 0.96, 0.028]], 0.082, 0.034);
+    addSkullStrand(hairLong, [[0.38, s * 0.85, 0.026], [0.21, s * 1.18, 0.04], [0.0, s * 1.42, 0.046], [-0.14, s * 1.56, 0.048]], 0.088, 0.038);
+  }
+  // Multi-tiered flowing back cascades draping over cape/shoulders with gentle S-wave
+  for (const [az, lenY, backPush, w] of [
+    [-2.05, -0.15, 0.095, 0.105],
+    [-2.42, -0.2, 0.125, 0.115],
+    [-2.78, -0.23, 0.145, 0.12],
+    [3.14, -0.25, 0.152, 0.125],
+    [2.78, -0.23, 0.145, 0.12],
+    [2.42, -0.2, 0.125, 0.115],
+    [2.05, -0.15, 0.095, 0.105]
+  ]) {
+    const p0 = skullSurfacePoint(0.39, az, 0.024);
+    const p1 = skullSurfacePoint(0.22, az, 0.056);
+    const p2 = skullSurfacePoint(0.06, az, backPush * 0.8);
+    p2.y = 0.04;
+    const p3 = new THREE.Vector3(
+      Math.sin(az) * (0.14 + backPush * 0.48),
+      lenY * 0.6,
+      Math.cos(az) * (0.2 + backPush * 0.82)
+    );
+    const p4 = new THREE.Vector3(
+      Math.sin(az) * (0.16 + backPush * 0.52),
+      lenY,
+      Math.cos(az) * (0.19 + backPush * 0.9)
+    );
+    addStrand(hairLong, [p0, p1, p2, p3, p4], w, 0.044, { tubularSegs: 14, ridgeAmp: 0.14 });
+  }
+
+  // ── 6. HIGH PONYTAIL (brushed-up crown gathered into sculpted tie + flowing plume) ──
+  const hairPonytail = new THREE.Group();
+  hairPonytail.name = 'hair_ponytail';
+  const tieCenter = new THREE.Vector3(0, 0.345, -0.215);
+  addHairUnderLayer(hairPonytail, hairMat, { frontY: 0.305, templeY: 0.215, napeY: 0.12, offset: 0.012 });
+  // Brushed-up directional crown strands converging cleanly into the high hair tie
+  for (let i = 0; i < 18; i++) {
+    const az = (i / 18) * Math.PI * 2;
+    const startY = Math.cos(az) > 0.3 ? 0.302 : 0.145;
+    const p0 = skullSurfacePoint(startY, az, 0.02);
+    const p1 = skullSurfacePoint(Math.max(startY + 0.08, 0.388), az, 0.026);
+    const p2 = new THREE.Vector3(
+      Math.sin(az) * 0.045,
+      0.39 + Math.max(0, Math.cos(az)) * 0.048,
+      -0.115 + Math.cos(az) * 0.04
+    );
+    addStrand(hairPonytail, [p0, p1, p2, tieCenter.clone()], 0.118, 0.042, {
+      tubularSegs: 10,
+      radialSegs: 8,
+      rootScale: 0.94,
+      peakT: 0.35,
+      tipScale: 0.64
+    });
+  }
+  // Sculpted wrapped hair tie collar
+  const tailCuff = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.02, 10, 20), leatherMat);
+  tailCuff.position.copy(tieCenter);
+  tailCuff.rotation.x = 0.42;
+  const tailTrim = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.008, 8, 20), goldMat);
+  tailTrim.position.copy(tieCenter).add(new THREE.Vector3(0, 0.005, -0.006));
+  tailTrim.rotation.x = 0.42;
+  hairPonytail.add(tailCuff, tailTrim);
+  // Wispy brow & temple side bangs closing both temple corners cleanly
+  for (const s of [-1, 1] as const) {
+    addSkullStrand(hairPonytail, [[0.425, s * 0.06, 0.028], [0.352, s * 0.28, 0.042], [0.275, s * 0.48, 0.034]], 0.072, 0.03);
+    addSkullStrand(hairPonytail, [[0.405, s * 0.34, 0.026], [0.32, s * 0.62, 0.034], [0.22, s * 0.84, 0.028]], 0.074, 0.03);
+    addSkullStrand(hairPonytail, [[0.365, s * 0.66, 0.024], [0.255, s * 0.88, 0.032], [0.12, s * 0.96, 0.026], [0.045, s * 0.88, 0.018]], 0.068, 0.03);
+  }
+  // Multi-strand arched flowing ponytail plume fanning softly behind the neck
+  for (const [dx, dy, dz, w, th] of [
+    [0, 0.0, -0.18, 0.118, 0.056],
+    [-0.055, -0.02, -0.165, 0.084, 0.042],
+    [0.055, -0.02, -0.165, 0.084, 0.042],
+    [-0.095, -0.05, -0.14, 0.068, 0.034],
+    [0.095, -0.05, -0.14, 0.068, 0.034],
+    [-0.028, 0.035, -0.175, 0.072, 0.034],
+    [0.028, 0.035, -0.175, 0.072, 0.034]
+  ]) {
+    addStrand(
+      hairPonytail,
+      [
+        tieCenter.clone().add(new THREE.Vector3(dx * 0.2, 0.01, -0.01)),
+        tieCenter.clone().add(new THREE.Vector3(dx * 0.72, 0.055 + dy * 0.4, dz * 0.7)),
+        tieCenter.clone().add(new THREE.Vector3(dx * 1.15, -0.15 + dy, dz * 1.18)),
+        tieCenter.clone().add(new THREE.Vector3(dx * 1.38, -0.4 + dy, dz * 1.05))
+      ],
+      w,
+      th,
+      { tubularSegs: 14, ridgeAmp: 0.14, rootScale: 0.76, peakT: 0.28, tipScale: 0.06 }
+    );
+  }
+
+  // ── 7. TWIN BRAIDS (center-parted crown + wispy split bangs + 2 sculpted braided ropes) ──
+  const hairTwinBraids = new THREE.Group();
+  hairTwinBraids.name = 'hair_twin_braids';
+  addCrownLayers(hairTwinBraids, {
+    count: 18,
+    partX: 0,
+    partY: 0.45,
+    frontEndY: 0.298,
+    endY: 0.2,
+    backEndY: 0.115,
+    lift: 0.016,
+    offset: 0.022,
+    width: 0.132,
+    thickness: 0.046
+  });
+  // Soft split curtain bangs & temple framing strands closing brow corner gaps
+  for (const s of [-1, 1] as const) {
+    addSkullStrand(hairTwinBraids, [[0.432, s * 0.05, 0.028], [0.362, s * 0.24, 0.042], [0.278, s * 0.46, 0.036]], 0.078, 0.032);
+    addSkullStrand(hairTwinBraids, [[0.418, s * 0.22, 0.026], [0.335, s * 0.56, 0.038], [0.225, s * 0.84, 0.032]], 0.082, 0.032);
+    addSkullStrand(hairTwinBraids, [[0.388, s * 0.48, 0.024], [0.285, s * 0.78, 0.03], [0.195, s * 0.94, 0.024]], 0.07, 0.03);
+    // Twin continuous woven braided ropes draped forward over shoulders with cuff tassels
+    hairTwinBraids.add(createSculptedBraidGroup(s, hairMat, leatherMat, goldMat));
+  }
+  // Soft tapered back nape fill so rear looks complete
+  for (const az of [-2.4, -2.8, 3.14, 2.8, 2.4]) {
+    addSkullStrand(hairTwinBraids, [[0.34, az, 0.02], [0.22, az, 0.032], [0.11, az, 0.028]], 0.088, 0.036);
+  }
+
+  // ── 8. TOP KNOT (swept-up strands gathered into wrapped top-bun with wooden pin & tail tuft) ──
+  const hairTopKnot = new THREE.Group();
+  hairTopKnot.name = 'hair_top_knot';
+  const knotCenter = new THREE.Vector3(0, 0.478, -0.052);
+  addHairUnderLayer(hairTopKnot, hairMat, { frontY: 0.305, templeY: 0.215, napeY: 0.125, offset: 0.012 });
+  for (let i = 0; i < 18; i++) {
+    const az = (i / 18) * Math.PI * 2;
+    const startY = Math.cos(az) > 0.2 ? 0.3 : 0.145;
+    const p0 = skullSurfacePoint(startY, az, 0.02);
+    const p1 = skullSurfacePoint(Math.max(startY + 0.085, 0.39), az, 0.026);
+    const p2 = knotCenter.clone().add(new THREE.Vector3(Math.sin(az) * 0.048, -0.038, Math.cos(az) * 0.048));
+    addStrand(hairTopKnot, [p0, p1, p2], 0.118, 0.042, {
+      tubularSegs: 10,
+      radialSegs: 8,
+      rootScale: 0.94,
+      peakT: 0.36,
+      tipScale: 0.66
+    });
+  }
+  // Leather cord wrap around base of knot
+  const knotCord = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.016, 10, 20), leatherMat);
+  knotCord.position.copy(knotCenter).add(new THREE.Vector3(0, -0.032, 0));
+  knotCord.rotation.x = Math.PI / 2 - 0.18;
+  hairTopKnot.add(knotCord);
+  // Sculpted coiled bun built from 5 twisted loop ribbons (no bare ball!)
+  for (let i = 0; i < 5; i++) {
+    const a0 = (i / 5) * Math.PI * 2;
+    const a1 = a0 + Math.PI * 0.85;
+    addStrand(
+      hairTopKnot,
+      [
+        knotCenter.clone().add(new THREE.Vector3(Math.cos(a0) * 0.062, -0.02, Math.sin(a0) * 0.062)),
+        knotCenter.clone().add(new THREE.Vector3(Math.cos(a0 + 0.5) * 0.072, 0.045, Math.sin(a0 + 0.5) * 0.072)),
+        knotCenter.clone().add(new THREE.Vector3(Math.cos(a1) * 0.045, 0.068, Math.sin(a1) * 0.045))
+      ],
+      0.062,
+      0.04,
+      { tubularSegs: 8, radialSegs: 8, twist: 0.8, rootScale: 0.85, tipScale: 0.42 }
+    );
+  }
+  // Carved tapered wooden hairpin piercing cleanly through the knot
+  const hairpin = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.013, 0.24, 8), leatherMat);
+  hairpin.position.copy(knotCenter).add(new THREE.Vector3(0.01, 0.01, 0.0));
+  hairpin.rotation.z = Math.PI / 2 + 0.22;
+  hairpin.rotation.y = 0.28;
+  const pinCap = new THREE.Mesh(new THREE.OctahedronGeometry(0.017, 0), goldMat);
+  pinCap.position.copy(knotCenter).add(new THREE.Vector3(-0.105, 0.036, 0.03));
+  hairTopKnot.add(hairpin, pinCap);
+  // Short dynamic spiky tail tuft behind knot
+  for (const [dx, dy, dz] of [
+    [0, 0.02, -0.14],
+    [-0.045, -0.015, -0.125],
+    [0.045, -0.015, -0.125],
+    [0, -0.055, -0.12]
+  ]) {
+    addStrand(
+      hairTopKnot,
+      [
+        knotCenter.clone().add(new THREE.Vector3(dx * 0.3, -0.01, -0.04)),
+        knotCenter.clone().add(new THREE.Vector3(dx * 0.9, dy, dz * 0.72)),
+        knotCenter.clone().add(new THREE.Vector3(dx * 1.25, dy - 0.055, dz))
+      ],
+      0.056,
+      0.032,
+      { ridgeAmp: 0.14, tipScale: 0.06 }
+    );
+  }
+  // Fuller wispy flanking temple locks & soft brow framing wisps (prevents receding hairline)
+  for (const s of [-1, 1] as const) {
+    addSkullStrand(hairTopKnot, [[0.41, s * 0.38, 0.026], [0.295, s * 0.68, 0.034], [0.165, s * 0.86, 0.028], [0.065, s * 0.84, 0.018]], 0.068, 0.028);
+    addSkullStrand(hairTopKnot, [[0.425, s * 0.08, 0.03], [0.355, s * 0.25, 0.042], [0.285, s * 0.42, 0.036]], 0.066, 0.028);
+    addSkullStrand(hairTopKnot, [[0.42, s * 0.02, 0.03], [0.36, s * 0.08, 0.042], [0.298, s * 0.12, 0.036]], 0.056, 0.024);
+  }
+
+  // ── 9. WAVY CURLS (lush voluminous spiral / S-wave curl locks & coiled curl bangs) ──
+  const hairWavyCurls = new THREE.Group();
+  hairWavyCurls.name = 'hair_wavy_curls';
+  addCrownLayers(hairWavyCurls, {
+    count: 18,
+    partX: -0.012,
+    partY: 0.456,
+    frontEndY: 0.302,
+    endY: 0.205,
+    backEndY: 0.115,
+    lift: 0.028,
+    offset: 0.028,
+    width: 0.134,
+    thickness: 0.052
+  });
+  // Soft coiled curl bangs framing forehead
+  for (const [az0, sway, yEnd] of [
+    [-0.48, -0.1, 0.255],
+    [-0.24, 0.09, 0.272],
+    [-0.02, -0.08, 0.282],
+    [0.2, 0.09, 0.27],
+    [0.44, -0.1, 0.256]
+  ]) {
+    addSkullStrand(
+      hairWavyCurls,
+      [
+        [0.435, az0, 0.03],
+        [0.378, az0 + sway, 0.052],
+        [0.322, az0 - sway * 0.8, 0.046],
+        [yEnd, az0 + sway * 0.6, 0.038]
+      ],
+      0.068,
+      0.04,
+      { tubularSegs: 12, twist: 1.6, ridgeAmp: 0.14 }
+    );
+  }
+  // Lush cascading ring of spiral S-wave curl locks around temples, sides, and nape
+  const curlAzimuths = [-0.78, -1.08, -1.42, -1.82, -2.22, -2.62, -2.98, 2.9, 2.52, 2.14, 1.78, 1.4, 1.06, 0.78];
+  for (let i = 0; i < curlAzimuths.length; i++) {
+    const az = curlAzimuths[i];
+    const dir = i % 2 === 0 ? 1 : -1;
+    const isBack = Math.abs(az) > 1.8;
+    const dropY = isBack ? 0.015 : 0.065;
+    const wave = isBack ? 0.12 : 0.09;
+    addSkullStrand(
+      hairWavyCurls,
+      [
+        [0.39, az, 0.028],
+        [0.295, az + dir * wave, 0.056],
+        [0.2, az - dir * wave * 0.9, 0.046],
+        [0.105, az + dir * wave * 1.1, isBack ? 0.072 : 0.052],
+        [dropY, az - dir * wave * 0.6, isBack ? 0.06 : 0.038]
+      ],
+      0.08,
+      0.048,
+      { tubularSegs: 14, radialSegs: 10, twist: dir * 2.2, ridgeAmp: 0.14, rootScale: 0.8, peakT: 0.3, tipScale: 0.14 }
+    );
+  }
+
+  return {
+    swept: hairSwept,
+    shaggy: hairShaggy,
+    side_part: hairSidePart,
+    short: hairShort,
+    long: hairLong,
+    ponytail: hairPonytail,
+    twin_braids: hairTwinBraids,
+    top_knot: hairTopKnot,
+    wavy_curls: hairWavyCurls
+  };
+}
+
+/**
+ * Builds a matte painterly starter Knight Helm sibling inside helmGroup
+ * (outside the empty headSocket so equipped helmets replace it cleanly).
+ */
+export function buildStarterKnightHelm(
+  steelMat: THREE.Material,
+  goldMat: THREE.Material
+): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'knightHelmCosmetic';
+  const helmPts = [
+    new THREE.Vector2(0.194, 0.215),
+    new THREE.Vector2(0.222, 0.275),
+    new THREE.Vector2(0.22, 0.355),
+    new THREE.Vector2(0.184, 0.425),
+    new THREE.Vector2(0.104, 0.47),
+    new THREE.Vector2(0.0, 0.486)
+  ];
+  const dome = new THREE.Mesh(new THREE.LatheGeometry(helmPts, 24), steelMat);
+  dome.position.set(0, 0.015, -0.01);
+  dome.scale.set(0.99, 1.0, 1.04);
+
+  const browBand = new THREE.Mesh(new THREE.TorusGeometry(0.208, 0.019, 10, 26), goldMat);
+  browBand.rotation.x = Math.PI / 2 - 0.06;
+  browBand.position.set(0, 0.275, -0.002);
+  browBand.scale.set(1.0, 1.04, 1.0);
+
+  const nasal = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.088, 6, 10), goldMat);
+  nasal.position.set(0, 0.226, 0.214);
+
+  const crestCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.402, 0.165),
+    new THREE.Vector3(0, 0.506, 0.0),
+    new THREE.Vector3(0, 0.415, -0.215)
+  ]);
+  const crest = new THREE.Mesh(new THREE.TubeGeometry(crestCurve, 16, 0.022, 8, false), goldMat);
+
+  g.add(dome, browBand, nasal, crest);
+  for (const s of [-1, 1] as const) {
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.088, 12, 10), steelMat);
+    cheek.scale.set(0.42, 1.04, 0.88);
+    cheek.position.set(s * 0.186, 0.17, 0.02);
+    cheek.rotation.z = s * 0.14;
+    const cheekRim = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.009, 6, 16), goldMat);
+    cheekRim.rotation.y = Math.PI / 2;
+    cheekRim.position.set(s * 0.205, 0.17, 0.02);
+    cheekRim.scale.set(0.86, 1.02, 1);
+    g.add(cheek, cheekRim);
+  }
+  return g;
+}
+
 export function addSculptedFaceFeatures(
   headPivot: THREE.Group,
   skinMat: THREE.Material,
@@ -294,15 +1362,15 @@ export function addSculptedFaceFeatures(
   browHex: string,
   pointedEars: boolean
 ): { browMat: THREE.MeshStandardMaterial; chinMesh: THREE.Mesh; eyeLids: THREE.Mesh[] } {
-  const scleraMat = new THREE.MeshStandardMaterial({ color: '#f6f8fc', roughness: 0.2 });
-  const irisOuterMat = new THREE.MeshStandardMaterial({ color: irisHex, roughness: 0.18 });
+  const scleraMat = new THREE.MeshStandardMaterial({ color: '#f6f8fc', roughness: 0.42 });
+  const irisOuterMat = new THREE.MeshStandardMaterial({ color: irisHex, roughness: 0.36 });
   const innerCol = new THREE.Color(irisHex).offsetHSL(0.02, 0.08, 0.22);
   const irisInnerMat = new THREE.MeshBasicMaterial({ color: innerCol });
   const pupilMat = new THREE.MeshBasicMaterial({ color: '#0c0d14' });
   const catchMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-  const lidMat = actorMat({ color: '#1b1416', roughness: 0.7 }, 0.18, 0.3, 0.08);
-  const browMat = actorMat({ color: browHex, roughness: 0.76 }, 0.32, 0.34, 0.12);
-  const lipMat = actorMat({ color: '#cc9786', roughness: 0.66 }, 0.22, 0.28, 0.12);
+  const lidMat = actorMat({ color: '#1b1416', roughness: 0.84 }, 0.16, 0.28, 0.04);
+  const browMat = actorMat({ color: browHex, roughness: 0.86 }, 0.22, 0.3, 0.04);
+  const lipMat = actorMat({ color: '#cc9786', roughness: 0.82 }, 0.18, 0.26, 0.04);
 
   const eyeLids: THREE.Mesh[] = [];
 
@@ -600,11 +1668,21 @@ function resolveMetalTierColor(itemId: string, fallback = '#c4ccd4'): string {
 
 function makeEquipMat(
   params: THREE.MeshStandardMaterialParameters,
-  rimStrength = 0.56,
-  rimPower = 0.36,
-  wrap = 0.16
+  rimStrength = 0.32,
+  shadowStrength = 0.34,
+  celSpecular = 0.08
 ): THREE.MeshStandardMaterial {
-  const mat = actorMat(params, rimStrength, rimPower, wrap);
+  const softened: THREE.MeshStandardMaterialParameters = {
+    ...params,
+    roughness: Math.max(params.roughness ?? 0.82, 0.78),
+    ...(params.metalness !== undefined ? { metalness: Math.min(params.metalness, 0.4) } : {})
+  };
+  const mat = actorMat(
+    softened,
+    Math.min(rimStrength, 0.34),
+    shadowStrength,
+    Math.min(celSpecular, 0.1)
+  );
   mat.userData.ownedByEquip = true;
   return mat;
 }
@@ -1433,36 +2511,39 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const fab = fabricMaps(textures);
   const timber = woodMaps(textures, 'timber');
 
-  const darkSteelMat = actorMat({ color: '#535c6b', metalness: 0.76, roughness: 0.32 }, 0.5, 0.38);
-  const goldMat = actorMat({ color: '#e8bc52', metalness: 0.8, roughness: 0.25 }, 0.64, 0.3);
+  const darkSteelMat = actorMat({ color: '#535c6b', metalness: 0.36, roughness: 0.8 }, 0.3, 0.34, 0.09);
+  const goldMat = actorMat({ color: '#e8bc52', metalness: 0.38, roughness: 0.78 }, 0.32, 0.3, 0.1);
   const tunicMat = actorMat(
     {
       color: DEFAULT_CHARACTER_APPEARANCE.tunicColor,
-      roughness: 0.78,
+      roughness: 0.89,
       side: THREE.DoubleSide,
       ...fab
     },
-    0.58,
-    0.4
+    0.28,
+    0.34,
+    0.03
   );
-  const leatherMat = actorMat({ color: '#573620', roughness: 0.8, ...timber }, 0.45, 0.42);
+  const leatherMat = actorMat({ color: '#573620', roughness: 0.85, ...timber }, 0.26, 0.34, 0.05);
   const capeMat = actorMat(
     {
       color: DEFAULT_CHARACTER_APPEARANCE.capeColor,
-      roughness: 0.84,
+      roughness: 0.91,
       side: THREE.DoubleSide,
       ...fab
     },
-    0.6,
-    0.42
+    0.28,
+    0.34,
+    0.03
   );
   const skinMat = actorMat(
-    { color: DEFAULT_CHARACTER_APPEARANCE.skinColor, roughness: 0.62 },
-    0.52,
-    0.34
+    { color: DEFAULT_CHARACTER_APPEARANCE.skinColor, roughness: 0.8 },
+    0.26,
+    0.3,
+    0.03
   );
-  const hairMat = actorMat({ color: DEFAULT_CHARACTER_APPEARANCE.hairColor, roughness: 0.72 }, 0.5, 0.38, 0.22);
-  const bootMat = actorMat({ color: '#3b2416', roughness: 0.76, ...timber }, 0.42, 0.42);
+  const hairMat = actorMat({ color: DEFAULT_CHARACTER_APPEARANCE.hairColor, roughness: 0.84 }, 0.28, 0.32, 0.06);
+  const bootMat = actorMat({ color: '#3b2416', roughness: 0.84, ...timber }, 0.24, 0.34, 0.04);
   const crystalMat = new THREE.MeshStandardMaterial({
     color: '#67e8f9',
     emissive: '#06b6d4',
@@ -1606,17 +2687,24 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   headPivot.add(neck, headMesh);
   const { browMat, chinMesh, eyeLids } = addSculptedFaceFeatures(headPivot, skinMat, '#10b981', '#4d321c', true);
 
-  // Tucked temple locks hidden whenever a helmet is equipped
+  // Tucked temple locks framing cheekbones cleanly when wearing Ranger Hood
   const templeLocksGroup = new THREE.Group();
   templeLocksGroup.name = 'templeLocksGroup';
   for (const side of [-1, 1] as const) {
-    const lockCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.105, 0.34, 0.115),
-      new THREE.Vector3(side * 0.124, 0.24, 0.095),
-      new THREE.Vector3(side * 0.12, 0.13, 0.068),
-      new THREE.Vector3(side * 0.108, 0.04, 0.055)
-    ]);
-    templeLocksGroup.add(new THREE.Mesh(createTaperedHairLockGeo(lockCurve, 0.048, 0.032, 10), hairMat));
+    templeLocksGroup.add(
+      new THREE.Mesh(
+        createSculptedHairStrandGeo(
+          [
+            skullSurfacePoint(0.35, side * 0.74, 0.02),
+            skullSurfacePoint(0.24, side * 0.9, 0.026),
+            skullSurfacePoint(0.13, side * 0.96, 0.02),
+            skullSurfacePoint(0.055, side * 0.92, 0.014)
+          ],
+          { width: 0.054, thickness: 0.032, tubularSegs: 10, radialSegs: 8 }
+        ),
+        hairMat
+      )
+    );
   }
   headPivot.add(templeLocksGroup);
 
@@ -1625,10 +2713,10 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   const hoodLiningMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(DEFAULT_CHARACTER_APPEARANCE.tunicColor).multiplyScalar(0.75),
     emissive: new THREE.Color(DEFAULT_CHARACTER_APPEARANCE.tunicColor).multiplyScalar(0.3),
-    roughness: 0.9,
+    roughness: 0.92,
     side: THREE.BackSide
   });
-  applyTwilightShader(hoodLiningMat, { rimStrength: 0.36, shadowStrength: 0.48, celSpecular: 0.08 });
+  applyTwilightShader(hoodLiningMat, { rimStrength: 0.24, shadowStrength: 0.42, celSpecular: 0.03 });
   const hoodPts = [
     new THREE.Vector2(0.18, 0.06),
     new THREE.Vector2(0.218, 0.16),
@@ -1646,18 +2734,25 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   hoodLiner.scale.set(0.93, 0.985, 1.04);
   hoodLiner.position.set(0, 0.03, -0.012);
 
-  for (const [fx0, fy0, fz0, fx1, fy1, fz1] of [
-    [-0.1, 0.365, 0.115, -0.115, 0.285, 0.15],
-    [-0.03, 0.375, 0.125, -0.045, 0.305, 0.162],
-    [0.045, 0.375, 0.122, 0.075, 0.3, 0.158],
-    [0.1, 0.365, 0.115, 0.115, 0.285, 0.148]
+  for (const [az0, az1, yEnd] of [
+    [-0.44, -0.5, 0.285],
+    [-0.18, -0.24, 0.295],
+    [0.14, 0.22, 0.292],
+    [0.42, 0.48, 0.284]
   ]) {
-    const fc = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(fx0, fy0, fz0),
-      new THREE.Vector3((fx0 + fx1) * 0.5, (fy0 + fy1) * 0.5 + 0.015, (fz0 + fz1) * 0.5 + 0.012),
-      new THREE.Vector3(fx1, fy1, fz1)
-    ]);
-    hoodGroup.add(new THREE.Mesh(new THREE.TubeGeometry(fc, 8, 0.028, 8, false), hairMat));
+    hoodGroup.add(
+      new THREE.Mesh(
+        createSculptedHairStrandGeo(
+          [
+            skullSurfacePoint(0.385, az0, 0.018),
+            skullSurfacePoint(0.34, (az0 + az1) * 0.5, 0.03),
+            skullSurfacePoint(yEnd, az1, 0.024)
+          ],
+          { width: 0.056, thickness: 0.028, tubularSegs: 8, radialSegs: 8 }
+        ),
+        hairMat
+      )
+    );
   }
 
   const cowl = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.048, 12, 22), tunicMat);
@@ -1688,107 +2783,26 @@ export function createArticulatedPlayer(textures: ProceduralTextureLibrary): Art
   hoodGroup.add(hoodShell, hoodLiner, cowl, hoodTail, hoodTip, hoodTrim);
   headPivot.add(hoodGroup);
 
-  // Switchable Headgear 2: Empty helmGroup hosting dynamic headSocket (no baked bascinet)
+  // Switchable Headgear 2: helmGroup hosting empty headSocket + cosmetic Knight Helm sibling
   const helmGroup = new THREE.Group();
   helmGroup.name = 'helmGroup';
   const headSocket = new THREE.Group();
   headSocket.name = 'headSocket';
-  helmGroup.add(headSocket);
+  const knightHelmCosmetic = buildStarterKnightHelm(darkSteelMat, goldMat);
+  knightHelmCosmetic.visible = false;
+  helmGroup.add(headSocket, knightHelmCosmetic);
   helmGroup.visible = false;
   headPivot.add(helmGroup);
 
-  // Switchable Headgear 3: 4 Distinct Sculpted Lenticular Blade Hairstyles
+  // Switchable Headgear 3: 9 Sculpted Multi-Layered 3D Hairstyles
   const hairGroup = new THREE.Group();
-  const addLocks = (
-    parent: THREE.Group,
-    specs: Array<{ pts: Array<[number, number, number]>; w: number; t: number }>
-  ): void => {
-    for (const s of specs) {
-      const c = new THREE.CatmullRomCurve3(s.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-      parent.add(new THREE.Mesh(createTaperedHairLockGeo(c, s.w, s.t, 12), hairMat));
-    }
-  };
-
-  const makeCrownDome = (thetaLen = Math.PI * 0.46, yPos = 0.278): THREE.Mesh => {
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.206, 20, 14, 0, Math.PI * 2, 0, thetaLen),
-      hairMat
-    );
-    dome.position.set(0, yPos, -0.022);
-    dome.scale.set(0.98, 1.0, 1.08);
-    return dome;
-  };
-
-  const hairSwept = new THREE.Group();
-  hairSwept.add(makeCrownDome(Math.PI * 0.46, 0.28));
-  const sweptBand = new THREE.Mesh(new THREE.TorusGeometry(0.194, 0.013, 10, 24), goldMat);
-  sweptBand.rotation.x = Math.PI / 2 - 0.12;
-  sweptBand.position.set(0, 0.33, -0.004);
-  hairSwept.add(sweptBand);
-  addLocks(hairSwept, [
-    { pts: [[-0.02, 0.42, 0.09], [-0.075, 0.36, 0.168], [-0.12, 0.28, 0.185]], w: 0.088, t: 0.036 },
-    { pts: [[0.01, 0.425, 0.09], [0.068, 0.365, 0.17], [0.118, 0.282, 0.182]], w: 0.088, t: 0.036 },
-    { pts: [[-0.12, 0.38, 0.08], [-0.168, 0.28, 0.132], [-0.145, 0.13, 0.112]], w: 0.072, t: 0.032 },
-    { pts: [[0.12, 0.38, 0.08], [0.168, 0.28, 0.132], [0.145, 0.13, 0.112]], w: 0.072, t: 0.032 },
-    { pts: [[-0.12, 0.39, -0.08], [-0.155, 0.24, -0.19], [-0.12, 0.06, -0.22]], w: 0.095, t: 0.042 },
-    { pts: [[0, 0.41, -0.09], [0, 0.24, -0.21], [0, 0.04, -0.245]], w: 0.11, t: 0.046 },
-    { pts: [[0.12, 0.39, -0.08], [0.155, 0.24, -0.19], [0.12, 0.06, -0.22]], w: 0.095, t: 0.042 }
-  ]);
-
-  const hairShort = new THREE.Group();
-  hairShort.add(makeCrownDome(Math.PI * 0.44, 0.284));
-  addLocks(hairShort, [
-    { pts: [[-0.08, 0.425, 0.05], [-0.09, 0.395, 0.145], [-0.06, 0.325, 0.186]], w: 0.08, t: 0.038 },
-    { pts: [[0, 0.435, 0.055], [0.01, 0.405, 0.15], [0.025, 0.33, 0.188]], w: 0.084, t: 0.038 },
-    { pts: [[0.08, 0.425, 0.05], [0.095, 0.39, 0.14], [0.095, 0.315, 0.178]], w: 0.078, t: 0.036 },
-    { pts: [[-0.05, 0.425, -0.02], [-0.02, 0.47, -0.1], [0, 0.415, -0.185]], w: 0.095, t: 0.044 },
-    { pts: [[0.05, 0.425, -0.02], [0.09, 0.455, -0.09], [0.09, 0.39, -0.175]], w: 0.088, t: 0.042 },
-    { pts: [[-0.145, 0.34, 0.04], [-0.165, 0.25, 0.075], [-0.15, 0.17, 0.06]], w: 0.048, t: 0.026 },
-    { pts: [[0.145, 0.34, 0.04], [0.165, 0.25, 0.075], [0.15, 0.17, 0.06]], w: 0.048, t: 0.026 },
-    { pts: [[-0.09, 0.34, -0.12], [-0.1, 0.22, -0.185], [-0.08, 0.14, -0.175]], w: 0.086, t: 0.038 },
-    { pts: [[0.09, 0.34, -0.12], [0.1, 0.22, -0.185], [0.08, 0.14, -0.175]], w: 0.086, t: 0.038 }
-  ]);
-
-  const hairLong = new THREE.Group();
-  hairLong.add(makeCrownDome(Math.PI * 0.48, 0.278));
-  const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.197, 0.015, 10, 26), goldMat);
-  circlet.rotation.x = Math.PI / 2 - 0.1;
-  circlet.position.set(0, 0.332, -0.002);
-  const circletGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.02, 0), crystalMat);
-  circletGem.position.set(0, 0.342, 0.196);
-  hairLong.add(circlet, circletGem);
-  addLocks(hairLong, [
-    { pts: [[-0.01, 0.42, 0.09], [-0.09, 0.35, 0.16], [-0.165, 0.22, 0.14], [-0.165, 0.02, 0.1]], w: 0.082, t: 0.034 },
-    { pts: [[0.01, 0.42, 0.09], [0.09, 0.35, 0.16], [0.165, 0.22, 0.14], [0.165, 0.02, 0.1]], w: 0.082, t: 0.034 },
-    { pts: [[-0.14, 0.36, -0.06], [-0.185, 0.18, -0.17], [-0.19, -0.06, -0.21]], w: 0.11, t: 0.044 },
-    { pts: [[-0.06, 0.38, -0.11], [-0.08, 0.16, -0.215], [-0.075, -0.1, -0.255]], w: 0.12, t: 0.046 },
-    { pts: [[0.06, 0.38, -0.11], [0.08, 0.16, -0.215], [0.075, -0.1, -0.255]], w: 0.12, t: 0.046 },
-    { pts: [[0.14, 0.36, -0.06], [0.185, 0.18, -0.17], [0.19, -0.06, -0.21]], w: 0.11, t: 0.044 }
-  ]);
-
-  const hairPonytail = new THREE.Group();
-  hairPonytail.add(makeCrownDome(Math.PI * 0.46, 0.28));
-  const tailCuff = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.018, 10, 18), goldMat);
-  tailCuff.position.set(0, 0.295, -0.22);
-  tailCuff.rotation.x = 0.25;
-  hairPonytail.add(tailCuff);
-  addLocks(hairPonytail, [
-    { pts: [[-0.08, 0.39, 0.11], [-0.06, 0.43, -0.02], [-0.02, 0.31, -0.21]], w: 0.08, t: 0.034 },
-    { pts: [[0.08, 0.39, 0.11], [0.06, 0.43, -0.02], [0.02, 0.31, -0.21]], w: 0.08, t: 0.034 },
-    { pts: [[-0.12, 0.37, 0.09], [-0.158, 0.26, 0.132], [-0.135, 0.14, 0.1]], w: 0.056, t: 0.026 },
-    { pts: [[0.12, 0.37, 0.09], [0.158, 0.26, 0.132], [0.135, 0.14, 0.1]], w: 0.056, t: 0.026 },
-    { pts: [[0, 0.3, -0.22], [0, 0.28, -0.34], [0, 0.12, -0.4], [0, -0.08, -0.38]], w: 0.125, t: 0.058 },
-    { pts: [[-0.025, 0.29, -0.22], [-0.08, 0.22, -0.33], [-0.1, 0.04, -0.36]], w: 0.082, t: 0.038 },
-    { pts: [[0.025, 0.29, -0.22], [0.08, 0.22, -0.33], [0.1, 0.04, -0.36]], w: 0.082, t: 0.038 }
-  ]);
-
-  const hairStyles: Record<HairStyle, THREE.Group> = {
-    swept: hairSwept,
-    short: hairShort,
-    long: hairLong,
-    ponytail: hairPonytail
-  };
-  hairGroup.add(hairSwept, hairShort, hairLong, hairPonytail);
+  const hairStyles: Record<HairStyle, THREE.Group> = buildSculptedHairStyles(
+    hairMat,
+    goldMat,
+    leatherMat,
+    crystalMat
+  );
+  hairGroup.add(...Object.values(hairStyles));
   headPivot.add(hairGroup);
   torsoPivot.add(headPivot);
 
@@ -1927,16 +2941,19 @@ export function applyPlayerAppearance(
 ): void {
   rig.preferredHeadgear = appearance.headgear;
   const hasEquippedHead = rig.headSocket.children.length > 0;
+  const cosmeticHelm = rig.helmGroup.getObjectByName('knightHelmCosmetic');
   if (hasEquippedHead) {
     rig.hoodGroup.visible = false;
     rig.hairGroup.visible = false;
     rig.templeLocksGroup.visible = false;
     rig.helmGroup.visible = true;
+    if (cosmeticHelm) cosmeticHelm.visible = false;
   } else {
     rig.hoodGroup.visible = appearance.headgear === 'hood';
     rig.helmGroup.visible = appearance.headgear === 'helm';
     rig.hairGroup.visible = appearance.headgear === 'hair';
-    rig.templeLocksGroup.visible = appearance.headgear !== 'helm';
+    rig.templeLocksGroup.visible = appearance.headgear === 'hood';
+    if (cosmeticHelm) cosmeticHelm.visible = appearance.headgear === 'helm';
   }
   (Object.keys(rig.hairStyles) as HairStyle[]).forEach((style) => {
     rig.hairStyles[style].visible = appearance.hairStyle === style;
@@ -2029,22 +3046,25 @@ export function syncPlayerEquipmentMeshes(
     }
   }
 
-  // 3) Head (headSocket inside helmGroup) — hides hair & hood when equipped
+  // 3) Head (headSocket inside helmGroup) — hides hair, hood & cosmetic helm when equipped
   const headSig = headId ?? '';
   if (sigs.head !== headSig) {
     sigs.head = headSig;
     disposeGroupChildren(rig.headSocket);
+    const cosmeticHelm = rig.helmGroup.getObjectByName('knightHelmCosmetic');
     if (headId) {
       rig.headSocket.add(buildHeadArmorGroup(headId));
       rig.helmGroup.visible = true;
       rig.hoodGroup.visible = false;
       rig.hairGroup.visible = false;
       rig.templeLocksGroup.visible = false;
+      if (cosmeticHelm) cosmeticHelm.visible = false;
     } else {
-      rig.helmGroup.visible = false;
+      rig.helmGroup.visible = rig.preferredHeadgear === 'helm';
       rig.hoodGroup.visible = rig.preferredHeadgear === 'hood';
       rig.hairGroup.visible = rig.preferredHeadgear === 'hair';
-      rig.templeLocksGroup.visible = true;
+      rig.templeLocksGroup.visible = rig.preferredHeadgear === 'hood';
+      if (cosmeticHelm) cosmeticHelm.visible = rig.preferredHeadgear === 'helm';
     }
   }
 

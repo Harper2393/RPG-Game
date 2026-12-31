@@ -71,9 +71,14 @@ const VALID_QUEST_STATUS: ReadonlySet<string> = new Set<QuestStatus>([
 const VALID_HEADGEAR: ReadonlySet<string> = new Set<HeadgearStyle>(['hood', 'helm', 'hair']);
 const VALID_HAIR_STYLES: ReadonlySet<string> = new Set<HairStyle>([
   'swept',
+  'shaggy',
+  'side_part',
   'short',
   'long',
-  'ponytail'
+  'ponytail',
+  'twin_braids',
+  'top_knot',
+  'wavy_curls'
 ]);
 const VALID_GENDERS: ReadonlySet<string> = new Set<Gender>(['male', 'female']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
