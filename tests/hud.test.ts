@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/engine/game';
-import { addItem, countItem, findItemSlot } from '../src/engine/items';
+import { addItem, countItem, createEmptyInventory, findItemSlot } from '../src/engine/items';
 import { createMemoryStorage } from '../src/engine/persistence';
 import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/orientation';
 import { HudController } from '../src/ui/HudController';
 
 describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation', () => {
-  it('omits bottom activity strips and renders collapsible right-edge OSRS drawer with 7 tabs', () => {
+  it('omits bottom activity strips and renders collapsible right-edge OSRS drawer with 8 tabs', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = createMemoryStorage();
@@ -63,7 +63,83 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     // Settings tab with Create / Customize Character button
     (root.querySelector('button[data-tab="settings"]') as HTMLButtonElement).click();
     expect(root.querySelector('button[data-role="settings-customize-btn"]')).not.toBeNull();
-    expect(root.querySelectorAll('.rail-tab-btn').length).toBe(7);
+    expect(root.querySelectorAll('.rail-tab-btn').length).toBe(8);
+
+    // Magic/Spellbook tab: 3 teleport spells + 3 charter routes render.
+    (root.querySelector('button[data-tab="magic"]') as HTMLButtonElement).click();
+    expect(root.querySelectorAll('[data-spell]').length).toBe(3);
+    expect(root.querySelectorAll('[data-route]').length).toBe(3);
+    expect(root.querySelector('[data-spell="dawnport_teleport"]')).not.toBeNull();
+    expect(root.querySelector('[data-route="oakhaven_dawnport_charter"]')).not.toBeNull();
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('casts a spellbook teleport from the Magic tab and spends runes', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    engine.state.inventory = createEmptyInventory();
+    // Grant Magic level 10 (meets the Oakhaven teleport requirement) and the runes.
+    engine.state.skills.magic = { level: 10, xp: 1154 };
+    addItem(engine.state.inventory, 'law_rune', 1);
+    addItem(engine.state.inventory, 'air_rune', 3);
+    addItem(engine.state.inventory, 'fire_rune', 1);
+    engine.state.playerX = 12;
+    engine.state.playerZ = -7;
+    engine.state.location = "King's Road";
+
+    const hud = new HudController({ root, engine, storage });
+    (root.querySelector('button[data-tab="magic"]') as HTMLButtonElement).click();
+
+    const castBtn = root.querySelector('button[data-action="cast-teleport"]') as HTMLButtonElement | null;
+    expect(castBtn).not.toBeNull();
+    // Oakhaven teleport is the first spell and is castable at level 10.
+    const oakhavenCast = root.querySelector('[data-spell="oakhaven_teleport"] button') as HTMLButtonElement | null;
+    expect(oakhavenCast).not.toBeNull();
+    oakhavenCast!.click();
+
+    expect(engine.state.playerX).toBe(0);
+    expect(engine.state.playerZ).toBe(4.4);
+    expect(engine.state.location).toBe('Oakhaven Keep');
+    expect(countItem(engine.state.inventory, 'law_rune')).toBe(0);
+    expect(countItem(engine.state.inventory, 'air_rune')).toBe(0);
+    expect(countItem(engine.state.inventory, 'fire_rune')).toBe(0);
+    expect(engine.state.skills.magic.xp).toBeGreaterThanOrEqual(1154 + 15);
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('boards a charter from the Magic tab and spends the fare', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const storage = createMemoryStorage();
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    engine.state.inventory = createEmptyInventory();
+    engine.state.skills.magic = { level: 20, xp: 0 };
+    addItem(engine.state.inventory, 'coins', 50);
+    engine.state.playerX = 0;
+    engine.state.playerZ = 4.4;
+    engine.state.location = 'Oakhaven Keep';
+
+    const hud = new HudController({ root, engine, storage });
+    (root.querySelector('button[data-tab="magic"]') as HTMLButtonElement).click();
+
+    // Board the 50 gp Oakhaven <-> Dawnport charter (Oakhaven -> Dawnport).
+    const shipBtn = root.querySelector('[data-route="oakhaven_dawnport_charter"] button') as HTMLButtonElement | null;
+    expect(shipBtn).not.toBeNull();
+    expect(shipBtn!.disabled).toBe(false);
+    shipBtn!.click();
+
+    expect(engine.state.playerX).toBe(102);
+    expect(engine.state.playerZ).toBe(6);
+    expect(engine.state.location).toBe('Dawnport Harbor');
+    expect(countItem(engine.state.inventory, 'coins')).toBe(0);
 
     hud.dispose();
     root.remove();

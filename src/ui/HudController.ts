@@ -62,9 +62,19 @@ import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp
 import { getEmptyEquipSlotIconSvg, getItemIconSvg } from './itemIcons';
 import { isPortraitViewport } from '../platform/orientation';
 import { getSkillIconSvg } from './skillIcons';
+import {
+  SPELLBOOK_TELEPORTS,
+  CHARTER_ROUTES,
+  RUNE_DISPLAY_NAMES,
+  attemptSpellbookTeleport,
+  attemptCharterTravel,
+  canAffordSpellbookTeleport,
+  canAffordCharterTravel
+} from '../world/travelNetwork';
 
 export type RightPanelTab =
   | 'combat'
+  | 'magic'
   | 'prayer'
   | 'inventory'
   | 'skills'
@@ -221,8 +231,16 @@ const ICON_SETTINGS =
   '<path d="M12 2.5v2.4M12 19.1v2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2.5 12h2.4M19.1 12h2.4M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7" />' +
   '</svg>';
 
+const ICON_MAGIC =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<circle cx="12" cy="12" r="4" fill="rgba(192,132,252,0.2)" />' +
+  '<path d="M12 2v4M12 18v4M2 12h4M18 12h4M5.66 5.66l1.41 1.41M18.34 18.34l1.41 1.41M5.66 18.34l1.41-1.41M18.34 5.66l1.41-1.41" />' +
+  '<path d="M12 16a4 4 0 01-4-4V5a2 2 0 012-2h2a2 2 0 012 2v7a4 4 0 01-4 4z" opacity="0.5" />' +
+  '</svg>';
+
 const TAB_LABELS: Record<RightPanelTab, string> = {
   combat: 'Combat Options',
+  magic: 'Spellbook',
   prayer: 'Prayer',
   inventory: 'Backpack',
   skills: 'Skills',
@@ -495,6 +513,7 @@ export class HudController {
 
           <nav class="right-rail" data-role="right-tabs" role="tablist" aria-label="Menu">
             <button type="button" class="rail-tab-btn" data-tab="combat" role="tab" aria-label="Combat Options" title="Combat">${ICON_COMBAT}</button>
+            <button type="button" class="rail-tab-btn" data-tab="magic" role="tab" aria-label="Spellbook Teleports" title="Magic">${ICON_MAGIC}</button>
             <button type="button" class="rail-tab-btn" data-tab="prayer" role="tab" aria-label="Prayer" title="Prayer">${ICON_PRAYER}</button>
             <button type="button" class="rail-tab-btn" data-tab="inventory" role="tab" aria-label="Inventory" title="Inventory">${ICON_INVENTORY}</button>
             <button type="button" class="rail-tab-btn" data-tab="skills" role="tab" aria-label="Skills" title="Skills">${ICON_SKILLS}</button>
@@ -819,6 +838,36 @@ export class HudController {
           if (spellId) {
             this.engine.setSelectedSpell(spellId);
             this.engine.setCombatStyle('magic_autocast');
+          }
+          break;
+        }
+        case 'cast-teleport': {
+          const teleportId = target.getAttribute('data-id');
+          if (teleportId && canAffordSpellbookTeleport(this.engine.state, teleportId)) {
+            const res = attemptSpellbookTeleport(this.engine.state, teleportId);
+            if (res.ok) {
+              soundEffects.playSpellCast();
+              this.showToast(`Teleported to ${res.teleport!.destination.name}.`);
+            } else {
+              this.showToast(res.reason ?? 'Teleport failed.');
+            }
+            this.engine.replaceState(this.engine.state);
+            this.renderRightPanel();
+          }
+          break;
+        }
+        case 'board-charter': {
+          const routeId = target.getAttribute('data-id');
+          if (routeId && canAffordCharterTravel(this.engine.state, routeId)) {
+            const res = attemptCharterTravel(this.engine.state, routeId);
+            if (res.ok) {
+              soundEffects.playCoinPickupChime();
+              this.showToast(`Traveled by ${res.route!.vesselName} to ${res.route!.to.name}.`);
+            } else {
+              this.showToast(res.reason ?? 'Charter failed.');
+            }
+            this.engine.replaceState(this.engine.state);
+            this.renderRightPanel();
           }
           break;
         }
@@ -2173,6 +2222,7 @@ export class HudController {
     this.lastRightPanelSig = sig;
 
     if (this.activeRightTab === 'combat') this.renderCombatTab();
+    else if (this.activeRightTab === 'magic') this.renderMagicTab();
     else if (this.activeRightTab === 'prayer') this.renderPrayerTab();
     else if (this.activeRightTab === 'inventory') this.renderInventoryTab();
     else if (this.activeRightTab === 'skills') this.renderSkillsTab();
@@ -2331,6 +2381,63 @@ export class HudController {
         <button type="button" class="retaliate-btn ${state.autoRetaliate ? 'is-active' : ''}" data-action="toggle-auto-retaliate" aria-pressed="${state.autoRetaliate}">
           Auto-Retaliate: ${state.autoRetaliate ? 'ON' : 'OFF'}
         </button>
+      </div>
+    `;
+  }
+
+  private renderMagicTab(): void {
+    const state = this.engine.state;
+    const magicLevel = state.skills.magic.level;
+    const coins = countItem(state.inventory, 'coins');
+
+    const spellRows = SPELLBOOK_TELEPORTS.map((spell) => {
+      const affordable = canAffordSpellbookTeleport(state, spell.id);
+      const runesHtml = spell.runeCosts.map((rune) => {
+        const name = RUNE_DISPLAY_NAMES[rune.itemId] ?? getItemDef(rune.itemId)?.name ?? rune.itemId;
+        return `<span class="rune-cost" aria-label="${escapeHtml(name)} x${rune.quantity}">${getItemIconSvg(rune.itemId, rune.quantity)}<span class="rune-qty">${rune.quantity}</span><span class="rune-name">${escapeHtml(name)}</span></span>`;
+      }).join('');
+
+      return `
+        <div class="spell-row ${affordable ? '' : 'spell-row--locked'}" data-spell="${spell.id}">
+          <div class="spell-info">
+            <div class="spell-name">${escapeHtml(spell.name)}</div>
+            <div class="spell-desc">${escapeHtml(spell.description)}</div>
+            <div class="spell-reqs">
+              <span class="lvl-badge ${magicLevel >= spell.magicLevelReq ? 'lvl-badge--ok' : 'lvl-badge--locked'}">Magic ${spell.magicLevelReq}</span>
+              <span class="xp-reward">+${spell.xpReward} Magic XP</span>
+            </div>
+            <div class="rune-costs">${runesHtml}</div>
+          </div>
+          <button type="button" class="btn-primary spell-cast-btn ${affordable ? '' : 'is-disabled'}" ${affordable ? 'data-action="cast-teleport" data-id="' + spell.id + '"' : 'disabled'}>${affordable ? 'Cast' : 'Locked'}</button>
+        </div>
+      `;
+    }).join('');
+
+    const charterRows = CHARTER_ROUTES.map((route) => {
+      const affordable = canAffordCharterTravel(state, route.id);
+      return `
+        <div class="charter-row ${affordable ? '' : 'charter-row--locked'}" data-route="${route.id}">
+          <div class="charter-info">
+            <div class="charter-name">${escapeHtml(route.name)}</div>
+            <div class="charter-desc">${escapeHtml(route.description)}</div>
+            <div class="charter-fare">${route.fare} gp</div>
+          </div>
+          <button type="button" class="btn-primary charter-board-btn ${affordable ? '' : 'is-disabled'}" ${affordable ? 'data-action="board-charter" data-id="' + route.id + '"' : 'disabled'}>${affordable ? 'Board' : 'Locked'}</button>
+        </div>
+      `;
+    }).join('');
+
+    this.rightBodyEl.innerHTML = `
+      <div class="magic-panel" data-panel="magic">
+        <div class="magic-summary">
+          <span class="magic-summary-item">Magic ${magicLevel}</span>
+          <span class="magic-summary-item">${ICON_COIN} ${coins} gp</span>
+        </div>
+        <div class="section-cap">Spellbook Teleports</div>
+        <div class="spell-grid">${spellRows}</div>
+        <div class="section-cap">Charter Travel</div>
+        <div class="charter-grid">${charterRows}</div>
+        <p class="magic-hint">Teleports require the Magic level and runes shown; runes are consumed on a successful cast. Charters cost coin and are the fallback when you lack runes.</p>
       </div>
     `;
   }

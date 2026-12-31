@@ -128,7 +128,7 @@ describe('Spellbook teleport definitions', () => {
     expect(oakhaven).toBeDefined();
     expect(oakhaven!.name).toBe('Oakhaven Teleport');
     expect(oakhaven!.magicLevelReq).toBe(10);
-    expect(oakhaven!.xpReward).toBe(300);
+    expect(oakhaven!.xpReward).toBe(15);
     expect(oakhaven!.runeCosts).toEqual([
       { itemId: 'law_rune', quantity: 1 },
       { itemId: 'air_rune', quantity: 3 },
@@ -140,7 +140,7 @@ describe('Spellbook teleport definitions', () => {
     expect(farmstead).toBeDefined();
     expect(farmstead!.name).toBe('Farmstead/Crossroads Teleport');
     expect(farmstead!.magicLevelReq).toBe(15);
-    expect(farmstead!.xpReward).toBe(400);
+    expect(farmstead!.xpReward).toBe(25);
     expect(farmstead!.runeCosts).toEqual([
       { itemId: 'law_rune', quantity: 1 },
       { itemId: 'air_rune', quantity: 2 },
@@ -156,7 +156,7 @@ describe('Spellbook teleport definitions', () => {
     expect(dawnport).toBeDefined();
     expect(dawnport!.name).toBe('Dawnport Teleport');
     expect(dawnport!.magicLevelReq).toBe(20);
-    expect(dawnport!.xpReward).toBe(600);
+    expect(dawnport!.xpReward).toBe(35);
     expect(dawnport!.runeCosts).toEqual([
       { itemId: 'law_rune', quantity: 1 },
       { itemId: 'air_rune', quantity: 3 },
@@ -494,18 +494,18 @@ describe('attemptSpellbookTeleport', () => {
     expect(countItem(state.inventory, 'law_rune')).toBe(0);
     expect(countItem(state.inventory, 'air_rune')).toBe(0);
     expect(countItem(state.inventory, 'fire_rune')).toBe(0);
-    expect(result.xpGained).toBe(300);
-    // 1154 XP (level 10) + 300 crosses into level 11.
-    expect(result.leveledUp).toBe(true);
-    expect(result.magicLevel).toBe(11);
-    expect(state.skills.magic.level).toBe(11);
+    expect(result.xpGained).toBe(15);
+    // 1154 XP (level 10) + 15 stays at level 10.
+    expect(result.leveledUp).toBe(false);
+    expect(result.magicLevel).toBe(10);
+    expect(state.skills.magic.level).toBe(10);
   });
 
   it('grants XP and levels up Magic when the reward crosses a threshold', () => {
     const state = spellState(
       'farmstead_crossroads_teleport',
       15,
-      xpForLevel(16) - 100
+      xpForLevel(16) - 10
     );
 
     const result = attemptSpellbookTeleport(
@@ -516,7 +516,7 @@ describe('attemptSpellbookTeleport', () => {
 
     expect(result.ok).toBe(true);
     expect(result.leveledUp).toBe(true);
-    expect(result.xpGained).toBe(400);
+    expect(result.xpGained).toBe(25);
     expect(state.skills.magic.level).toBe(16);
     expect(state.skills.magic.xp).toBeGreaterThanOrEqual(xpForLevel(16));
     expect(state.playerX).toBe(KINGS_ROAD_CROSSROADS.x);
