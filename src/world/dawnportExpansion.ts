@@ -219,7 +219,8 @@ function marketStall(
   x: number,
   z: number,
   canopyColor: string,
-  id: string
+  id: string,
+  stallType?: 'armory' | 'provisions' | 'apothecary' | 'ranged' | 'magic' | 'general' | 'bakery'
 ): void {
   const { scene, worldCollision, townY, addContactShadow } = ctx;
   const { timber, railWood, darkMetal, lanternGlow } = ctx.materials;
@@ -235,7 +236,8 @@ function marketStall(
     glowMat: lanternGlow,
     hasDisplayCrates: true,
     hasSideDrape: true,
-    hasLanternHook: true
+    hasLanternHook: true,
+    stallType
   });
   grp.position.set(x, townY, z);
   scene.add(grp);
@@ -554,9 +556,9 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   // ------------------------------------------------------------------
   // A. Harbor Market Square (south of the fountain plaza)
   // ------------------------------------------------------------------
-  marketStall(ctx, 89.0, 14.0, '#3a7ca5', 'dawnport_exp_stall_fishmonger'); // Fishmonger
-  marketStall(ctx, 102.0, -12.0, '#8f7a44', 'dawnport_exp_stall_general'); // General goods
-  marketStall(ctx, 112.0, -17.0, '#b58955', 'dawnport_exp_stall_produce'); // Produce
+  marketStall(ctx, 89.0, 14.0, '#3a7ca5', 'dawnport_exp_stall_fishmonger', 'provisions'); // Fishmonger
+  marketStall(ctx, 102.0, -12.0, '#8f7a44', 'dawnport_exp_stall_general', 'general'); // General goods
+  marketStall(ctx, 112.0, -17.0, '#b58955', 'dawnport_exp_stall_produce', 'provisions'); // Produce
 
   crateStack(ctx, 106.0, -14.5, 3, 'dawnport_exp_crates_market_a');
   crateStack(ctx, 98.0, -14.5, 2, 'dawnport_exp_crates_market_b');
@@ -619,8 +621,8 @@ export function buildDawnportExpansion(ctx: DawnportExpansionContext): void {
   addBuildingCol(worldCollision, 94.0, 20.0, 6.0, 4.5, 'dawnport_exp_market_pavilion');
 
   // Two additional market stalls (west produce stall and an artisan stall by the smithing quarter)
-  marketStall(ctx, 80.0, 16.0, '#d97706', 'dawnport_exp_stall_market_west'); // West produce stall
-  marketStall(ctx, 122.0, -4.0, '#7f3d3d', 'dawnport_exp_stall_artisan'); // Artisan wares stall (clear of the workshop)
+  marketStall(ctx, 80.0, 16.0, '#d97706', 'dawnport_exp_stall_market_west', 'provisions'); // West produce stall
+  marketStall(ctx, 122.0, -4.0, '#7f3d3d', 'dawnport_exp_stall_artisan', 'general'); // Artisan wares stall (clear of the workshop)
 
   // ------------------------------------------------------------------
   // B. Shipyard & Docks — East waterfront pier (2x extension over the harbor sea).

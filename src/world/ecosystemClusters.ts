@@ -236,20 +236,20 @@ export const ECOSYSTEM_ZONES: readonly EcosystemZoneSpec[] = [
       { type: 'tin', x: 18.2, z: 11.8, halfW: 1.05, halfD: 1.05, name: 'Tin Vein' }
     ],
     trees: [
-      // Regular mixed tree cluster (oak/willow/pine) plus a nearby Oak grove
-      // along the keep's north-west and east edges. Positions keep clear of
-      // the training-yard livestock and the north-gate approach.
-      { kind: 'oak', x: -9, z: -11, name: 'Starter Oak' },
-      { kind: 'willow', x: -6, z: -8, name: 'Starter Willow' },
-      { kind: 'pine', x: -14, z: -7, scale: 1.0, gathering: false, name: 'Starter Pine' },
-      { kind: 'oak', x: 9, z: -1, scale: 0.95, name: 'Starter Grove Oak' },
-      { kind: 'willow', x: 6, z: 7, name: 'Starter Riparian Willow' },
-      { kind: 'oak', x: 8, z: 11, name: 'Starter Canopy Oak' },
-      // Nearby Oak grove along the keep's north-west and east edges.
-      { kind: 'oak', x: 19, z: -9, scale: 1.05, name: 'Oak Grove Elder' },
-      { kind: 'oak', x: 19, z: -6, name: 'Oak Grove Canopy' },
-      { kind: 'oak', x: -12, z: -10, scale: 0.95, name: 'Oak Grove Branch' },
-      { kind: 'oak', x: -6, z: -12, scale: 0.95, name: 'Oak Grove Path' }
+      // Starter trees relocated outside the Oakhaven Keep courtyard and training
+      // yard: no trees spawn inside the keep walls (livestock and trees belong
+      // in the outside Rural Farmstead pens and wilderness groves).
+      { kind: 'oak', x: 24, z: -8, name: 'Starter Oak' },
+      { kind: 'willow', x: 26, z: 22, name: 'Starter Willow' },
+      { kind: 'pine', x: 42, z: -5, scale: 1.0, gathering: false, name: 'Starter Pine' },
+      { kind: 'oak', x: 9, z: -18, scale: 0.95, name: 'Starter Grove Oak' },
+      { kind: 'willow', x: -26, z: -22, name: 'Starter Riparian Willow' },
+      { kind: 'oak', x: 28, z: -12, name: 'Starter Canopy Oak' },
+      // Nearby Oak grove along the keep's outer edges, outside the curtain wall.
+      { kind: 'oak', x: -26, z: 10, scale: 1.05, name: 'Oak Grove Elder' },
+      { kind: 'oak', x: 32, z: 10, name: 'Oak Grove Canopy' },
+      { kind: 'oak', x: 8, z: 18, scale: 0.95, name: 'Oak Grove Branch' },
+      { kind: 'oak', x: 35, z: 20, scale: 0.95, name: 'Oak Grove Path' }
     ],
     boulders: []
   },
@@ -1008,10 +1008,57 @@ const BRIDGE_DOCK_PATH_KEEPOUTS: ReadonlyArray<{ minX: number; maxX: number; min
   { minX: 147.5, maxX: 171.5, minZ: -2.5, maxZ: 14.5 }
 ];
 
+/**
+ * Cobblestone plaza, avenue and roadway footprints (from SceneShell terrain
+ * shader and pavement). No tree or ore vein may ever spawn on these surfaces.
+ */
+const COBBLESTONE_KEEPOUTS: ReadonlyArray<{
+  minX?: number;
+  maxX?: number;
+  minZ?: number;
+  maxZ?: number;
+  circleX?: number;
+  circleZ?: number;
+  circleR?: number;
+}> = [
+  // Oakhaven Keep central plaza circle (hypot(x,z) < 5.1)
+  { circleX: 0, circleZ: 0, circleR: 5.1 },
+  // Oakhaven Keep N-S cobblestone avenue (|x| < 2.5, z in [-16.5, 15.5])
+  { minX: -2.5, maxX: 2.5, minZ: -16.5, maxZ: 15.5 },
+  // Oakhaven Keep E-W cobblestone avenue (|z| < 2.5, |x| < 22.0)
+  { minX: -22.0, maxX: 22.0, minZ: -2.5, maxZ: 2.5 },
+  // Oakhaven Market NW cobblestone courtyard
+  { minX: -20.1, maxX: -6.9, minZ: -13.7, maxZ: -1.9 },
+  // Oakhaven Training/Pasture NE cobblestone courtyard
+  { minX: 7.1, maxX: 20.0, minZ: -13.8, maxZ: -1.8 },
+  // Oakhaven Smithy SE cobblestone courtyard
+  { minX: 7.1, maxX: 20.2, minZ: 2.2, maxZ: 13.0 },
+  // Dawnport cobblestone plaza (hypot(x-102, z-6) < 11.4)
+  { circleX: 102, circleZ: 6, circleR: 11.4 },
+  // Dawnport E-W cobblestone avenue (x in [82, 119.5], |z-6| < 3.4)
+  { minX: 82, maxX: 119.5, minZ: 2.6, maxZ: 9.4 },
+  // Dawnport N-S cobblestone avenue (|x-102| < 3.3, z in [-7.5, 19.5])
+  { minX: 98.7, maxX: 105.3, minZ: -7.5, maxZ: 19.5 }
+];
+
 function isTooCloseToBridgeDockOrPath(x: number, z: number): boolean {
   return BRIDGE_DOCK_PATH_KEEPOUTS.some(
     (k) => x >= k.minX && x <= k.maxX && z >= k.minZ && z <= k.maxZ
   );
+}
+
+function isOnCobblestone(x: number, z: number): boolean {
+  // Circle keepouts
+  for (const c of COBBLESTONE_KEEPOUTS) {
+    if (c.circleX !== undefined && c.circleZ !== undefined && c.circleR !== undefined) {
+      if (Math.hypot(x - c.circleX, z - c.circleZ) < c.circleR) return true;
+    }
+    // Box keepouts
+    if (c.minX !== undefined && c.maxX !== undefined && c.minZ !== undefined && c.maxZ !== undefined) {
+      if (x >= c.minX && x <= c.maxX && z >= c.minZ && z <= c.maxZ) return true;
+    }
+  }
+  return false;
 }
 
 function buildZone(
@@ -1021,6 +1068,8 @@ function buildZone(
   manifest: EcosystemBuildManifest
 ): void {
   oreVeins.forEach((placement, index) => {
+    // Never place ore veins on cobblestone plazas, roadways, or bridges.
+    if (isOnCobblestone(placement.x, placement.z)) return;
     createOreVein(ctx, zone, placement, index);
     manifest.oreVeins.push({
       id: `${zone.id}_${getOreVeinDef(placement.type).nodeId}_${index}`,
@@ -1038,6 +1087,8 @@ function buildZone(
   zone.trees.forEach((placement, index) => {
     // 2.5-unit keep-out: never place trees on/beside bridges, docks, or paths.
     if (isTooCloseToBridgeDockOrPath(placement.x, placement.z)) return;
+    // Never place trees on cobblestone plazas, roadways, or bridges.
+    if (isOnCobblestone(placement.x, placement.z)) return;
     const kind = placement.kind;
     let group: THREE.Group;
     switch (kind) {
