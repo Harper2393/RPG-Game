@@ -56,6 +56,7 @@ import { TerrainEdgeBlender, sampleTerrainColorGrid, type TerrainEdgePatch } fro
 import { buildDawnportExpansion, type GrassKeepout } from '../world/dawnportExpansion';
 import {
   buildEcosystemClusters,
+  CAMP_MONSTER_SPAWNS,
   createOreVeinMaterial,
   getOreVeinDef,
   rebakeNavigationGrid,
@@ -6210,7 +6211,28 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
       addContactShadow: (x: number, z: number, scale: number) =>
         this.addContactShadow(() => x, () => z, scale),
       getTerrainHeight,
-      windTimeUniform: this.windTimeUniform
+      windTimeUniform: this.windTimeUniform,
+      addGlowHalo: (pos: THREE.Vector3, colorHex: string, baseScale?: number, phase?: number) =>
+        this.addGlowHalo(pos, colorHex, baseScale, phase),
+      spawnAmbientNpc: (spec) => {
+        const rig = createSculptedNpc(spec, this.textures);
+        rig.root.position.set(spec.x, this.getSurfaceY(spec.x, spec.z), spec.z);
+        this.scene.add(rig.root);
+        this.npcRigs.push(rig);
+        this.ambientNpcs.push({
+          id: spec.id,
+          rig,
+          homeX: spec.x,
+          homeZ: spec.z,
+          curX: spec.x,
+          curZ: spec.z,
+          speed: spec.speed,
+          radius: spec.radius,
+          phase: spec.phase,
+          navPath: null,
+          navPathIdx: 0
+        });
+      }
     });
 
     // Explicitly rebake the unified NavGrid after cluster registration so the
@@ -6220,7 +6242,7 @@ const rimLight = new THREE.DirectionalLight('#ffe4b8', 0.9);
   }
 
   private buildRoamingMonsters(): void {
-    for (const spawn of MONSTER_SPAWNS) {
+    for (const spawn of [...MONSTER_SPAWNS, ...CAMP_MONSTER_SPAWNS]) {
       const def = getEnemyDef(spawn.enemyId);
       if (!def) continue;
       const rig = createSculptedMonster(spawn.enemyId, def, this.textures);
