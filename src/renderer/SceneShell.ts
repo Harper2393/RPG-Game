@@ -14,6 +14,9 @@ import {
   DEFAULT_PLAYER_ROT_Y
 } from '../engine/state';
 import { calculateCombatLevel } from '../engine/xp';
+import { getOsrsLevelColor } from '../engine/levelColors';
+
+export { getOsrsLevelColor };
 import {
   ArticulatedMonsterRig,
   ArticulatedNpcRig,
@@ -415,19 +418,6 @@ export function getWeaponRangeForStyle(style: CombatStyle): number {
 // strike from out of range; beyond leash they drop aggro.
 const ENEMY_MELEE_RANGE_TILES = 1.8;
 const ENEMY_RANGED_RANGE_TILES = 7.0;
-
-function getOsrsLevelColor(monsterLevel: number, playerLevel: number): string {
-  const diff = monsterLevel - playerLevel;
-  if (diff <= -10) return '#00ff00';
-  if (diff <= -7) return '#40ff00';
-  if (diff <= -4) return '#80ff00';
-  if (diff <= -1) return '#c0ff00';
-  if (diff === 0) return '#ffff00';
-  if (diff <= 3) return '#ffc000';
-  if (diff <= 6) return '#ff8000';
-  if (diff <= 9) return '#ff4000';
-  return '#ff0000';
-}
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));

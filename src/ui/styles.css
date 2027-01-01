@@ -260,6 +260,38 @@ button.btn-danger {
   margin-top: 1px;
 }
 
+/* HP orb pulse when below 30% — keeps low health noticeable on mobile */
+.hp-orb.is-low,
+.hp-orb.is-critical,
+.hp-orb.low {
+  border-color: #ef4444;
+  animation: hp-orb-pulse 900ms ease-in-out infinite;
+}
+
+.hp-orb.is-low .orb-value,
+.hp-orb.is-critical .orb-value,
+.hp-orb.low .orb-value {
+  color: #fecaca;
+}
+
+@keyframes hp-orb-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 6px rgba(239, 68, 68, 0.45), inset 0 0 6px rgba(239, 68, 68, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(239, 68, 68, 0.95), inset 0 0 14px rgba(239, 68, 68, 0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-orb.is-low,
+  .hp-orb.is-critical,
+  .hp-orb.low {
+    animation: none;
+  }
+}
+
 .mini-stat-stack {
   display: flex;
   flex-direction: column;

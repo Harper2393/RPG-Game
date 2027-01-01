@@ -9,6 +9,7 @@ import {
   calculateHitChance,
   calculateMaxHit,
   eatFood,
+  getCombatPreview,
   pickupGroundLoot,
   setAutoRetaliate,
   setCombatStyle,
@@ -696,6 +697,44 @@ describe('Tick-Based Combat', () => {
         shell.dispose();
         container.remove();
       }
+    });
+  });
+
+  describe('Early-game combat pacing', () => {
+    function ticksToKill(enemyId: string): number {
+      const state = createInitialGameState();
+      setCombatStyle(state, 'accurate');
+      startCombat(state, enemyId);
+      let ticks = 0;
+      while (state.combat && state.combat.enemyHp > 0 && ticks < 200) {
+        stepCombatTick(state, () => 0.5);
+        ticks += 1;
+      }
+      return ticks;
+    }
+
+    it('drops Lv2–3 enemies in roughly 6–10 seconds with starter Bronze gear', () => {
+      for (const enemyId of ['field_rat', 'goblin', 'meadow_cow']) {
+        const seconds = ticksToKill(enemyId) * (TICK_MS / 1000);
+        // 2–3 hits at 2.4s per Bronze swing, plus the opening tick.
+        expect(seconds, enemyId).toBeGreaterThanOrEqual(5);
+        expect(seconds, enemyId).toBeLessThanOrEqual(10);
+      }
+    });
+
+    it('gives Bronze a minimum max hit and reliable accuracy vs early enemies', () => {
+      const state = createInitialGameState();
+      setCombatStyle(state, 'accurate');
+      const preview = getCombatPreview(state, 'field_rat');
+      expect(preview.maxHit).toBe(2);
+      expect(preview.hitChance).toBeGreaterThan(0.99);
+    });
+
+    it('keeps late-game Bronze on the standard max hit and accuracy formulas', () => {
+      const state = createInitialGameState();
+      const preview = getCombatPreview(state, 'goblin_raider');
+      expect(preview.maxHit).toBe(1);
+      expect(preview.hitChance).toBeLessThan(0.99);
     });
   });
 });

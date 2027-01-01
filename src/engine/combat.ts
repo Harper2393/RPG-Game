@@ -69,6 +69,88 @@ export function calculateMagicMaxHit(spellMaxHit: number, magicStrengthBonus: nu
   return Math.max(1, Math.floor(spellMaxHit * (1 + magicStrengthBonus / 100)));
 }
 
+// Early-game tuning: keep the first few minutes of combat snappy without
+// changing late-game balance. A low-level starter should land reliably against
+// nearby weak enemies, and Bronze weapons need a real minimum hit so a 3–8 HP
+// creature does not require a dozen single-damage swings.
+const STARTER_ACCURACY_MAX_LEVEL = 20;
+const STARTER_ACCURACY_LEVEL_SPAN = 5;
+const STARTER_HIT_CHANCE_FLOOR = 0.9999;
+const EARLY_GAME_COMBAT_LEVEL = 3;
+const BRONZE_MIN_MAX_HIT = 2;
+
+function isBronzeMeleeWeapon(state: GameState): boolean {
+  const weapon = state.equipment.weapon ? getItemDef(state.equipment.weapon.itemId) : undefined;
+  return Boolean(
+    weapon &&
+    weapon.id.startsWith('bronze_') &&
+    weapon.attackCategory === 'melee' &&
+    weapon.slot === 'weapon'
+  );
+}
+
+function hasStarterWeaponForCategory(
+  state: GameState,
+  category: AttackCategory
+): boolean {
+  if (category === 'melee') {
+    const weapon = state.equipment.weapon ? getItemDef(state.equipment.weapon.itemId) : undefined;
+    return Boolean(weapon && weapon.attackCategory === 'melee' && weapon.slot === 'weapon');
+  }
+  if (category === 'ranged') {
+    const weapon = state.equipment.weapon ? getItemDef(state.equipment.weapon.itemId) : undefined;
+    const ammo = state.equipment.ammo;
+    return Boolean(weapon && weapon.attackCategory === 'ranged' && ammo && ammo.quantity > 0);
+  }
+  return Boolean(getSpellDef(state.selectedSpell));
+}
+
+/**
+ * Applies the early-game accuracy floor and Bronze minimum max hit. Returns the
+ * tuned values plus the smallest damage a landed hit may deal.
+ */
+function tuneStarterCombat(
+  state: GameState,
+  category: AttackCategory,
+  target: EnemyDef | undefined,
+  attackRoll: number,
+  maxHit: number,
+  enemyDefenceRoll: number
+): { attackRoll: number; maxHit: number; hitChance: number; minDamage: number } {
+  const skillLevel =
+    category === 'melee'
+      ? state.skills.attack.level
+      : category === 'ranged'
+        ? state.skills.ranged.level
+        : state.skills.magic.level;
+
+  let tunedMaxHit = maxHit;
+  let minDamage = 1;
+  if (
+    target &&
+    target.combatLevel <= EARLY_GAME_COMBAT_LEVEL &&
+    isBronzeMeleeWeapon(state) &&
+    maxHit < BRONZE_MIN_MAX_HIT
+  ) {
+    tunedMaxHit = BRONZE_MIN_MAX_HIT;
+    minDamage = BRONZE_MIN_MAX_HIT;
+  }
+
+  let hitChance = target ? calculateHitChance(attackRoll, enemyDefenceRoll) : 1;
+  const canUseStarterAccuracy =
+    category !== 'magic' && hasStarterWeaponForCategory(state, category);
+  if (
+    target &&
+    canUseStarterAccuracy &&
+    skillLevel < STARTER_ACCURACY_MAX_LEVEL &&
+    target.combatLevel <= skillLevel + STARTER_ACCURACY_LEVEL_SPAN
+  ) {
+    hitChance = Math.max(hitChance, STARTER_HIT_CHANCE_FLOOR);
+  }
+
+  return { attackRoll, maxHit: tunedMaxHit, hitChance, minDamage };
+}
+
 export function getAttackCategoryForStyle(style: CombatStyle): AttackCategory {
   if (style === 'magic_autocast') return 'magic';
   if (style === 'ranged_accurate' || style === 'longrange') return 'ranged';
@@ -539,11 +621,20 @@ export function getCombatPreview(state: GameState, enemyId?: string): {
     maxHit = Math.max(1, Math.floor(maxHit * 1.15));
   }
 
+  const tuned = tuneStarterCombat(
+    state,
+    category,
+    target,
+    attackRoll,
+    maxHit,
+    enemyDefenceRoll
+  );
+
   return {
     category,
-    maxHit,
-    hitChance: target ? calculateHitChance(attackRoll, enemyDefenceRoll) : 1,
-    attackRoll,
+    maxHit: tuned.maxHit,
+    hitChance: tuned.hitChance,
+    attackRoll: tuned.attackRoll,
     enemyDefenceRoll
   };
 }
@@ -860,11 +951,23 @@ function performPlayerAttack(state: GameState, enemy: EnemyDef, rng: RngFn): boo
     setEnemyPursuitState(state, combatKey, enemy.id, true, true);
   }
 
-  const hitChance = calculateHitChance(attackRoll, enemyDefRoll);
+  // Early-game tuning: reliable accuracy vs nearby weak enemies and a real
+  // minimum hit for Bronze weapons, so Lv2–3 prey do not take forever to drop.
+  const tuned = tuneStarterCombat(
+    state,
+    category,
+    enemy,
+    attackRoll,
+    maxHit,
+    enemyDefRoll
+  );
+
+  const hitChance = tuned.hitChance;
   const hit = rng() < hitChance;
-  const damage = hit
-    ? Math.min(state.combat!.enemyHp, Math.max(1, Math.floor(rng() * (maxHit + 1))))
+  const rolledDamage = hit
+    ? Math.max(1, Math.floor(rng() * (tuned.maxHit + 1)))
     : 0;
+  const damage = hit ? Math.max(tuned.minDamage, rolledDamage) : 0;
 
   if (hit && damage > 0) {
     state.combat!.enemyHp = Math.max(0, state.combat!.enemyHp - damage);

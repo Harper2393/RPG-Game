@@ -59,6 +59,9 @@ import {
 } from '../engine/types';
 import { PRAYERS_DATA, getPrayerDef } from '../data/prayersData';
 import { calculateCombatLevel, levelProgress, xpToNextLevel } from '../engine/xp';
+import { getOsrsLevelColor } from '../engine/levelColors';
+
+export { getOsrsLevelColor };
 import { getEmptyEquipSlotIconSvg, getItemIconSvg } from './itemIcons';
 import { isPortraitViewport } from '../platform/orientation';
 import { getSkillIconSvg } from './skillIcons';
@@ -130,15 +133,6 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function getOsrsLevelColor(monsterLevel: number, playerLevel: number): string {
-  const diff = monsterLevel - playerLevel;
-  if (diff <= -10) return '#4ade80';
-  if (diff <= -4) return '#a3e635';
-  if (diff === 0) return '#facc15';
-  if (diff <= 5) return '#fb923c';
-  return '#f87171';
 }
 
 function getWeaponRangeLabel(style: CombatStyle): string {
@@ -1993,6 +1987,17 @@ export class HudController {
     }
   }
 
+  private syncHpOrbPulse(hpPct: number): void {
+    const hpOrb = this.topLeftEl.querySelector('[data-role="hp-orb"]') as HTMLElement | null;
+    if (!hpOrb) return;
+    const isLow = hpPct < 30;
+    hpOrb.classList.toggle('is-low', isLow);
+    hpOrb.classList.toggle('is-critical', isLow);
+    hpOrb.classList.toggle('low', isLow);
+    hpOrb.setAttribute('data-low-hp', isLow ? 'true' : 'false');
+    hpOrb.setAttribute('aria-label', isLow ? 'Hitpoints low' : 'Hitpoints');
+  }
+
   private renderTopLeftOrbs(force = false): void {
     this.syncRunEnergyState();
     const state = this.engine.state;
@@ -2035,12 +2040,14 @@ export class HudController {
         </div>
         <div class="stage-hint-pill" data-role="stage-hint">${escapeHtml(hintText)}</div>
       `;
+      this.syncHpOrbPulse(hpPct);
       return;
     }
 
     // In-place patch so clickable orb buttons are never detached mid-click
     const hpLiq = this.topLeftEl.querySelector('[data-role="hp-liquid"]') as HTMLElement | null;
     if (hpLiq) hpLiq.style.height = `${hpPct.toFixed(1)}%`;
+    this.syncHpOrbPulse(hpPct);
     const hpText = this.topLeftEl.querySelector('[data-role="hp-text"]');
     if (hpText) hpText.textContent = `${state.currentHp}/${maxHp}`;
     const pLiq = this.topLeftEl.querySelector('[data-role="prayer-liquid"]') as HTMLElement | null;
