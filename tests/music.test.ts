@@ -62,12 +62,14 @@ describe('MusicPlayer: procedural background music (no external audio assets)', 
 
 describe('MusicPlayer: zone theme tempo (~45% faster playback)', () => {
   it('sets every zone theme BPM to a lively 115-130 pace', () => {
+    // The recent tempo pass set Oakhaven, Wilderness, Dawnport, and combat
+    // to 130 BPM; the menu theme stays at 120.
     const expected: Record<MusicZone, number> = {
       menu: 120,
-      oakhaven: 120,
-      wilderness: 120,
-      dawnport: 120,
-      combat: 120
+      oakhaven: 130,
+      wilderness: 130,
+      dawnport: 130,
+      combat: 130
     };
 
     for (const zone of Object.keys(expected) as MusicZone[]) {

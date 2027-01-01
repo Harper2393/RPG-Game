@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/engine/game';
+import { startCombat } from '../src/engine/combat';
 import { addItem, countItem, createEmptyInventory, findItemSlot } from '../src/engine/items';
 import { createMemoryStorage } from '../src/engine/persistence';
 import { isPortraitViewport, lockLandscapeOrientation } from '../src/platform/orientation';
@@ -71,6 +72,54 @@ describe('Full-Screen OSRS Corner HUD, Drawer, Modals, Persistence & Orientation
     expect(root.querySelectorAll('[data-route]').length).toBe(3);
     expect(root.querySelector('[data-spell="dawnport_teleport"]')).not.toBeNull();
     expect(root.querySelector('[data-route="oakhaven_dawnport_charter"]')).not.toBeNull();
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('pulses the HP orb red below 30% HP and clears the pulse above it', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    const hud = new HudController({ root, engine, storage: createMemoryStorage() });
+
+    engine.state.currentHp = 2; // 20% of 10
+    hud.renderAll();
+    const orb = () => root.querySelector('[data-role="hp-orb"]') as HTMLElement;
+    expect(orb().classList.contains('is-low')).toBe(true);
+    expect(orb().classList.contains('is-critical')).toBe(true);
+    expect(orb().getAttribute('data-low-hp')).toBe('true');
+
+    engine.state.currentHp = 5; // 50%
+    hud.renderAll();
+    expect(orb().classList.contains('is-low')).toBe(false);
+    expect(orb().classList.contains('is-critical')).toBe(false);
+    expect(orb().getAttribute('data-low-hp')).toBe('false');
+
+    hud.dispose();
+    root.remove();
+  });
+
+  it('color-codes enemy nameplate levels OSRS-style relative to player combat level', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const engine = new GameEngine();
+    engine.state.characterCreated = true;
+    const hud = new HudController({ root, engine, storage: createMemoryStorage() });
+
+    const levelColor = (enemyId: string): string => {
+      startCombat(engine.state, enemyId);
+      hud.renderAll();
+      return (root.querySelector('.enemy-lvl') as HTMLElement).style.color;
+    };
+
+    // Player starts at combat level 3: Lv2 rat is one lower (light green),
+    // Lv3 goblin/cow are equal (yellow), and Lv11 raider is much higher.
+    expect(levelColor('field_rat')).toBe('rgb(192, 255, 0)');
+    expect(levelColor('goblin')).toBe('rgb(255, 255, 0)');
+    expect(levelColor('meadow_cow')).toBe('rgb(255, 255, 0)');
+    expect(levelColor('goblin_raider')).toBe('rgb(255, 64, 0)');
 
     hud.dispose();
     root.remove();
